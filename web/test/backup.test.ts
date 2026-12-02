@@ -1,7 +1,7 @@
 // The Backups wizard's words and variables (src/backup.ts, src/backupDraft.ts). Run with `pnpm test`.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { keepText, sentence, targetName } from '../src/backup.ts'
+import { keepText, sentence, serviceOf, targetName } from '../src/backup.ts'
 import { blocks, changeDraft, rowsOf, stepsOf, type Draft } from '../src/backupDraft.ts'
 import type { BackupTargetView, BackupView } from '../src/types.ts'
 
@@ -82,6 +82,24 @@ test('a target is called by its service, with the remote when two share one', ()
   assert.equal(targetName(two, view({ kinds, targets: [one, two] })), 'pCloud (family)')
   const nas = target({ kind: 'rclone', label: 'nas (rclone)', settings: { kind: 'rclone', remote: 'nas' } })
   assert.equal(targetName(nas, view({ kinds })), 'nas', 'a type without a name of its own: the remote')
+})
+
+test('an S3 endpoint names its service by its host, not by text anywhere in it', () => {
+  const data = view()
+  const s3 = (endpoint: string) => target({ kind: 's3', settings: { kind: 's3', endpoint } })
+  const name = (endpoint: string) => targetName(s3(endpoint), data)
+  assert.equal(name('s3.eu-central-003.backblazeb2.com'), 'Backblaze B2', 'without a scheme')
+  assert.equal(name('https://BackblazeB2.com'), 'Backblaze B2')
+  assert.equal(name('https://s3.eu-central-2.wasabisys.com'), 'Wasabi')
+  assert.equal(name('s3.wasabisys.com:443'), 'Wasabi')
+  assert.equal(name('https://backblazeb2.com.example.org'), 'S3', 'the domain inside another host')
+  assert.equal(name('https://evilbackblazeb2.com'), 'S3', 'a host that only ends in its letters')
+  assert.equal(name('https://minio.example.org/backblazeb2.com'), 'S3', 'in the path')
+  assert.equal(name('https://minio.example.org/?wasabisys.com'), 'S3', 'in the query')
+  assert.equal(name('https://[bad'), 'S3', 'no URL at all')
+  assert.equal(name('  '), 'Amazon S3')
+  assert.equal(serviceOf(s3('s3.us-west-004.backblazeb2.com'), data), 'b2')
+  assert.equal(serviceOf(s3('https://minio.example.org/backblazeb2.com'), data), 's3')
 })
 
 test('a disk takes two steps, a remote target four, a change starts after where', () => {
