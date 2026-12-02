@@ -1,0 +1,349 @@
+import { useState } from 'react'
+import { api, message } from '../api.ts'
+import { formatDate, tierName } from '../format.ts'
+import { useFlight, useLoad } from '../hooks.ts'
+import { ServiceHow } from '../services.tsx'
+import { Activity } from '../activity.tsx'
+import { ClientConfigs } from '../clientconfig.tsx'
+import type { ClientView, ClientsAnswer, Done, LimitPreview } from '../types.ts'
+import { Icon } from '../icons.tsx'
+import { ActionBar, ConfirmButton, Empty, ErrorBox, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
+
+/** The client registry: AI clients with their own token, tier limit, trust and write mode. */
+export default function Clients() {
+  const clients = useLoad(() => api.get<ClientsAnswer>('/api/clients'), [])
+  const [notice, setNotice] = useState<string | null>(null)
+  const [token, setToken] = useState<{ name: string; token: string } | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+
+  return (
+    <>
+      <PageHeader title="Clients" description="Each AI client has its own token and sees documents up to its limit, which only you change.">
+        {!adding && (
+          <button type="button" className="primary" onClick={() => setAdding(true)}>
+            <Icon name="plus" size={16} />
+            Add a client
+          </button>
+        )}
+      </PageHeader>
+      {clients.data && !clients.data.redacts && (
+        <Notice kind="warn">
+          <span>Personal-data detection is off, so a cloud client gets Open documents only, whatever its limit says.</span>
+          <details className="setup">
+            <summary>How to turn it on</summary>
+            <ServiceHow id="pii" />
+          </details>
+        </Notice>
+      )}
+      {notice && <Notice kind="ok">{notice}</Notice>}
+      {token && (
+        // The same lines as the setup's client step: the address, the header and each client's config.
+        <section className="surface client-token" aria-labelledby="client-token-title">
+          <h2 id="client-token-title">Connect {token.name}</h2>
+          <Notice kind="warn">
+            <span>
+              <strong>Its token is shown this once,</strong> in the lines below; chiro keeps only its hash. Copy what your
+              client needs now.
+            </span>
+          </Notice>
+          <ClientConfigs token={token.token} />
+          <ActionBar>
+            <button type="button" className="primary" onClick={() => setToken(null)}>
+              I have copied it
+            </button>
+          </ActionBar>
+        </section>
+      )}
+      {adding && (
+        <AddClient
+          onAdded={(name, t) => {
+            setAdding(false)
+            setToken({ name, token: t })
+            clients.reload()
+          }}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+      {clients.error && <ErrorBox error={clients.error} onRetry={clients.reload} />}
+      {!clients.data && !clients.error && <Loading />}
+      {clients.data?.clients.length === 0 && <Empty icon="clients">No clients yet.</Empty>}
+      {clients.data?.clients.map((c) => (
+        <ClientCard
+          key={c.id}
+          c={c}
+          tiers={clients.data!.tiers}
+          open={open === c.id}
+          onToggle={() => setOpen(open === c.id ? null : c.id)}
+          onChanged={(msg) => {
+            setNotice(msg)
+            clients.reload()
+          }}
+        />
+      ))}
+    </>
+  )
+}
+
+function ClientCard({
+  c,
+  tiers,
+  open,
+  onToggle,
+  onChanged,
+}: {
+  c: ClientView
+  tiers: string[]
+  open: boolean
+  onToggle: () => void
+  onChanged: (message: string) => void
+}) {
+  const [error, setError] = useState<string | null>(null)
+  const [tier, setTier] = useState(c.limit ?? '')
+  const [preview, setPreview] = useState<LimitPreview | null>(null)
+  const [busy, run] = useFlight()
+
+  async function act(path: string, body: unknown) {
+    setError(null)
+    await run(async () => {
+      try {
+        const done = await api.post<Done>(path, body)
+        setPreview(null)
+        onChanged(done.message ?? 'Saved.')
+      } catch (e) {
+        setError(message(e))
+      }
+    })
+  }
+
+  async function previewLimit(next: string) {
+    setTier(next)
+    setError(null)
+    setPreview(null)
+    if (next === c.limit) return
+    try {
+      setPreview(await api.post<LimitPreview>(`/api/clients/${c.id}/limit/preview`, { tier: next }))
+    } catch (e) {
+      setError(message(e))
+    }
+  }
+
+  const live = c.connects
+  return (
+    <article className={`panel client ${live ? '' : 'inactive'}`}>
+      <header className="plan-head">
+        <div>
+          <strong>{c.name}</strong> {c.kind && <span className="flag">{c.kind}</span>}
+          {c.revoked && <span className="flag">revoked {formatDate(c.revoked)}</span>}
+          {c.kind === 'classifier' ? (
+            // It never passes the gate: no tier limit, no writes; it sees its classifier view.
+            <div className="muted">
+              {c.active ? 'On' : 'Off'} · reads folder names and a short redacted excerpt of new inbox files, never Sealed
+              {c.model && <> · {c.model}</>}
+              {c.created && <> · added {formatDate(c.created)}</>}
+            </div>
+          ) : (
+            <div className="muted">
+              <Icon name={c.trust === 'local' ? 'computer' : 'cloud'} size={15} />{' '}
+              {c.trust === 'local' ? 'Local client' : 'Cloud client'} · sees up to <TierBadge tier={c.limit} />
+              {c.tierLimit && c.tierLimit !== c.limit && <> (its entry says {tierName(c.tierLimit)}, capped)</>} ·{' '}
+              {c.writeMode === 'none' ? 'changes nothing' : 'proposes changes you approve'}
+              {c.created && <> · added {formatDate(c.created)}</>}
+            </div>
+          )}
+        </div>
+        <button type="button" className="ghost" onClick={onToggle} aria-expanded={open}>
+          {open ? 'Close' : 'Manage'}
+        </button>
+      </header>
+      {open && live && (
+        <div className="client-body">
+          <div className="form-grid">
+            <label>
+              Sees up to
+              <select value={tier} onChange={(e) => void previewLimit(e.target.value)}>
+                {tiers.map((t) => (
+                  <option key={t} value={t} disabled={tiers.indexOf(t) > tiers.indexOf(c.maxLimit ?? '')}>
+                    {tierName(t)}
+                    {tiers.indexOf(t) > tiers.indexOf(c.maxLimit ?? '') ? ' (needs personal-data detection)' : ''}
+                  </option>
+                ))}
+              </select>
+              <span className="setting-help">
+                {c.trust === 'local' ? 'The highest tier it gets.' : 'A cloud client gets Redacted and Ask text redacted.'}
+              </span>
+            </label>
+            <label>
+              May change
+              <select
+                value={c.writeMode === 'auto' ? 'approve' : c.writeMode}
+                onChange={(e) => void act(`/api/clients/${c.id}/writes`, { mode: e.target.value })}
+              >
+                <option value="none">Nothing</option>
+                <option value="approve">Proposes changes; you approve each</option>
+              </select>
+              <span className="setting-help">Its proposals wait in Plans.</span>
+            </label>
+          </div>
+          {preview && (
+            <Notice kind={preview.raises ? 'warn' : 'info'}>
+              <span>
+                {preview.raises ? 'Raising' : 'Lowering'} the limit from <TierBadge tier={preview.from} /> to{' '}
+                <TierBadge tier={preview.to} />:{' '}
+                {Object.keys(preview.documents).length === 0
+                  ? 'no filed document lies in between.'
+                  : `${preview.raises ? 'it would see' : 'it would no longer see'} ${Object.entries(preview.documents)
+                      .map(([t, n]) => `${n} ${tierName(t)}`)
+                      .join(', ')} ${Object.values(preview.documents).reduce((a, b) => a + b, 0) === 1 ? 'document' : 'documents'}.`}
+              </span>
+              <ActionBar>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreview(null)
+                    setTier(c.limit ?? '')
+                  }}
+                >
+                  Cancel
+                </button>
+                {preview.raises ? (
+                  <ConfirmButton
+                    label="Raise the limit"
+                    title={`Let ${c.name} see up to ${tierName(preview.to)}?`}
+                    confirm={`Yes, let it see ${tierName(preview.to)}`}
+                    className="primary"
+                    onConfirm={() => act(`/api/clients/${c.id}/limit`, { tier, confirm: true })}
+                  >
+                    <p>It sees more documents from its next request on. The change is recorded.</p>
+                  </ConfirmButton>
+                ) : (
+                  <button type="button" className="primary" disabled={busy} onClick={() => void act(`/api/clients/${c.id}/limit`, { tier })}>
+                    Lower the limit
+                  </button>
+                )}
+              </ActionBar>
+            </Notice>
+          )}
+          {error && <ErrorBox error={error} />}
+          <ActionBar
+            start={
+              <ConfirmButton
+                label="Revoke its token"
+                title={`Revoke the token of ${c.name}?`}
+                confirm="Revoke now"
+                onConfirm={() => act(`/api/clients/${c.id}/revoke`, {})}
+              >
+                <p>It stops working with its next request. To use it again, add it as a new client.</p>
+              </ConfirmButton>
+            }
+          />
+          <Activity id={c.id} />
+        </div>
+      )}
+      {open && !live && (
+        <div className="client-body">
+          {c.kind === 'classifier' ? (
+            <>
+              <p className="muted">
+                chiro’s own cloud classifier, which suggests where new inbox files belong. It never connects to chiro; it sees
+                the folder tree outside Sealed, and of each new inbox file its name and about 300 characters with personal data
+                replaced. Every call is in the audit log below: which documents, what came back, and for a while the exact text
+                it sent.
+              </p>
+              {!c.apiKey && (
+                <Notice kind="warn">
+                  {/* One span: a notice lays out each child as its own line. */}
+                  <span>
+                    The server has no <code>ANTHROPIC_API_KEY</code>: even turned on it sends nothing. Set it in{' '}
+                    <code>.env</code> beside <code>compose.yaml</code>, then run <code>docker compose up -d</code>.
+                  </span>
+                </Notice>
+              )}
+              <p className="muted">
+                {c.active ? 'On' : 'Off'} · {c.model}
+              </p>
+              <ActionBar>
+                {c.active ? (
+                  <button type="button" disabled={busy} onClick={() => void act(`/api/clients/${c.id}/active`, { active: false })}>
+                    Turn off
+                  </button>
+                ) : (
+                  <ConfirmButton
+                    label="Turn on"
+                    title={`Turn on ${c.name}?`}
+                    confirm={`Yes, use ${c.model ?? 'the model'}`}
+                    className="primary"
+                    disabled={!c.apiKey}
+                    onConfirm={() => act(`/api/clients/${c.id}/active`, { active: true })}
+                  >
+                    <p>It sends folder names and a short redacted excerpt of each new inbox file to {c.model ?? 'the model'}, never Sealed.</p>
+                  </ConfirmButton>
+                )}
+              </ActionBar>
+              {error && <ErrorBox error={error} />}
+            </>
+          ) : null}
+          <Activity id={c.id} />
+        </div>
+      )}
+    </article>
+  )
+}
+
+function AddClient({ onAdded, onCancel }: { onAdded: (name: string, token: string) => void; onCancel: () => void }) {
+  const [name, setName] = useState('')
+  const [trust, setTrust] = useState('cloud')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, run] = useFlight()
+  return (
+    <section className="surface client-add" aria-labelledby="client-add-title">
+      <h2 id="client-add-title">Add a client</h2>
+      <p className="muted">
+        A new client sees Open documents only and proposes nothing until you change that. <strong>Cloud</strong>: the model
+        runs at a provider; Redacted and Ask text reaches it redacted. <strong>Local</strong>: a model on your own machine.
+        chiro cannot check which it is.
+      </p>
+      <form
+        className="client-add-form"
+        onSubmit={(e) => {
+          e.preventDefault()
+          setError(null)
+          // One client per press: a second press while the first is on its way would make a second token.
+          void run(async () => {
+            try {
+              const c = await api.post<{ client: ClientView; token: string }>('/api/clients', { name, trust })
+              setName('')
+              onAdded(c.client.name, c.token)
+            } catch (e) {
+              setError(message(e))
+            }
+          })
+        }}
+      >
+        <div className="client-add-fields">
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Claude Desktop"
+            required
+            aria-label="Name"
+            autoFocus
+          />
+          <select value={trust} onChange={(e) => setTrust(e.target.value)} aria-label="Where its model runs">
+            <option value="cloud">Cloud client</option>
+            <option value="local">Local client</option>
+          </select>
+        </div>
+        <ActionBar>
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="primary" type="submit" disabled={busy || !name.trim()}>
+            Add and show its token
+          </button>
+        </ActionBar>
+      </form>
+      {error && <ErrorBox error={error} />}
+    </section>
+  )
+}

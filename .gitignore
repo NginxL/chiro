@@ -1,0 +1,48 @@
+# Gradle / Kotlin
+.gradle/
+build/
+.kotlin/
+!gradle/wrapper/gradle-wrapper.jar
+
+# chiro's cache, wherever a vault is indexed (e.g. sample-vault/)
+.chiro/
+
+# Web
+node_modules/
+web/dist/
+*.tsbuildinfo
+
+# IDEs and OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local env and secrets: never commit real keys, tokens or documents
+.env
+.env.*
+!.env.example
+*.age
+secrets/
+
+# Evals on real documents stay outside every repository
+evals-private/
+
+# Personal notes that must never be committed (vault clean-up proposals, real paths)
+private/
+
+# A contributor's own instructions for AI coding agents (see CLAUDE.md)
+CLAUDE.local.md
+
+# Claude Code's worktrees and per-user settings
+.claude/worktrees/
+.claude/settings.local.json
+
+# A local run of the reference compose file (docker/compose.yaml)
+/docker/.env
+/docker/vault/
+/docker/data/
+
+# A copy of the sample vault to develop on (README, docs/cli.md)
+/my-vault/

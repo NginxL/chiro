@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/verbindolai/chiro/docs/vault-format/schemas/notes-file.schema.json",
+  "title": "chiro notes file frontmatter (v0)",
+  "description": "Frontmatter of a notes file (<document>.md) or a Markdown document. See docs/vault-format.md. Unknown keys are allowed and must be preserved.",
+  "type": "object",
+  "required": ["chiro", "id", "title", "date", "date_source", "added", "source"],
+  "properties": {
+    "chiro": { "const": 0 },
+    "id": { "$ref": "#/$defs/ulid" },
+    "file": { "type": "string", "minLength": 1 },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "title": { "type": "string", "minLength": 1 },
+    "date": { "type": "string", "format": "date" },
+    "date_source": { "enum": ["document", "received"] },
+    "correspondent": { "type": "string", "minLength": 1 },
+    "type": { "$ref": "#/$defs/slug" },
+    "tags": {
+      "type": "array",
+      "description": "Lower case, no spaces, '/' separates levels. Letters beyond ASCII (umlauts) are allowed; chiro lower-cases them when writing.",
+      "items": { "type": "string", "pattern": "^[^\\sA-Z/]+(/[^\\sA-Z/]+)*$" },
+      "uniqueItems": true
+    },
+    "tier": { "$ref": "#/$defs/slug" },
+    "hold": { "$ref": "#/$defs/hold" },
+    "added": { "type": "string", "format": "date-time" },
+    "filed": { "type": "string", "format": "date-time" },
+    "source": {
+      "type": "string",
+      "pattern": "^(scanner|upload|import|external|cli|mirror:[a-z0-9-]+|client:[0-9A-HJKMNP-TV-Z]{26})$"
+    },
+    "imported_from": { "type": "string", "minLength": 1 },
+    "pages": { "type": "integer", "minimum": 1 },
+    "lang": { "type": "array", "items": { "type": "string", "pattern": "^[a-z]{2,3}$" } },
+    "ocr": {
+      "type": "boolean",
+      "description": "true: chiro added OCR text (a scan's text layer, or '## Extracted text' for an image or a scan OCRmyPDF could not rewrite); false: it ran OCR and found none."
+    },
+    "signed": { "type": "boolean" },
+    "flags": {
+      "type": "array",
+      "items": { "enum": ["injection_suspect", "hidden_text", "javascript"] },
+      "uniqueItems": true
+    },
+    "injection_cleared": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "hidden_text_cleared": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "author": { "type": "string", "pattern": "^(user|client:[0-9A-HJKMNP-TV-Z]{26})$" },
+    "status": { "const": "inbox" },
+    "suggested_path": { "type": "string" },
+    "suggested_new_folder": { "type": "boolean" },
+    "suggested_title": { "type": "string" },
+    "suggested_date": { "type": "string", "format": "date" },
+    "suggested_correspondent": { "type": "string" },
+    "suggested_type": { "$ref": "#/$defs/slug" },
+    "suggested_tags": { "type": "array", "items": { "type": "string" } },
+    "suggested_tier": { "$ref": "#/$defs/slug" },
+    "suggested_by": { "type": "string", "pattern": "^client:[0-9A-HJKMNP-TV-Z]{26}$" },
+    "trashed_at": { "type": "string", "format": "date-time" },
+    "trashed_from": { "type": "string" },
+    "trashed_by": { "type": "string" },
+    "trashed_plan": { "$ref": "#/$defs/ulid" },
+    "replaced_by": {
+      "$ref": "#/$defs/ulid",
+      "description": "Only in the trash: the document whose earlier file this is, kept when OCR replaced it."
+    }
+  },
+  "dependentRequired": {
+    "file": ["sha256"],
+    "sha256": ["file"],
+    "suggested_path": ["status"],
+    "suggested_new_folder": ["status", "suggested_path"],
+    "trashed_at": ["trashed_from", "trashed_by"],
+    "trashed_from": ["trashed_at"],
+    "replaced_by": ["trashed_at"]
+  },
+  "$defs": {
+    "ulid": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$" },
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "hold": {
+      "oneOf": [
+        { "const": true },
+        { "type": "string", "format": "date" }
+      ]
+    }
+  }
+}

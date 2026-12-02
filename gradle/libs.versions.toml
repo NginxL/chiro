@@ -1,0 +1,56 @@
+[versions]
+kotlin = "2.4.21"
+ktor = "3.6.2"
+kotlinx-serialization = "1.13.0"
+logback = "1.6.8"
+ktlint-gradle = "14.2.0"
+pdfbox = "3.0.8"
+bouncycastle = "1.87"
+snakeyaml-engine = "3.2"
+clikt = "5.2.1"
+lucene = "10.6.0"
+anthropic = "3.14.0"
+# age encryption for the known-secrets file.
+jagged = "1.0.0"
+# The SLF4J that logback brings; the server routes System.Logger and java.util.logging into it.
+slf4j = "2.0.20"
+# Pinned exactly: the modern (2026-07-28) API may change in minor releases; rerun the conformance suite on every bump.
+mcp-sdk = "2.2.0"
+kotlinx-coroutines = "1.11.0"
+# chiro doctor checks frontmatter and system files against docs/vault-format/schemas (draft 2020-12).
+json-schema-validator = "0.5.5"
+# Passkeys for the web app's owner: WebAuthn verification on Jackson 3, as the MCP SDK uses.
+webauthn4j = "0.32.0.RELEASE"
+
+[libraries]
+ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
+ktor-server-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
+ktor-server-content-negotiation = { module = "io.ktor:ktor-server-content-negotiation", version.ref = "ktor" }
+ktor-server-status-pages = { module = "io.ktor:ktor-server-status-pages", version.ref = "ktor" }
+ktor-server-partial-content = { module = "io.ktor:ktor-server-partial-content", version.ref = "ktor" }
+ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json", version.ref = "ktor" }
+ktor-server-test-host = { module = "io.ktor:ktor-server-test-host", version.ref = "ktor" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
+pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
+bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version.ref = "bouncycastle" }
+snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
+clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+lucene-core = { module = "org.apache.lucene:lucene-core", version.ref = "lucene" }
+lucene-analysis-common = { module = "org.apache.lucene:lucene-analysis-common", version.ref = "lucene" }
+anthropic-java = { module = "com.anthropic:anthropic-java", version.ref = "anthropic" }
+jagged-x25519 = { module = "com.exceptionfactory.jagged:jagged-x25519", version.ref = "jagged" }
+jagged-framework = { module = "com.exceptionfactory.jagged:jagged-framework", version.ref = "jagged" }
+slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
+slf4j-jdk-platform-logging = { module = "org.slf4j:slf4j-jdk-platform-logging", version.ref = "slf4j" }
+jul-to-slf4j = { module = "org.slf4j:jul-to-slf4j", version.ref = "slf4j" }
+mcp-core = { module = "io.modelcontextprotocol.sdk:mcp-core", version.ref = "mcp-sdk" }
+mcp-json-jackson3 = { module = "io.modelcontextprotocol.sdk:mcp-json-jackson3", version.ref = "mcp-sdk" }
+json-schema-validator = { module = "io.github.optimumcode:json-schema-validator", version.ref = "json-schema-validator" }
+webauthn4j-core = { module = "com.webauthn4j:webauthn4j-core", version.ref = "webauthn4j" }
+kotlinx-coroutines-reactor = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-reactor", version.ref = "kotlinx-coroutines" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint-gradle" }

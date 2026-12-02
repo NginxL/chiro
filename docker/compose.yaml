@@ -1,0 +1,100 @@
+# chiro, the reference setup (docs/install.md). In a folder of its own, beside .env:
+#
+#   cp .env.example .env          # then set CHIRO_PUBLIC_URL there
+#   mkdir -p vault data           # owned by you: chiro runs as CHIRO_UID:CHIRO_GID (1000)
+#   docker compose up -d
+#   docker compose logs chiro | grep -A5 Setup:
+#
+# The companions are profiles, switched on in .env with one line: COMPOSE_PROFILES=ollama,pii,ntfy.
+# chiro finds them by their names here. Every setting is in docs/configuration.md.
+name: chiro
+
+services:
+  chiro:
+    image: ghcr.io/verbindolai/chiro:${CHIRO_TAG:-release}
+    restart: unless-stopped
+    # The user who owns ./vault and ./data (`id -u` and `id -g` on the host).
+    user: "${CHIRO_UID:-1000}:${CHIRO_GID:-1000}"
+    # A hard cap, so a runaway OCR job ends in this container and not in the server. The JVM takes
+    # half of it; OCR and `docker compose exec chiro chiro …` share the rest.
+    mem_limit: ${CHIRO_MEMORY:-2g}
+    memswap_limit: ${CHIRO_MEMORY:-2g}
+    ports:
+      - "${CHIRO_WEB_PORT:-8090}:8080"
+    # Everything chiro reads comes from .env: its address, the companions' if elsewhere, the secrets,
+    # and the rclone remotes that backups to a cloud go through.
+    # Several instances beside one compose.yaml each name their own (CHIRO_ENV_FILE=dev.env).
+    env_file:
+      - path: ${CHIRO_ENV_FILE:-.env}
+    environment:
+      # The companions this file runs, so chiro knows where they are.
+      CHIRO_COMPANIONS: ${COMPOSE_PROFILES:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - ${CHIRO_VAULT_DIR:-./vault}:/vault
+      - ${CHIRO_DATA_DIR:-./data}:/data
+      # More mounts go into compose.override.yaml beside this file, so this one stays as released:
+      # a disk for backups (- /mnt/backup:/backup), a folder to import from (- /srv/old:/import:ro).
+    healthcheck:
+      # The image has no curl; bash talks HTTP well enough for this.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ok <&3"]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+
+  # Search by meaning. chiro gets its embedding model into it by itself (0.6 GB).
+  # No port: Ollama has no sign-in; chiro reaches it as http://ollama:11434.
+  ollama:
+    image: ollama/ollama:0.40.19
+    profiles: [ollama]
+    restart: unless-stopped
+    mem_limit: ${CHIRO_OLLAMA_MEMORY:-2g}
+    volumes:
+      - ollama:/root/.ollama
+
+  # Redaction for cloud AI clients and the injection scanner. The first start
+  # downloads its models (1.6 GB) and takes a few minutes. No port: chiro reaches it as http://pii:3000.
+  pii:
+    image: ghcr.io/verbindolai/chiro-pii:${CHIRO_TAG:-release}
+    profiles: [pii]
+    restart: unless-stopped
+    mem_limit: 3500m
+    volumes:
+      - pii-models:/models
+
+  # Pushes to your phone: approvals, failed backups, paused mirrors. Every topic is
+  # closed: chiro may only write to the topic `chiro`, with its token; your phone may only read it,
+  # with the account `phone`. Phones reach it at NTFY_BASE_URL.
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.3
+    profiles: [ntfy]
+    command: serve
+    restart: unless-stopped
+    mem_limit: 128m
+    ports:
+      - "${NTFY_PORT:-8095}:80"
+    environment:
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-}
+      NTFY_LISTEN_HTTP: ":80"
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      NTFY_CACHE_DURATION: 12h
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_ENABLE_SIGNUP: "false"
+      NTFY_WEB_ROOT: disable
+      # iPhones wake only for pushes Apple delivers: ntfy.sh forwards a "poll now" for a hash of
+      # the topic's address, never the message.
+      NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
+      # chiro's account signs in with its token only: the hash is of a random password nobody has.
+      NTFY_AUTH_USERS: "chiro:$$2y$$10$$e0idD/pT4RdRmosFRoSovetXMHmqFnbgI9PRpVB7d2MljVuMdM1WO:user,phone:${NTFY_PHONE_HASH:-}:user"
+      NTFY_AUTH_ACCESS: "chiro:chiro:wo,phone:chiro:ro"
+      NTFY_AUTH_TOKENS: "chiro:${CHIRO_NTFY_TOKEN:-}:chiro"
+    volumes:
+      - ntfy-cache:/var/cache/ntfy
+      - ntfy-lib:/var/lib/ntfy
+
+volumes:
+  ollama:
+  pii-models:
+  ntfy-cache:
+  ntfy-lib:

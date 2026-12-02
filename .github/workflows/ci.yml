@@ -1,0 +1,190 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Web app
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm test
+          pnpm build
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      # The OCR tests and the search eval after OCR skip without these.
+      - name: OCR tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ocrmypdf tesseract-ocr-deu tesseract-ocr-eng
+
+      # The backup tests skip without it; the same release as the image.
+      - name: restic
+        run: |
+          curl -fsSL -o /tmp/restic.bz2 https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_linux_amd64.bz2
+          echo "0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7  /tmp/restic.bz2" | sha256sum -c -
+          bunzip2 -c /tmp/restic.bz2 | sudo tee /usr/local/bin/restic > /dev/null
+          sudo chmod 755 /usr/local/bin/restic
+          restic version
+
+      # The rclone test skips without it; the same release as the image (VERSION_RCLONE,
+      # SHA256_RCLONE in the Dockerfile).
+      - name: rclone
+        run: |
+          curl -fsSL -o /tmp/rclone.zip https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-linux-amd64.zip
+          echo "b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7  /tmp/rclone.zip" | sha256sum -c -
+          unzip -p /tmp/rclone.zip rclone-v1.76.0-linux-amd64/rclone | sudo tee /usr/local/bin/rclone > /dev/null
+          sudo chmod 755 /usr/local/bin/rclone
+          rclone version
+
+      - name: Server, CLI and core
+        run: ./gradlew build
+
+  image:
+    # Pull requests build the image to catch Dockerfile breakage; only pushes publish it.
+    name: ${{ github.event_name == 'push' && 'Publish image' || 'Build image' }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=release,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: ${{ github.event_name == 'push' }}
+          # A pull request's image stays on the runner for the OCR check below.
+          load: ${{ github.event_name != 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            CHIRO_VERSION=${{ steps.meta.outputs.version }}
+            CHIRO_COMMIT=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # OCR inside the image, as the image's own user (99:100): the sample vault's inbox scan and photo.
+      - name: OCR in the image
+        if: github.event_name != 'push'
+        env:
+          IMAGE: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+        run: |
+          cp -r sample-vault "$RUNNER_TEMP/vault"
+          chmod -R a+rwX "$RUNNER_TEMP/vault"
+          docker run --rm --user 99:100 -v "$RUNNER_TEMP/vault:/vault" --entrypoint chiro "$IMAGE" \
+            ocr /vault --inbox --apply | tee "$RUNNER_TEMP/ocr.log"
+          grep -qE "Applied 2 plan(s|\(s\)) in" "$RUNNER_TEMP/ocr.log"
+
+      # The reference compose file (docker/compose.yaml) with this image: valid with every
+      # profile, and chiro alone comes up healthy on empty folders with a setup link.
+      - name: Reference compose file
+        if: github.event_name != 'push'
+        env:
+          TAG: ${{ steps.meta.outputs.version }}
+        working-directory: docker
+        run: |
+          cp .env.example .env
+          echo "CHIRO_TAG=$TAG" >> .env
+          COMPOSE_PROFILES=ollama,pii,ntfy docker compose config --quiet
+          mkdir -p vault data && sudo chown 1000:1000 vault data
+          docker compose up -d chiro
+          for _ in $(seq 60); do
+            [ "$(docker inspect -f '{{.State.Health.Status}}' chiro-chiro-1 2>/dev/null)" = healthy ] && break
+            curl -fsS http://localhost:8090/health >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS http://localhost:8090/health
+          curl -fsS http://localhost:8090/api/status
+          # The setup link is the last start line, once the vault's start is through.
+          for _ in $(seq 30); do
+            docker compose logs chiro > "$RUNNER_TEMP/compose.log" 2>&1
+            grep -q "Setup: this chiro has no owner yet" "$RUNNER_TEMP/compose.log" && break
+            sleep 1
+          done
+          grep -q "Setup: this chiro has no owner yet" "$RUNNER_TEMP/compose.log" || { cat "$RUNNER_TEMP/compose.log"; exit 1; }
+          # PID 1 reaps orphans (tini): a process whose parent ended, as restic leaves rclone
+          # behind, must not stay a zombie. The JVM as PID 1 would keep it.
+          docker compose exec -T chiro sh -c 'sleep 1 & exit 0'
+          sleep 4
+          docker compose exec -T chiro sh -c 'echo "PID 1: $(cat /proc/1/comm)"; z=$(grep -ls "^State:[[:space:]]*Z" /proc/[0-9]*/status | wc -l); echo "zombies: $z"; [ "$z" -eq 0 ]'
+          docker compose down
+
+  release:
+    # A v* tag gets a GitHub release with notes from the merged pull requests, and the files a
+    # self-hoster downloads: the reference compose file and its env example.
+    # It runs after chiro's image is published (the PII image comes from its own workflow).
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Release with its files
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/files"
+          cp docker/compose.yaml "$RUNNER_TEMP/files/"
+          # GitHub renames asset names that start with a dot.
+          cp docker/.env.example "$RUNNER_TEMP/files/env.example"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "chiro ${GITHUB_REF_NAME#v}" \
+            "$RUNNER_TEMP/files/"*

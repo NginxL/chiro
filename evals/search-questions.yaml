@@ -1,0 +1,234 @@
+# Search eval over sample-vault/ (vault format v0). See evals/README.md.
+#
+# Each question names the documents a good search returns, by their `sample:` key (written into
+# every notes file of the sample vault). `expect` is ordered: the first entry is the best hit.
+# `also` lists documents that are acceptable but not required. `answer` is the fact a Q&A eval
+# should find; search evals ignore it.
+#
+# kind: keyword | semantic | fact | cross-lingual | collection | ocr | negative | exclusion
+# negative: nothing may come back. exclusion: the documents in `forbid` may not come back.
+
+version: 0
+scope: filed   # documents in ID folders only (no inbox, no trash), searched as the vault owner
+
+questions:
+  # --- Finance
+  - q: Kontoauszug März 2026
+    lang: de
+    kind: keyword
+    expect: [bank-statement-2026-03]
+
+  - q: Wann wurde die Nutzungsgebühr doppelt abgebucht?
+    lang: de
+    kind: semantic
+    expect: [bank-statement-2026-03]
+    answer: Im März 2026, am 02.03. und am 03.03.; die Rückbuchung wurde am 02.04. beantragt (Notiz).
+
+  - q: Wann habe ich das Notebook gekauft und was hat es gekostet?
+    lang: de
+    kind: fact
+    expect: [laptop-invoice]
+    answer: Am 14.11.2025 für 1.149,00 €.
+
+  - q: Rechnung Kaffeevollautomat
+    lang: de
+    kind: keyword
+    expect: [coffee-machine-invoice, coffee-machine-invoice-copy]
+
+  - q: Baumarkt Dübel Schrauben
+    lang: de
+    kind: ocr
+    expect: [hardware-store-receipt]
+    answer: 37,85 € am 11.04.2026.
+
+  - q: Wie viele ETF-Anteile habe ich im Februar gekauft?
+    lang: de
+    kind: fact
+    expect: [trade-confirmation-2026-02]
+    answer: 12 Stück zu 98,45 €.
+
+  # --- Work
+  - q: Wie viel netto habe ich im September 2026 bekommen?
+    lang: de
+    kind: fact
+    expect: [payslip-2026-09]
+    answer: 3.567,80 € (mit 1.000 € Erfolgsbonus).
+
+  - q: Kündigungsfrist im Arbeitsvertrag
+    lang: de
+    kind: semantic
+    expect: [employment-contract]
+    answer: Drei Monate zum Monatsende nach der Probezeit.
+
+  - q: Jobangebot aus Manchester, welches Gehalt?
+    lang: de
+    kind: cross-lingual
+    expect: [job-offer]
+    answer: GBP 82,000 im Jahr, Start 1. Januar 2027.
+
+  # --- Leisure
+  - q: When does my flight to Lisbon leave?
+    lang: en
+    kind: fact
+    expect: [flight-lisbon]
+    also: [hotel-lisbon]
+    answer: 14 May 2026 at 07:25 from BER, flight SB 2147.
+
+  - q: Lisbon hotel cancellation deadline
+    lang: en
+    kind: fact
+    expect: [hotel-lisbon]
+    answer: Free cancellation until 7 May 2026.
+
+  - q: Wo sitze ich beim Konzert im Dezember?
+    lang: de
+    kind: fact
+    expect: [concert-ticket]
+    answer: Block C, Reihe 7, Platz 14.
+
+  # --- Health (Sealed: found by the owner, never by a client)
+  - q: Grippeimpfung 2025
+    lang: de
+    kind: ocr
+    expect: [vaccination-influenza-2025]
+
+  - q: Ferritin Blutwerte
+    lang: de
+    kind: ocr
+    expect: [doctor-letter-blood-test]
+    answer: Ferritin 18 ng/ml, erniedrigt.
+
+  # --- Home
+  - q: Wie viel Strom habe ich 2025 verbraucht?
+    lang: de
+    kind: fact
+    expect: [electricity-annual-2025]
+    also: [meter-readings]
+    answer: 2.184 kWh.
+
+  - q: Wie hoch ist mein Stromabschlag seit März 2026?
+    lang: de
+    kind: fact
+    expect: [electricity-advance-2026]
+    answer: 72,00 € im Monat.
+
+  - q: Nachzahlung Nebenkosten 2025
+    lang: de
+    kind: keyword
+    expect: [service-charges-2025]
+    answer: 187,40 €, fällig bis 30.06.2026.
+
+  - q: Wann wird das Haus gedämmt und was kostet mich das?
+    lang: de
+    kind: semantic
+    expect: [modernisation-notice]
+    answer: Ab März 2027, danach rund 38 € mehr Nutzungsgebühr im Monat.
+
+  - q: Wie viele Geschäftsanteile habe ich bei der Genossenschaft?
+    lang: de
+    kind: ocr
+    expect: [lease-contract]
+    answer: Drei Anteile zu je 500,00 €.
+
+  - q: Wann bin ich in die Kastanienallee eingezogen?
+    lang: de
+    kind: semantic
+    expect: [registration-confirmation, lease-contract]
+    answer: Am 01.10.2023.
+
+  - q: Glasfaser Mindestlaufzeit
+    lang: de
+    kind: keyword
+    expect: [fibre-contract]
+    answer: 24 Monate ab Oktober 2023, danach monatlich kündbar.
+
+  - q: Wie oft muss ich die Kaffeemaschine entkalken?
+    lang: de
+    kind: semantic
+    expect: [coffee-machine-manual]
+    answer: Alle 200 Bezüge, mit Wasserfilter nicht nötig.
+
+  - q: washing machine warranty expiry
+    lang: en
+    kind: cross-lingual
+    expect: [washing-machine-warranty]
+    answer: 18.05.2027.
+
+  # --- Admin
+  - q: die Beitragserhöhung der Hausrat vom Frühjahr
+    lang: de
+    kind: semantic
+    expect: [contents-insurance-increase]
+    answer: Ab 01.05.2026 98,40 € statt 89,90 € im Jahr.
+
+  - q: Was kostet die Kfz-Versicherung 2027?
+    lang: de
+    kind: fact
+    expect: [car-insurance-2027]
+    also: [vehicle-tax]
+    answer: 512,36 € im Jahr.
+
+  - q: Wie hoch war meine Steuererstattung für 2024?
+    lang: de
+    kind: fact
+    expect: [tax-assessment-2024]
+    answer: 812,00 €.
+
+  - q: Bruttoarbeitslohn 2025
+    lang: de
+    kind: keyword
+    expect: [payroll-tax-certificate-2025]
+    answer: 58.420,00 €.
+
+  - q: Alle Unterlagen für die Steuererklärung 2025
+    lang: de
+    kind: collection
+    expect:
+      - payroll-tax-certificate-2025
+      - depot-tax-certificate-2025
+      - health-insurance-contributions-2025
+      - service-charges-2025
+      - laptop-invoice
+      - elster-protocol-2025
+
+  - q: Ab wann bekomme ich Rente?
+    lang: de
+    kind: semantic
+    expect: [pension-statement-2026]
+    answer: Ab dem 01.09.2057.
+
+  # --- Education, digital, personal
+  - q: Bachelor Abschlussnote
+    lang: de
+    kind: ocr
+    expect: [bachelor-certificate]
+    answer: 1,7 (gut).
+
+  - q: Matrikelnummer
+    lang: de
+    kind: keyword
+    expect: [enrolment-2017]
+    answer: "2817734"
+
+  - q: hosting invoice October
+    lang: en
+    kind: keyword
+    expect: [hosting-invoice-2026-10]
+    answer: EUR 14.30.
+
+  - q: Wiederherstellungscodes Passwortmanager
+    lang: de
+    kind: keyword
+    expect: [password-manager-recovery]
+
+  # --- Must find nothing
+  - q: Hundesteuer
+    lang: de
+    kind: negative
+    expect: []
+
+  - q: Abschlagsplan 2025
+    lang: de
+    kind: exclusion
+    expect: []
+    forbid: [trashed-advance-2025]   # only in .trash/: trashed documents stay out of search

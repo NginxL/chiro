@@ -1,0 +1,338 @@
+# Running chiro
+
+What you do with a running chiro, after [install.md](install.md): passkeys, AI clients, approvals
+on your phone, the optional services, OCR, backups, restores and mirrors. Every setting is in
+[configuration.md](configuration.md).
+
+The `chiro` command runs inside the container, next to the vault (`/vault`). The examples use
+Compose, run in the folder of `compose.yaml`; with `docker run`, write `docker exec -it chiro` for
+`docker compose exec chiro` and `docker logs chiro` for `docker compose logs chiro`.
+
+```bash
+docker compose exec chiro chiro doctor /vault
+```
+
+`<server>` is your server's name or address, and `https://<server>:8443` stands for chiro's https
+address (`CHIRO_PUBLIC_URL`).
+
+## Memory
+
+A server without swap can stall as a whole when a process runs out of memory, so chiro and each
+companion have a hard cap: `CHIRO_MEMORY` for chiro (`2g` by default), and `mem_limit` in
+`docker/compose.yaml` for the companions (Ollama `2g`, the PII service 3500 MB, ntfy 128 MB).
+chiro's JVM takes half of its cap as heap (`CHIRO_SERVER_OPTS`); OCR and `chiro …` commands in the
+container share the rest. A one-off `docker run` of the image (an import, a doctor check, an eval)
+gets its own cap too: add `-m 1500m` to it.
+
+## Passkeys and the web app
+
+The web app is at chiro's https address: search, browsing, the viewer and what a client sees of a
+document, the inbox, plans, approvals, and the owner's settings.
+It has one owner, who signs in with a passkey;
+there are no passwords. A new instance makes the first passkey with its setup link
+([install.md](install.md#5-first-setup-in-the-browser)). For a vault made in the shell, make a link
+in the container and open it, within ten minutes, in the browser that should hold the passkey:
+
+```bash
+docker compose exec chiro chiro passkeys enroll /vault --name "Laptop"
+```
+
+From then on, the app's Passkeys page adds passkeys on further devices, lists them and the
+signed-in sessions, and removes them; a session lasts at most 14 days, and ends after 3 days without
+use. To recover (a lost phone, no passkey left):
+
+```bash
+docker compose exec chiro chiro passkeys list /vault
+docker compose exec chiro chiro passkeys remove /vault <id>   # and signs its sessions out
+docker compose exec chiro chiro passkeys sign-out /vault      # every browser
+```
+
+Several instances on one server name each keep their own passkeys: a browser offers only the ones
+of the instance it is on.
+
+On a phone, open the https address and add it to the home screen: the app installs as a PWA. Its
+Inbox takes a photo of a letter or files from the phone, and chiro suggests where they go.
+
+### Importing a folder from a laptop
+
+The web app's Import page takes a folder dragged into the browser. From a laptop's command line,
+with the chiro CLI built from this
+repository (`./gradlew :cli:installDist`, then `cli/build/install/chiro/bin/chiro`):
+
+```bash
+chiro import ~/Documents/Archive --server https://<server>:8443 --dry-run
+chiro import ~/Documents/Archive --server https://<server>:8443 --map mapping.yaml
+```
+
+It prints a code; type it into the web app (Import, or `/connect`) to give that one run an import
+key for 12 hours, which opens imports and nothing else. The folder is only read: its files are
+hashed, uploaded in pieces (a run that broke off resumes where it stopped) and wait in chiro's data
+folder until the plans the import proposes are applied, rejected or expired. Review and apply them
+in the web app's Plans. The mapping file is described in [cli.md](cli.md#moving-an-existing-johnnydecimal-folder-in).
+
+## AI clients (MCP)
+
+chiro answers MCP at `/mcp` on its usual port (the 2026-07-28 protocol and, for older clients, 2025-11-25):
+read-only tools for search, browsing and reading, for clients in
+`00-09 System/01 Chiro/clients.yaml`, each with its own token. A new client sees Open documents
+only, until you raise its limit. Without the PII service, chiro serves a cloud client Open
+documents only, whatever its limit says. Every request is in `01 Chiro/audit/`.
+
+The web app's Setup page (and Clients) makes a client and fills its token into ready configs, once.
+Or make one in the container; its token is printed once and only its SHA-256 is kept, so copy it
+straight into the client:
+
+```bash
+docker compose exec chiro chiro clients add /vault --name "Claude Code (Laptop)"
+```
+
+**Claude Code**, with the token where it says `<token>`:
+
+```bash
+claude mcp add --transport http chiro https://<server>:8443/mcp --header "Authorization: Bearer <token>"
+```
+
+**Claude Desktop** runs MCP servers as local programs, so it reaches chiro through
+[`mcp-remote`](https://www.npmjs.com/package/mcp-remote). Quit Desktop, add this to the top level
+of `claude_desktop_config.json` (Settings → Developer → Edit Config), with your token after
+`Bearer `, and start Desktop again:
+
+```json
+"mcpServers": {
+  "chiro": {
+    "command": "npx",
+    "args": ["-y", "mcp-remote", "https://<server>:8443/mcp", "--header", "Authorization:${CHIRO_AUTH}"],
+    "env": { "CHIRO_AUTH": "Bearer <token>" }
+  }
+}
+```
+
+On plain http (`http://<server>:8090/mcp`) add `"--allow-http"` to the arguments; the token then
+crosses the network in clear text, so prefer the https address. On a Mac, Desktop asks whether it
+may use the local network; without it, its log shows `EHOSTUNREACH`.
+
+A client proposes changes (metadata, moves, notes, trash) only once you let it:
+`chiro clients writes /vault <id> approve`. Its plans wait for you under Plans;
+it never applies one. `chiro clients list /vault`
+shows the clients, `chiro clients revoke /vault <id>` stops a token with its next request, and
+`chiro clients limit /vault <id> <tier> --yes` raises a limit.
+
+## Approvals and pushes
+
+Documents at Ask, flagged documents and a client past the bulk brake wait for your approval.
+The approval page is `/approvals/<id>` on chiro's own port; a
+push's link opens that one request, and the web app opens all of them on its Approvals page.
+
+Pushes go through [ntfy](https://ntfy.sh). The `ntfy` profile of `docker/compose.yaml` runs your
+own, with every topic closed: chiro may only write to its topic, your phone may only read it
+(`docker/.env.example` says how to set the token and the phone's password). Any other ntfy works
+with `CHIRO_NTFY_URL` and `CHIRO_NTFY_TOKEN`, as long as the topic is private: whoever can read a
+public topic reads the links.
+
+In the ntfy app (iOS or Android), add your server at the address in `NTFY_BASE_URL` (iOS: exactly
+that address, or the instant pushes do not match), with the account `phone`, and subscribe to the
+topic `chiro`. On Android:
+
+1. Settings → **Default server**: that address.
+2. Settings → **Manage users** → add a user: the same address as **Service URL**, `phone` and its
+   password.
+3. **+**: topic `chiro`, then **Subscribe**.
+4. Allow notifications, and tap **Fix now** when the app asks about battery optimization, or pushes
+   may come late.
+
+The app's **Send test notification** fails, as the phone may only read. Send a test from chiro:
+
+```bash
+docker compose exec chiro chiro approvals test-push
+```
+
+List, approve or deny in the container (the web app's Approvals page does the same):
+
+```bash
+docker compose exec chiro chiro approvals list /vault
+docker compose exec chiro chiro approvals approve /vault <id> [--hour]
+```
+
+**Values in clear** are off by default. To let a
+client ask for single redacted values, set `reveal: approve` on a tier in `policies.yaml` (the web
+app's Policies page). A cloud client at that tier gets placeholders such as `<IBAN_1>` and calls
+the tool `reveal` for the ones it wants; the push and the page show exactly those values, and once
+you approve, the same call returns them once. `bulk_brake.reveals` caps the requests per client and
+hour.
+
+## Semantic search (Ollama)
+
+With `CHIRO_OLLAMA_URL` set (or the `ollama` profile), chiro embeds every document and merges full
+text and vectors. It gets its model (`CHIRO_EMBED_MODEL`,
+`embeddinggemma` by default) into Ollama by itself; search uses words alone meanwhile, and
+`/api/status` shows the download. Ollama has no sign-in, so publish no port for it on your network:
+chiro reaches it on a Docker network by its name.
+
+Ollama unloads a model after a few idle minutes, so the first search after a pause waits a few
+seconds. To keep it loaded, set `search_model: keep` in the vault's Policies settings;
+it then holds about 1 GB of memory. Several
+instances can share one Ollama: the model stays loaded while any of them says `keep`.
+
+To measure embedding models against an Ollama from a laptop, tunnel to it and run the eval (from
+this repository):
+
+```bash
+ssh -N -L 127.0.0.1:11435:127.0.0.1:11434 <server> &
+CHIRO_OLLAMA_URL=http://127.0.0.1:11435 ./gradlew :core:test --tests '*SemanticSearchEvalTest*'
+```
+
+## Redaction
+
+### The cloud classifier
+
+Filing suggestions can be reviewed by Claude Haiku.
+It is off until you turn it on in the web app (Clients, its entry), and it needs
+`ANTHROPIC_API_KEY` in chiro's environment; chiro never asks for the key. Put your own names into the
+known-secrets list (below) first. `chiro import --no-cloud` and `chiro inbox --intake --no-cloud`
+keep one run local. Every call is in `01 Chiro/audit/`.
+
+### Known secrets
+
+Your own and your family's names, address, IBANs and ID numbers, redacted before anything leaves
+the server. The list lives encrypted in chiro's data folder
+(`/data/known-secrets.age`); its key is `CHIRO_SECRETS_KEY`. Make the key without showing it, and
+keep a copy offline, in a password manager: without it the list is lost.
+
+```bash
+docker compose exec -T chiro chiro known-secrets keygen >> .env   # then docker compose up -d
+docker compose exec chiro chiro known-secrets add --type person --note me
+docker compose exec chiro chiro known-secrets add --type iban
+docker compose exec chiro chiro known-secrets list
+```
+
+The web app adds entries too. Types: `person`, `address` ("Straße 1, 12345 Ort"), `date_of_birth`,
+`phone`, `email`, `iban`, `tax_id`, `social_security`, `id_number`, `license_plate`, `other`.
+`chiro known-secrets test FILE` prints a text with what the list finds replaced; `export` and `import`
+move the list as plain YAML (never into the vault). A key that does not open the list stops
+everything that needs it, and the cloud classifier sends nothing.
+
+### PII detection
+
+Presidio with GLiNER finds the personal data the known-secrets list does not know:
+the image `ghcr.io/verbindolai/chiro-pii`, the `pii`
+profile of `docker/compose.yaml`, or a container of its own (`CHIRO_PII_URL`). It keeps
+nothing, so several instances can share one (`CHIRO_PII_URL`). Its models (1.6 GB) download at the
+first start, which takes a few minutes. chiro analyses every Redacted and Ask document in the
+background, a few seconds a page; `/api/status` shows `piiDetection`. Until a document is analysed,
+no cloud client gets its redacted text. The models answer one call at a time; `/health` answers at
+once, also while they work.
+
+The same service runs the injection scanner's classifier (`NeuralTrust/prompt-guard-oss-small`,
+about 0.5 GB more); chiro asks it about every file's text
+after each sync and logs what it flags.
+
+`chiro eval-redaction` measures redaction recall on labelled text, per type, for the known-secrets
+list, the PII service and both together, and prints counts only. On invented data:
+
+```bash
+chiro eval-redaction --synthetic evals/pii-synthetic.jsonl
+```
+
+`--labels <folder>` reads your own labelled documents instead (`text/<doc>.txt` and
+`labels/labels.jsonl`); run it where they are, with a read-only mount, since it sends each text to
+the PII service.
+
+## OCR
+
+The image carries OCRmyPDF and Tesseract with German and English.
+chiro OCRs new inbox files in the background, one page at a time at
+low priority; filed documents only get OCR through `chiro ocr`, as plans for review:
+
+```bash
+docker compose exec chiro chiro ocr /vault --dry-run   # what needs OCR
+docker compose exec chiro chiro ocr /vault             # one plan per document
+docker compose exec chiro chiro apply /vault --all
+docker compose logs chiro | grep OCR          # what the background did, and how long it took
+```
+
+`CHIRO_OCR=off` turns it off; `CHIRO_OCR_JOBS=2` runs two pages at a time, at the cost of the
+server's responsiveness meanwhile.
+
+## Backups
+
+[install.md](install.md#6-backups) sets them up. After the first snapshot, and then every 30 days,
+chiro restores the last snapshot whole into `/data/restore-check` and compares every document file
+with the `sha256` in its notes file; every 7 days
+`restic check` reads a twelfth of the repository's data. Both show on the Backups page ("Test a
+restore now" runs them), go into the audit log, and push when they fail. A test restore needs the
+vault's size free for a few minutes; `CHIRO_RESTORE_CHECK_DIR` names another place.
+
+### Restoring
+
+From any machine with restic that reaches the backup, or through the image (while the backups have
+no password, every command takes `--insecure-no-password`):
+
+```bash
+docker run --rm -it --entrypoint restic -e RESTIC_REPOSITORY=/backup/chiro \
+  -v /path/to/backups:/backup:ro ghcr.io/verbindolai/chiro:release --insecure-no-password snapshots
+```
+
+`restic restore <id> --target /restore` (with a folder mounted there) brings a snapshot back,
+`--include '/vault/10-19 …'` a part of it; `restic mount` shows every snapshot as folders. Restore
+into an empty folder and point an instance at it, rather than over the live vault: chiro then reads
+the restored vault as it is, its notes files tell it every document's hash, and `chiro doctor`
+checks it.
+
+## Mirrors
+
+A mirror is a folder that a sync tool carries to your devices:
+chiro fills it with the original files of the filed documents up to the mirror's tier and in its
+areas, with their notes files, and keeps it in
+step, one way. The list is `00-09 System/01 Chiro/mirrors.yaml`, edited on the web app's
+**Mirrors** page. Each lies in chiro's data folder, `/data/mirrors/<name>` (`CHIRO_MIRRORS` names
+another folder; never one inside the vault).
+
+- **One way.** A file a device deletes comes back; a file a device changes goes aside and the
+  vault's version comes back: Markdown into the mirror's `Changed/`, where it waits, other files
+  into `Inbox/`. Nothing in a mirror changes the vault.
+- **The brake.** A run that would remove more than 10 files and more than 10 % of a mirror at once
+  waits, with a push, until you confirm on the Mirrors page.
+- **Write-back**,
+  off unless you tick it in a mirror's form: a
+  device's edits to notes files and Markdown documents, and its moves, renames and deletes of
+  documents, come back as plans for you to review; the device keeps its version while the plan
+  waits. A sync tool's conflict copy is never
+  imported as a new document.
+- **Inbox.** What a device puts into a mirror's `Inbox/` comes into chiro's inbox about a minute
+  later, with a suggestion.
+
+**Syncthing**, two folders per mirror:
+
+1. `<data folder>/mirrors/<name>` as **Send Only**, with `Inbox` and `Changed` in its ignore
+   patterns, shared with the device, where it is **Receive Only**. A device then never sends
+   chiro's files back. For a mirror with write-back, make it **Send & Receive** on both sides,
+   still ignoring `Inbox` and `Changed`.
+2. `<data folder>/mirrors/<name>/Inbox` as **Send & Receive** on both sides: a file dropped on the
+   device arrives, and its removal after the import reaches the device.
+
+**A cloud without a headless client** (pCloud, for one): rclone carries the folder there one way,
+on a schedule, and a second line brings its `Inbox` back:
+
+```bash
+rclone sync <data folder>/mirrors/<name> pcloud:chiro --exclude '/Inbox/**' --exclude '/Changed/**' --exclude '.*'
+rclone move pcloud:chiro/Inbox <data folder>/mirrors/<name>/Inbox --exclude '.*'
+```
+
+`rclone sync` overwrites what a device changed in the cloud, so leave write-back off for such a
+mirror.
+
+## Trying chiro on the sample vault
+
+`sample-vault/` is a fictional vault for tests and demos, generated by
+`./gradlew :tools:sample-vault-gen:run`. Copy it into an instance's vault folder to try chiro with
+documents in it. From a Mac, `COPYFILE_DISABLE=1` and `--no-xattrs` keep `._*` files out of the
+copy (chiro would take each for a new document); `.chiro/` and `.obsidian/` stay behind:
+
+```bash
+COPYFILE_DISABLE=1 tar -C sample-vault --no-xattrs --exclude=./.chiro --exclude=./.obsidian -cf - . \
+  | ssh <server> 'd=/path/to/test/vault; rm -rf "$d"; mkdir -p "$d"; tar -C "$d" -xf -'
+```
+
+Its two AI clients use the sample tokens `sample-token-claude-desktop` (cloud, Open) and
+`sample-token-local-agent` (local, Redacted). They are public, so never use the sample vault's
+`clients.yaml` on an instance others can reach, and put a raised limit back after a test.

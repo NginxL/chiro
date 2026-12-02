@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/verbindolai/chiro/docs/vault-format/schemas/mirrors.schema.json",
+  "title": "chiro mirrors.yaml (v0)",
+  "description": "00-09 System/01 Chiro/mirrors.yaml: sync targets, one per folder on the server, never per device. See docs/vault-format.md. Semantic checks the schema cannot express: names are unique, and tier_limit names a defined tier other than the server-only one.",
+  "type": "object",
+  "required": ["chiro", "mirrors"],
+  "properties": {
+    "chiro": { "const": 0 },
+    "mirrors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "tier_limit", "areas", "active", "created"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "tier_limit": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "areas": {
+            "oneOf": [
+              { "const": "all" },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "pattern": "^[1-9]0-[1-9]9$" },
+                "uniqueItems": true
+              }
+            ]
+          },
+          "active": { "type": "boolean" },
+          "sync_tool": { "type": "string" },
+          "write_back": { "type": "boolean" },
+          "created": { "type": "string", "format": "date-time" },
+          "revoked": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  }
+}

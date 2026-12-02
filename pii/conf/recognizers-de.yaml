@@ -1,0 +1,131 @@
+# German PII recognizers that chiro adds to Presidio (variants c, d, e).
+#
+# Presidio 2.2.366 already ships German recognizers for the tax ID, tax number, social
+# insurance number (RVNR), health insurance number (KVNR), licence plate, ID card, passport
+# and driving licence. They are disabled by default; recognizers_de.py turns them on. This
+# file only adds what they miss. Entity names here are chiro's placeholder types.
+#
+#   patterns:  plain regex recognizers (Presidio PatternRecognizer) with optional context words
+#   checksums: spaced/dotted print forms of the checksummed numbers; separators are removed
+#              and the built-in recognizer's checksum decides
+#   keyed:     a label keyword ("Kundennummer:") followed closely by a value; the value is the
+#              entity. Covers numbers that only a nearby label makes personal.
+# Context words are matched on spaCy lemmas, lower-cased, a few tokens around the hit.
+
+patterns:
+  - name: DeStreetAddressRecognizer
+    entity: ADDRESS
+    patterns:
+      # Street name ending in a common suffix + house number: "Musterstraße 12a", "Lindenring 3"
+      - name: street_suffix
+        regex: '\b(?:[A-ZÄÖÜ][a-zäöüß]+[- ])*[A-ZÄÖÜ][a-zäöüß-]*(?:straße|strasse|str\.|weg|allee|platz|gasse|ring|damm|ufer|chaussee|steig|pfad|markt|hof|berg|graben|wall|tor|garten|park|kamp|feld|stieg|twete|grund|höhe|winkel|zeile|anger)\s{1,3}\d{1,4}(?:\s?[a-zA-Z](?![a-zäöüß]))?(?:\s?[-/]\s?\d{1,4}[a-z]?)?'
+        score: 0.6
+      # Separate-word streets: "Am Markt 3", "An der Kirche 5", "Zum Berge 1"
+      - name: street_prefix
+        regex: '\b(?:Am|An der|An den|Auf dem|Auf der|Im|In der|In den|Zum|Zur|Unter den|Hinter dem|Hinter der|Vor dem|Bei der)\s[A-ZÄÖÜ][a-zäöüß-]+\s{1,3}\d{1,4}(?:\s?[a-zA-Z](?![a-zäöüß]))?'
+        score: 0.4
+    context: [wohnhaft, anschrift, adresse, wohnort, straße, wohnung, mieter, vermieter]
+
+  - name: DePostcodeCityRecognizer
+    entity: ADDRESS
+    patterns:
+      # "38100 Braunschweig", "D-30159 Hannover", "30159 Hannover-Linden": a city word follows
+      - name: plz_city
+        regex: '\b(?:D-)?\d{5}\s{1,3}[A-ZÄÖÜ][a-zäöüß]+(?:[ -](?:[A-ZÄÖÜ][a-zäöüß]+|an der|am|im|in|bei|ob der|\(\w+\)))*'
+        score: 0.4
+    context: [wohnhaft, anschrift, adresse, wohnort, plz, ort, postleitzahl]
+
+checksums:
+  # "12 345 678 901", "12.345.678.901"
+  - name: DeTaxIdSpacedRecognizer
+    entity: DE_TAX_ID
+    algorithm: steuer_id
+    regex: '\b[1-9]\d(?:[ .]\d{3}){3}\b'
+    score: 0.6
+    context: [identifikationsnummer, steuer-id, steuerid, idnr, steuer-idnr, tin, steuerliche]
+
+  # "12 150790 M 123", "12 150790 M 12 3"
+  - name: DeSocialSecuritySpacedRecognizer
+    entity: DE_SOCIAL_SECURITY
+    algorithm: rvnr
+    regex: '\b\d{2}\s?\d{6}\s?[A-Z]\s?\d{2}\s?\d\b'
+    score: 0.8
+    context: [versicherungsnummer, sozialversicherungsnummer, rentenversicherungsnummer, sv-nummer, rvnr]
+
+  # "A 12345678 9", "A123 456 789"
+  - name: DeHealthInsuranceSpacedRecognizer
+    entity: DE_HEALTH_INSURANCE
+    algorithm: kvnr
+    regex: '\b[A-Z]\s?\d{3}\s?\d{3}\s?\d{2}\s?\d\b'
+    score: 0.6
+    context: [krankenversichertennummer, versichertennummer, kvnr, krankenkasse]
+
+keyed:
+  # A value within max_gap characters after a form label (same or next line), with at least
+  # min_digits digits; letters, digits, spaces, "/", "-", "." are allowed inside it.
+  # Labels: any word shaped like a German form label ("Kundennummer", "Vorgangs-Nr.",
+  # "Kassenzeichen", "Kunden-ID", "Mandatsreferenz"), except those whose value is not
+  # personal. Labels are compared normalised: lower case, without ".-: ", "nr" -> "nummer".
+  - name: DeKeyedIdRecognizer
+    entity: ID_NUMBER
+    score: 0.7
+    max_gap: 40
+    min_digits: 3
+    label_regex: '(?<![\wäöüß])([A-Za-zÄÖÜäöüß][A-Za-zÄÖÜäöüß.\-]*?(?:nummer|Nummer|nr\.?|Nr\.?|zeichen|Zeichen|referenz|Referenz|-ID|-Id|ID|konto|Konto)|eTIN)(?![A-Za-zäöüß])'
+    exclude:
+      - Rechnungsnummer
+      - Bestellnummer
+      - Auftragsnummer
+      - Artikelnummer
+      - Belegnummer
+      - Lieferscheinnummer
+      - Sendungsnummer
+      - Transaktionsnummer
+      - Seitennummer
+      - Formularnummer
+      - Versionsnummer
+      - Hausnummer
+      - Telefonnummer
+      - Faxnummer
+      - Tel-Nr
+      - Fax-Nr
+      - Mobilnummer
+      - Rufnummer
+      - Handelsregisternummer
+      - Registernummer
+      - USt-IdNr
+      - USt-ID
+      - Umsatzsteuer-ID
+      - Umsatzsteuer-Identifikationsnummer
+      - Gläubiger-ID
+      - Gläubiger-Identifikationsnummer
+      - Bankleitzahl
+      - Warenzeichen
+      - Sonderzeichen
+      - Schriftzeichen
+      - Kennzeichen
+    # Labels whose value belongs to a more specific type
+    entity_overrides:
+      Steuernummer: DE_TAX_NUMBER
+      Identifikationsnummer: DE_TAX_ID
+      Steuer-ID: DE_TAX_ID
+      Steuer-IdNr: DE_TAX_ID
+      Sozialversicherungsnummer: DE_SOCIAL_SECURITY
+      Rentenversicherungsnummer: DE_SOCIAL_SECURITY
+      SV-Nummer: DE_SOCIAL_SECURITY
+
+  - name: DeDateOfBirthRecognizer
+    entity: DATE_OF_BIRTH
+    score: 0.85
+    max_gap: 60
+    value: date
+    keywords:
+      - Geburtsdatum
+      - geboren am
+      - geboren
+      - geb. am
+      - geb.
+      - Geb.-Datum
+      - Geburtstag
+      - Date of birth
+      - Birth date

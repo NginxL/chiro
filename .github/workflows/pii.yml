@@ -1,0 +1,75 @@
+name: PII image
+
+# chiro's PII service as an image, so nobody builds it on their server: built when pii/
+# changes, published from main as :main and from a v* tag as :release and its version, as chiro's.
+# A pull request only builds it. Tags run whatever changed (path filters do not apply to them).
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["pii/**", ".github/workflows/pii.yml"]
+  pull_request:
+    paths: ["pii/**", ".github/workflows/pii.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The HTTP side with stand-in models: Flask only, as requirements.txt pins it.
+  test:
+    name: Test PII service
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - run: |
+          pip install "$(grep '^flask==' pii/requirements.txt)"
+          python -m unittest discover -s pii/tests -v
+
+  image:
+    name: ${{ github.event_name == 'push' && 'Publish PII image' || 'Build PII image' }}
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}-pii
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=release,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: pii
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=pii
+          cache-to: type=gha,mode=max,scope=pii

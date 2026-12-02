@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/verbindolai/chiro/docs/vault-format/schemas/clients.schema.json",
+  "title": "chiro clients.yaml (v0)",
+  "description": "00-09 System/01 Chiro/clients.yaml: software that connects to chiro's API with a token, such as AI clients over MCP, and the cloud classifier chiro calls itself (kind: classifier). See docs/vault-format.md. Never holds a token or an API key in clear text.",
+  "type": "object",
+  "required": ["chiro", "clients"],
+  "properties": {
+    "chiro": { "const": 0 },
+    "clients": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$" },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["classifier"] },
+          "trust": { "enum": ["local", "cloud"] },
+          "tier_limit": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "write_mode": { "enum": ["none", "approve", "auto"] },
+          "token_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "model": { "type": "string", "minLength": 1 },
+          "active": { "type": "boolean" },
+          "excerpt": { "type": "boolean" },
+          "redact": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "keep_sent": { "type": "integer", "minimum": 0, "description": "Days .chiro/sent/ keeps what each cloud classifier call sent; 0 keeps nothing." },
+          "created": { "type": "string", "format": "date-time" },
+          "revoked": { "type": "string", "format": "date-time" }
+        },
+        "if": { "required": ["kind"], "properties": { "kind": { "const": "classifier" } } },
+        "then": {
+          "required": ["id", "name", "kind", "trust", "model", "active", "created"],
+          "not": { "required": ["token_sha256"] }
+        },
+        "else": { "required": ["id", "name", "trust", "tier_limit", "write_mode", "token_sha256", "created"] }
+      }
+    }
+  }
+}

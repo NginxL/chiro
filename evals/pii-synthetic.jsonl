@@ -1,0 +1,24 @@
+{"id": "s01", "text": "Sehr geehrte Frau Erika Mustermann,\nIhre Steuerliche Identifikationsnummer lautet 86 095 742 719.", "entities": [{"type": "PERSON", "text": "Erika Mustermann"}, {"type": "TAX_ID", "text": "86 095 742 719"}]}
+{"id": "s02", "text": "Versicherungsnummer: 15 070649 C 103\nName: Hans Meier, geb. am 07.06.1949", "entities": [{"type": "SOCIAL_SECURITY", "text": "15 070649 C 103"}, {"type": "PERSON", "text": "Hans Meier"}, {"type": "DATE_OF_BIRTH", "text": "07.06.1949"}]}
+{"id": "s03", "text": "Rentenversicherungsnummer 15070649C103", "entities": [{"type": "SOCIAL_SECURITY", "text": "15070649C103"}]}
+{"id": "s04", "text": "Krankenversichertennummer: A000500015\nKrankenkasse: Musterkasse", "entities": [{"type": "ID_NUMBER", "text": "A000500015"}]}
+{"id": "s05", "text": "Bitte überweisen Sie den Betrag auf das Konto DE02 1203 0000 0000 2020 51 (Kontoinhaber: Max Mustermann).", "entities": [{"type": "IBAN", "text": "DE02 1203 0000 0000 2020 51"}, {"type": "PERSON", "text": "Max Mustermann"}]}
+{"id": "s06", "text": "IBAN: DE02120300000000202051\nBIC: BYLADEM1001", "entities": [{"type": "IBAN", "text": "DE02120300000000202051"}]}
+{"id": "s07", "text": "Das Fahrzeug mit dem amtlichen Kennzeichen K-AB 1234 wurde am Montag abgeschleppt.", "entities": [{"type": "LICENSE_PLATE", "text": "K-AB 1234"}]}
+{"id": "s08", "text": "Kfz-Kennzeichen: H XY 99E", "entities": [{"type": "LICENSE_PLATE", "text": "H XY 99E"}]}
+{"id": "s09", "text": "Ihr Pkw M-AB-123 ist zur Hauptuntersuchung fällig.", "entities": [{"type": "LICENSE_PLATE", "text": "M-AB-123"}]}
+{"id": "s10", "text": "Sie erreichen mich unter Tel.: 089 1234567 oder mobil +49 171 2345678.", "entities": [{"type": "PHONE", "text": "089 1234567"}, {"type": "PHONE", "text": "+49 171 2345678"}]}
+{"id": "s11", "text": "Telefon 040/123456, Fax 040/123457, E-Mail erika.mustermann@example.de", "entities": [{"type": "PHONE", "text": "040/123456"}, {"type": "PHONE", "text": "040/123457"}, {"type": "EMAIL", "text": "erika.mustermann@example.de"}]}
+{"id": "s12", "text": "Geburtsdatum: 3. März 1985\nGeburtsort: Musterstadt", "entities": [{"type": "DATE_OF_BIRTH", "text": "3. März 1985"}]}
+{"id": "s13", "text": "Erika Mustermann\nHeidestraße 17\n51147 Köln", "entities": [{"type": "PERSON", "text": "Erika Mustermann"}, {"type": "ADDRESS", "text": "Heidestraße 17"}, {"type": "ADDRESS", "text": "51147 Köln"}]}
+{"id": "s14", "text": "Mieter: Jonas Beispiel, wohnhaft Am Markt 3, 04109 Leipzig", "entities": [{"type": "PERSON", "text": "Jonas Beispiel"}, {"type": "ADDRESS", "text": "Am Markt 3"}, {"type": "ADDRESS", "text": "04109 Leipzig"}]}
+{"id": "s15", "text": "Kundennummer: 4711 0815\nRechnungsnummer: 2023-000123\nRechnungsdatum: 12.12.2023", "entities": [{"type": "ID_NUMBER", "text": "4711 0815"}]}
+{"id": "s16", "text": "Vertragsnummer 123-456-789 · Zählernummer 1ESY1160123456", "entities": [{"type": "ID_NUMBER", "text": "123-456-789"}, {"type": "ID_NUMBER", "text": "1ESY1160123456"}]}
+{"id": "s17", "text": "Versicherungsschein-Nr. VS-2020/12345\nVersicherungsnehmer: Lena Probe, Lindenallee 5a, 70173 Stuttgart", "entities": [{"type": "ID_NUMBER", "text": "VS-2020/12345"}, {"type": "PERSON", "text": "Lena Probe"}, {"type": "ADDRESS", "text": "Lindenallee 5a"}, {"type": "ADDRESS", "text": "70173 Stuttgart"}]}
+{"id": "s18", "text": "Steuernummer: 13/215/12345\nFinanzamt Musterstadt", "entities": [{"type": "TAX_ID", "text": "13/215/12345"}]}
+{"id": "s19", "text": "Ihre Beitragsnummer: 123 456 789\nRundfunkbeitrag für die Wohnung Kastanienweg 12", "entities": [{"type": "ID_NUMBER", "text": "123 456 789"}, {"type": "ADDRESS", "text": "Kastanienweg 12"}]}
+{"id": "s20", "text": "Kindergeldnummer 123FK456789 – Kinder: Paul Beispiel (geboren am 14.05.2015)", "entities": [{"type": "ID_NUMBER", "text": "123FK456789"}, {"type": "PERSON", "text": "Paul Beispiel"}, {"type": "DATE_OF_BIRTH", "text": "14.05.2015"}]}
+{"id": "s21", "text": "Personalnummer 00451\nSV-Nummer 15070649C103\nSteuer-ID 86095742719\nKonfession: rk", "entities": [{"type": "ID_NUMBER", "text": "00451"}, {"type": "SOCIAL_SECURITY", "text": "15070649C103"}, {"type": "TAX_ID", "text": "86095742719"}]}
+{"id": "s22", "text": "Der Betrag von 1.234,56 EUR wird am 01.12.2023 fällig. Bestellnummer 98765432.", "entities": []}
+{"id": "s23", "text": "Sachbearbeiterin: Frau Dr. Sabine Muster, Durchwahl 0221 555-2345", "entities": [{"type": "PERSON", "text": "Sabine Muster"}, {"type": "PHONE", "text": "0221 555-2345"}]}
+{"id": "s24", "text": "Zwischen Herrn Thomas Probe, Birkenweg 9, 28195 Bremen (Vermieter) und Frau Anna Test (Mieterin) wird folgender Mietvertrag geschlossen.", "entities": [{"type": "PERSON", "text": "Thomas Probe"}, {"type": "ADDRESS", "text": "Birkenweg 9"}, {"type": "ADDRESS", "text": "28195 Bremen"}, {"type": "PERSON", "text": "Anna Test"}]}

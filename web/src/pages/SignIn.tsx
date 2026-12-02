@@ -1,0 +1,74 @@
+import { useState } from 'react'
+import { api, message } from '../api.ts'
+import { HttpsHelp } from '../https.tsx'
+import { Wordmark } from '../icons.tsx'
+import type { Session } from '../types.ts'
+import { passkeyError, passkeysAvailable, getPasskey } from '../webauthn.ts'
+
+type Options = { ceremony: string; publicKey: Record<string, unknown> }
+
+/** What a browser that is not signed in sees: the passkey sign-in, or why it is not possible. Nothing of the vault. */
+export default function SignIn({ session, onSignedIn }: { session: Session; onSignedIn: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const state = session.passkeys
+  const browserProblem = passkeysAvailable()
+  const elsewhere = state?.origin && state.origin !== window.location.origin ? state.origin : null
+
+  async function signIn() {
+    setBusy(true)
+    setError(null)
+    try {
+      const options = await api.post<Options>('/api/passkeys/login/options')
+      const credential = await getPasskey(options.publicKey)
+      await api.post('/api/passkeys/login', { ceremony: options.ceremony, credential })
+      onSignedIn()
+    } catch (e) {
+      setError(e instanceof DOMException ? passkeyError(e) : message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="sign-in">
+      <h1>
+        <Wordmark />
+      </h1>
+      {elsewhere ? (
+        <p className="lead">
+          Sign in at chiro’s own address: <a href={elsewhere}>{elsewhere}</a>. Passkeys belong to that address.
+        </p>
+      ) : !state?.ready ? (
+        <HttpsHelp reason={state?.message} />
+      ) : browserProblem && !window.isSecureContext ? (
+        <HttpsHelp />
+      ) : browserProblem ? (
+        <p className="lead">{browserProblem}</p>
+      ) : !state.enrolled ? (
+        <>
+          <p className="lead">No passkey is enrolled yet.</p>
+          <p>The first one comes from the server. Run there:</p>
+          <pre>chiro passkeys enroll /vault --name "MacBook"</pre>
+          <p>
+            (in Docker: <code>docker exec chiro chiro passkeys enroll /vault --name "Laptop"</code>) and open the link it
+            prints in this browser within ten minutes.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="lead">The archive’s owner signs in with a passkey.</p>
+          <p>
+            <button className="primary" disabled={busy} onClick={() => void signIn()}>
+              Sign in with a passkey
+            </button>
+          </p>
+          {error && <p className="notice error">{error}</p>}
+          <p className="muted">
+            Lost every passkey? On the server, <code>chiro passkeys enroll /vault</code> makes a link for a new one.
+          </p>
+        </>
+      )}
+    </main>
+  )
+}

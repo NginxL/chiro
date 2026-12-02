@@ -1,0 +1,27 @@
+<configuration>
+    <!-- java.util.logging (Lucene) comes through the bridge main installs; its levels follow these. -->
+    <contextListener class="ch.qos.logback.classic.jul.LevelChangePropagator">
+        <resetJUL>true</resetJUL>
+    </contextListener>
+
+    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%thread] %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="STDOUT"/>
+    </root>
+
+    <logger name="io.netty" level="WARN"/>
+    <!-- Ktor's start lines (autoreload, "Responding at"): chiro logs its own. -->
+    <logger name="io.ktor.server.Application" level="WARN"/>
+    <!-- The MCP SDK: every client's initialize at INFO; a random key for state that only this chiro
+         reads; a client's wrong arguments, which the client is told itself. -->
+    <logger name="io.modelcontextprotocol" level="WARN"/>
+    <logger name="io.modelcontextprotocol.modern.server.HmacRequestStateCodec" level="ERROR"/>
+    <logger name="io.modelcontextprotocol.util.ToolInputValidator" level="ERROR"/>
+    <!-- Lucene without the incubating vector module: search works, a little slower. -->
+    <logger name="org.apache.lucene.internal.vectorization" level="ERROR"/>
+</configuration>

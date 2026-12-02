@@ -1,0 +1,11 @@
+# chiro's PII service (ADR 0004). Pinned as measured in the spike; torch (CPU) and the spaCy
+# model are installed by the Dockerfile.
+presidio-analyzer==2.2.366
+gliner==0.2.30
+spacy==3.8.18
+flask==3.1.3
+# transformers 5 loads mdeberta's tokenizer through tiktoken and fails; GLiNER 0.2.30 takes 4.x.
+transformers==4.57.6
+pyyaml==6.0.3
+# mdeberta's tokenizer conversion (SentencePiece -> fast tokenizer) needs protobuf
+protobuf==7.36.2

@@ -1,0 +1,22 @@
+# chiro's PII service built from this folder, for working on it. To run it, use the
+# published image instead: the `pii` profile of docker/compose.yaml.
+#   docker compose -p chiro-pii-dev up -d --build
+# chiro on this machine then reaches it with CHIRO_PII_URL=http://127.0.0.1:3000.
+services:
+  pii:
+    build: .
+    image: chiro-pii:local
+    restart: unless-stopped
+    # About 1.9 GB steady; loading the fp32 weights before halving the embeddings peaks near 3.1 GB.
+    mem_limit: 3500m
+    environment:
+      TORCH_THREADS: "4"
+      OMP_NUM_THREADS: "4"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      # Hugging Face cache: the models, downloaded on the first start (1.6 GB).
+      - pii-models:/models
+
+volumes:
+  pii-models:

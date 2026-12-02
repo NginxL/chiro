@@ -1,0 +1,162 @@
+# Starter Johnny.Decimal scheme for personal admin (vault format v0).
+# `chiro init` creates these areas and categories with their folder notes; IDs are created
+# as documents are filed. It is only folders and folder notes: rename, add or remove freely.
+#
+# tier: set in the folder note; everything not set inherits policies.yaml `default_tier`
+# (redacted). A child can only tighten what its parents set.
+# ids: how IDs inside the category are meant to be cut. Document types and tags, not more
+# folders, tell a contract from a payslip.
+
+chiro: 0
+name: personal-admin
+languages: [de, en]
+
+areas:
+  - number: "00-09"
+    name: { de: System, en: System }
+    categories:
+      - number: "01"
+        name: { de: Chiro, en: Chiro }
+        about: { de: "chiros Regeln, Clients und Protokolle", en: "chiro's policies, clients and logs" }
+      - number: "02"
+        name: { de: Eingang, en: Inbox }
+        about: { de: "Noch nicht geprüfte Dokumente", en: "Documents waiting for review" }
+
+  - number: "10-19"
+    name: { de: Finanzen, en: Finance }
+    categories:
+      - number: "11"
+        name: { de: Bank & Depot, en: Banking & investments }
+        ids: { de: "eine ID je Bank oder Broker", en: "one ID per bank or broker" }
+      - number: "12"
+        name: { de: Rechnungen & Belege, en: Invoices & receipts }
+        ids: { de: "eine ID je Händler oder Thema", en: "one ID per shop or topic" }
+      - number: "13"
+        name: { de: Kredite & Schulden, en: Loans & debts }
+        ids: { de: "eine ID je Kredit", en: "one ID per loan" }
+
+  - number: "20-29"
+    name: { de: Arbeit, en: Work }
+    tier: ask
+    categories:
+      - number: "21"
+        name: { de: Arbeitgeber, en: Employers }
+        ids: { de: "eine ID je Arbeitgeber", en: "one ID per employer" }
+      - number: "22"
+        name: { de: Bewerbungen, en: Job applications }
+      - number: "23"
+        name: { de: Selbstständigkeit, en: Self-employment }
+
+  - number: "30-39"
+    name: { de: Freizeit, en: Leisure }
+    categories:
+      - number: "31"
+        name: { de: Reisen, en: Travel }
+        ids: { de: "eine ID je Reise", en: "one ID per trip" }
+      - number: "32"
+        name: { de: Tickets & Veranstaltungen, en: Tickets & events }
+      - number: "33"
+        name: { de: Hobbys, en: Hobbies }
+        ids: { de: "eine ID je Hobby", en: "one ID per hobby" }
+
+  - number: "40-49"
+    name: { de: Gesundheit, en: Health }
+    tier: sealed
+    categories:
+      - number: "41"
+        name: { de: Krankenversicherung, en: Health insurance }
+        ids: { de: "eine ID je Versicherung", en: "one ID per insurer" }
+      - number: "42"
+        name: { de: Arztbriefe & Befunde, en: Medical letters & results }
+        ids: { de: "eine ID je Anlass oder Praxis", en: "one ID per condition or practice" }
+      - number: "43"
+        name: { de: Impfungen, en: Vaccinations }
+      - number: "44"
+        name: { de: Rezepte & Rechnungen, en: Prescriptions & bills }
+
+  - number: "50-59"
+    name: { de: Zuhause, en: Home }
+    categories:
+      - number: "51"
+        name: { de: Wohnung, en: Housing }
+        ids: { de: "eine ID je Adresse", en: "one ID per address" }
+      - number: "52"
+        name: { de: Energie & Wasser, en: Energy & water }
+        ids: { de: "eine ID je Vertrag", en: "one ID per contract" }
+      - number: "53"
+        name: { de: Internet & Telefon, en: Internet & phone }
+        ids: { de: "eine ID je Vertrag", en: "one ID per contract" }
+      - number: "54"
+        name: { de: Rundfunkbeitrag, en: TV licence }
+      - number: "55"
+        name: { de: Geräte & Garantien, en: Appliances & warranties }
+        tier: open
+        ids: { de: "eine ID je Gerät", en: "one ID per device" }
+
+  - number: "60-69"
+    name: { de: Verwaltung, en: Admin }
+    categories:
+      - number: "61"
+        name: { de: Versicherungen, en: Insurance }
+        ids: { de: "eine ID je Vertrag", en: "one ID per policy" }
+      - number: "62"
+        name: { de: Steuer, en: Tax }
+        tier: ask
+        ids: { de: "eine ID je Art (Erklärungen, Bescheide, Lohnsteuer)", en: "one ID per kind (returns, assessments, payroll tax)" }
+      - number: "63"
+        name: { de: Rente, en: Pension }
+      - number: "64"
+        name: { de: Sozialversicherung, en: Social security }
+      - number: "65"
+        name: { de: Behörden, en: Authorities }
+        ids: { de: "eine ID je Behörde oder Anlass", en: "one ID per authority or matter" }
+      - number: "66"
+        name: { de: Verträge & Abos, en: Contracts & subscriptions }
+        ids: { de: "eine ID je Vertrag", en: "one ID per contract" }
+
+  - number: "70-79"
+    name: { de: Bildung, en: Education }
+    categories:
+      - number: "71"
+        name: { de: Zeugnisse & Abschlüsse, en: Certificates & degrees }
+        ids: { de: "eine ID je Schule oder Abschluss", en: "one ID per school or degree" }
+      - number: "72"
+        name: { de: Weiterbildung, en: Courses & training }
+
+  - number: "80-89"
+    name: { de: Digital, en: Digital }
+    categories:
+      - number: "81"
+        name: { de: Konten & Sicherheit, en: Accounts & security }
+        tier: sealed
+        about: { de: "Wiederherstellungscodes, 2FA-Backups", en: "Recovery codes, 2FA backups" }
+      - number: "82"
+        name: { de: Dienste & Hosting, en: Services & hosting }
+        ids: { de: "eine ID je Anbieter", en: "one ID per provider" }
+
+  - number: "90-99"
+    name: { de: Persönlich, en: Personal }
+    categories:
+      - number: "91"
+        name: { de: Ausweise, en: ID documents }
+        tier: sealed
+      - number: "92"
+        name: { de: Urkunden, en: Certificates }
+        tier: ask
+        about: { de: "Geburts-, Heirats-, Namensurkunden", en: "Birth, marriage, name certificates" }
+      - number: "93"
+        name: { de: Fahrzeuge, en: Vehicles }
+        ids: { de: "eine ID je Fahrzeug", en: "one ID per vehicle" }
+      - number: "94"
+        name: { de: Sonstiges, en: Other }
+
+# Starter rules for policies.yaml. A rule's `name` and `match` are one for every language or one
+# per language, like the folder names: tags are words of the vault's language.
+rules:
+  - name: { de: "Steuerunterlagen, 10 Jahre", en: "Tax documents, 10 years" }
+    match: { de: { tags: ["steuer/*"] }, en: { tags: ["tax/*"] } }
+    tier: ask
+    hold_years: 10
+  - name: { de: Gehaltsabrechnungen, en: Payslips }
+    match: { type: payslip }
+    tier: ask

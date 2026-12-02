@@ -1,0 +1,25 @@
+chiro: 0
+clients:
+  - id: 01M9GHX1E0VWM8DPPA46AAT04C
+    name: Claude Desktop (Laptop)
+    trust: cloud
+    tier_limit: open
+    write_mode: none
+    token_sha256: 1c81bb68eccad06d0c0e6a0623a5ca04c8f83204b900a37aa599d96859a6ce04
+    created: 2026-12-10T19:02:00+01:00
+  - id: 01M9R936E0AWFR7P2M7R1Q0A81
+    name: Lokaler Agent (Ollama)
+    trust: local
+    tier_limit: redacted
+    write_mode: approve
+    token_sha256: 4772d4f6a515b7888a486bbf1d7fe266267e06c2f8d51ebfd0e418157d13003b
+    created: 2026-12-13T19:02:00+01:00
+  - id: 01M9TVFXE0MQ7TSVE7TGHZHX62
+    name: Cloud classifier (Claude Haiku)
+    kind: classifier
+    trust: cloud
+    model: claude-haiku-5-5
+    active: false
+    excerpt: true
+    redact: ["Jonas Hartmann", "Lea Hartmann"]
+    created: 2026-12-14T19:02:00+01:00

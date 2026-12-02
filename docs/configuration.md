@@ -1,0 +1,174 @@
+# Configuring chiro
+
+This is the list of everything chiro reads. Where each setting lives follows one rule:
+
+- **The environment** (`.env` beside `compose.yaml`, or `--env-file` with `docker run`) says how this
+  container is wired, and holds every secret you supply. A change takes effect at the next
+  `docker compose up -d`; a plain restart keeps the old settings.
+- **The web app** holds what you decide while using chiro, and a change takes effect at once. Rules
+  for the archive are stored in the vault's system folder, so they move with the vault and are in
+  its backups. Settings that name places on this server are stored in chiro's data folder.
+- **chiro itself** keeps what it makes: passkeys (public keys only), sessions, the hashes of client
+  tokens, the setup code and one-time keys. It never asks you for these. Where each of its files
+  goes is below, in "What chiro keeps for itself".
+
+Every setting has one source. A test fails when the code reads a variable this page does not name.
+
+## The environment
+
+### Compose only
+
+compose.yaml reads these to start the containers. chiro gets them too, as part of `.env`, but
+ignores them.
+
+| Variable | Default | What |
+|---|---|---|
+| `CHIRO_TAG` | `release` | The image tag. `release` moves with every release; a version such as `1.2.0` or `1.2` stays put; `main` follows every change and is for testing. |
+| `CHIRO_WEB_PORT` | `8090` | The port on this server for the container's 8080. |
+| `CHIRO_VAULT_DIR`, `CHIRO_DATA_DIR` | `./vault`, `./data` | The folders on this server for `/vault` and `/data`. |
+| `CHIRO_UID`, `CHIRO_GID` | `1000` | The user chiro runs as. It must own both folders. The image alone (`docker run` without `--user`) runs as 99:100. |
+| `CHIRO_MEMORY` | `2g` | chiro's memory cap. Its JVM takes half. |
+| `CHIRO_ENV_FILE` | `.env` | The file chiro reads its settings from. Several instances beside one `compose.yaml` each name their own. |
+| `CHIRO_OLLAMA_MEMORY` | `2g` | The `ollama` companion's memory cap. |
+| `COMPOSE_PROFILES` | – | The companions to run: `ollama`, `pii`, `ntfy`. |
+| `NTFY_BASE_URL`, `NTFY_PORT` | –, `8095` | The `ntfy` companion's address for phones, and its port. |
+| `NTFY_PHONE_HASH` | – | The bcrypt hash of the phone's ntfy password, in single quotes. |
+| `TZ` | `UTC` | The time zone for backup times, trash days and holds, and the dates chiro writes. |
+
+### Wiring
+
+| Variable | Default | What |
+|---|---|---|
+| `CHIRO_PUBLIC_URL` | – | Where browsers reach chiro: https with a name. Passkeys need it, and so do the links in pushes and `/connect`. |
+| `CHIRO_COMPANIONS` | compose sets it from `COMPOSE_PROFILES` | The companions that run beside chiro. chiro then uses `http://ollama:11434`, `http://pii:3000` and `http://ntfy/chiro`, unless the variable below names another address. |
+| `CHIRO_OLLAMA_URL` | the `ollama` companion, else off | Ollama, for search by meaning. chiro pulls its model into it. |
+| `CHIRO_EMBED_MODEL` | `embeddinggemma` | The embedding model. Changing it embeds the vault again. |
+| `CHIRO_EMBED_MIN_SIMILARITY` | the model's own | Advanced: below this similarity, a vector match alone is not a hit. |
+| `CHIRO_PII_URL` | the `pii` companion, else off | The PII service (`ghcr.io/verbindolai/chiro-pii`), for redaction and the injection scanner. Without it, cloud clients get Open documents only. Built and measured for German documents; other languages are found less reliably, and the known-secrets list catches your own names and numbers in any language. |
+| `CHIRO_NTFY_URL` | the `ntfy` companion, else off | An ntfy topic URL for pushes: approvals, failed backups, paused mirrors. |
+| `CHIRO_OCR` | `on` | `off` turns OCR off everywhere: the inbox's background OCR, imports, the OCR page and `chiro ocr`. |
+| `CHIRO_OCR_JOBS` | `1` | How many pages OCR reads at a time. |
+| `CHIRO_OCR_LANGUAGES` | `deu+eng` | Tesseract's languages, joined with `+`. The image has German (`deu`) and English (`eng`). For another language, build a small image on top: `FROM ghcr.io/verbindolai/chiro:release`, `USER root`, `RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr-fra && rm -rf /var/lib/apt/lists/*`, `USER 99:100`; then set `CHIRO_OCR_LANGUAGES=fra+eng`. |
+| `CHIRO_SERVER_OPTS` | `-XX:MaxRAMPercentage=50` (image) | The server's JVM options. |
+
+### Secrets
+
+Each of these can be set as `NAME`, or as `NAME_FILE`, a file that holds the value (Docker or
+Kubernetes secrets). If both are set, chiro uses neither and says why in its log and on the
+services view. The same happens when the file cannot be read or is empty. A secret never goes into
+the vault, the data folder, a log line, an answer of the API, or a push. The web app shows only
+whether a secret is set.
+
+| Variable | What |
+|---|---|
+| `CHIRO_SECRETS_KEY` (`_FILE`) | The age key of the known-secrets list. Make one with `chiro known-secrets keygen`, and keep a copy offline. If it cannot be used, nothing that needs the list is sent. |
+| `CHIRO_NTFY_TOKEN` (`_FILE`) | The access token for the ntfy topic. With the `ntfy` companion it must be in `.env` (`tk_` and 29 letters or digits). |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` (`_FILE`) | Used by the cloud classifier, which you turn on in Clients. |
+| `CHIRO_BACKUP_PASSWORD` (`_FILE`) | The password of every backup repository. Set it before the first backup; without it, backups are not encrypted. Keep a copy away from the server. |
+| `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD` | The account of the REST server backup target. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The keys of the S3 backup target. Its region is a field on the Backups page. For Backblaze B2 through its S3 API: the application key's ID and the key. |
+| `RCLONE_CONFIG_<NAME>_TYPE`, `RCLONE_CONFIG_<NAME>_<OPTION>` (no `_FILE`) | An rclone remote for a backup target, defined the way rclone reads it: its type, and each of its options. pCloud: `RCLONE_CONFIG_PCLOUD_TYPE=pcloud`, `RCLONE_CONFIG_PCLOUD_TOKEN` (the line `rclone authorize "pcloud"` prints, in `.env` in single quotes) and, for an account in the EU, `RCLONE_CONFIG_PCLOUD_HOSTNAME=eapi.pcloud.com`. |
+
+Backups can go to several targets at once: folders on this server's disks, at most
+one REST server and one S3 target, since these variables keep restic's own names and so hold one
+account of each kind, and one target for each rclone remote. The Backups page adds a target by
+its kind and shows only the variables that kind needs, set or not, or for rclone the remotes the
+environment defines. It does not add the target while one of them is missing. chiro passes each
+restic run only its own target's variables, the `_FILE` forms included, and removes every other
+secret from restic's environment.
+
+An rclone remote's variables are all rclone's: its options that are no secret (pCloud's host) are
+here too, and none has a `_FILE` form, since some of rclone's options end in `_FILE` and hold a path.
+A run gets only its own remote's `RCLONE_CONFIG_<NAME>_…` variables. Every other `RCLONE_` variable
+(rclone's flags, another remote's, `RCLONE_CONFIG_PASS`) reaches no run; chiro names each at start.
+rclone gets no config file (chiro sets `RCLONE_CONFIG` to `/dev/null`, so it keeps its config in
+memory), and writes nothing back: a token it refreshes lasts for the run. pCloud's tokens do not
+expire.
+
+### Paths
+
+The defaults fit the image. Change them only to run chiro outside a container, or to put one of
+these folders on another disk.
+
+| Variable | Default | What |
+|---|---|---|
+| `CHIRO_VAULT` | `/vault` (image) | The vault. |
+| `CHIRO_DATA` | `/data`, when chiro can write it | chiro's data folder (see "What chiro keeps for itself"). When it is set and missing, chiro makes it. `CHIRO_IMPORTS`, `CHIRO_MIRRORS`, `CHIRO_SECRETS`, `CHIRO_RESTORE_CHECK_DIR` and `RESTIC_CACHE_DIR` default to folders in it. |
+| `CHIRO_PORT` | `8080` (image) | The port inside the container. |
+| `CHIRO_IMPORT_SOURCE` | `/import` if mounted | A folder on the server to import from. |
+| `CHIRO_IMPORTS` | `/data/imports` | Uploads that wait for their plans. |
+| `CHIRO_MIRRORS` | `/data/mirrors` | The mirrors' folders. |
+| `CHIRO_SECRETS` | `/data/known-secrets.age` | The known-secrets list, encrypted. |
+| `CHIRO_RESTORE_CHECK_DIR` | `/data/restore-check` | Where test restores go for a while, a folder per target, one restore at a time. It needs about the vault's size free. |
+| `RESTIC_CACHE_DIR` | `/data/restic-cache` (image) | restic's cache. |
+| `CHIRO_RESTIC` | `restic` | restic's binary. |
+| `CHIRO_RCLONE` | `rclone` | rclone's binary, for rclone backup targets; restic starts the same one. |
+| `CHIRO_BACKUP_HOST` | `chiro` | The host name in snapshots. |
+
+chiro sets `RESTIC_REPOSITORY` and `RESTIC_PASSWORD_FILE` for restic itself, and for an rclone
+target `RCLONE_CONFIG` and the remote's variables. For restic, chiro
+removes `RESTIC_PASSWORD`, `RESTIC_PASSWORD_COMMAND` and `RESTIC_REPOSITORY_FILE`, so only chiro's
+own settings open the repository.
+
+### Set by the build
+
+`CHIRO_VERSION` and `CHIRO_COMMIT` come from the image and are shown at `/version`.
+
+## The web app
+
+| Setting | Page | Stored in |
+|---|---|---|
+| Tiers, the default tier, rules, trash, bulk brake, `search_model` | Policies | `00-09 System/01 Chiro/policies.yaml` |
+| AI clients and their limits; the cloud classifier, its model, on or off | Clients | `00-09 System/01 Chiro/clients.yaml` (tokens only as SHA-256) |
+| Mirrors: name, tier, areas, sync tool | Mirrors | `00-09 System/01 Chiro/mirrors.yaml` |
+| A folder's tier, `ocr: off`, `backup: exclude` | Vault, the folder's settings | the folder note |
+| What backups leave out | (a text file) | `00-09 System/01 Chiro/backup.ignore` |
+| Backups: the targets, and for all of them the times, how long snapshots stay, the checks | Backups | the `backup` part of `/data/settings.json` |
+| Your names, IBANs, addresses | Known secrets | `/data/known-secrets.age`, encrypted with `CHIRO_SECRETS_KEY` |
+| Passkeys and signed-in browsers | Passkeys | `/data/passkeys/`, `/data/sessions/` |
+| How far the first setup has come | Setup | `/data/setup.json` |
+
+## What chiro keeps for itself
+
+chiro keeps its own files in three places. Three questions decide where a file
+goes:
+
+1. Does the archive need it to be the same archive on another server? Then it goes in **the
+   system folder**, `00-09 System/01 Chiro/`. That folder is in the vault and in every backup.
+2. Can chiro make it again from the vault, or does it end on its own anyway? Then it goes in
+   **the cache**, the vault's `.chiro/`. The cache is not in backups, and deleting it is always
+   safe.
+3. Everything else belongs to this server and goes in **the data folder**, `/data`
+   (`CHIRO_DATA`). There is one per instance, and it is not in backups.
+
+| Place | What | Losing it costs |
+|---|---|---|
+| `00-09 System/01 Chiro/` | `policies.yaml`, `clients.yaml`, `mirrors.yaml`, `backup.ignore`; the journal, undo and audit logs | the archive's rules and history: restore it from a backup |
+| `/data` | `settings.json` (backups), `known-secrets.age`, `passkeys/`, `sessions/`, `cli-keys/`, `setup.json`, `backup.json`; the folders `mirrors/`, `imports/`, `restic-cache/`, `restore-check/` | You are signed out until you run `chiro passkeys enroll` in the container. You set backups again on the Backups page. You copy the known-secrets list back, or enter it again. Mirrors fill themselves again. The archive is not touched. |
+| `.chiro/` | the search index, embeddings, extracted text, thumbnails, the PII and injection results, plans and approvals that wait, OCR results that wait for their plan, what the classifier sent (30 days) | Time: chiro builds it again. Waiting plans and approvals end as if they had expired. |
+
+Deleting `.chiro/` never signs you out and never forgets a setting.
+
+**Without a data folder**, chiro keeps `settings.json`, `passkeys/`, `sessions/`, `cli-keys/`,
+`setup.json` and `backup.json` in `.chiro/`. That happens when `CHIRO_DATA` is not set and `/data`
+is missing, not writable, or, in a container, not mounted: for example with the CLI on a laptop. Deleting `.chiro/` then signs
+you out. Mirrors are off, and imports and test restores use the temporary folder. chiro says
+which case it is in at start, and the Server page shows the data folder. Each instance needs a
+data folder of its own; two instances must never share one.
+
+## Coming from a version before 1.0
+
+A new installation can skip this.
+
+**No longer read.** chiro no longer reads `CHIRO_BACKUP_REPOSITORY`, `CHIRO_BACKUP_AT`, `CHIRO_BACKUP_KEEP`,
+`CHIRO_BACKUP_CHECK_DAYS`, `CHIRO_RESTORE_CHECK_DAYS` or `CHIRO_BACKUP_SETTINGS`. Backups are set
+on the Backups page alone. Nor does it read `AWS_DEFAULT_REGION`: an S3 target's region
+is a field on the Backups page, which chiro passes to restic under that name. Nor does it
+read `B2_ACCOUNT_ID` or `B2_ACCOUNT_KEY`: Backblaze B2 is an S3 target, with B2's S3 endpoint
+(`https://s3.<region>.backblazeb2.com`) and its key as `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`;
+chiro keeps the old names out of restic's runs. If one of these is still set, chiro warns
+at start.
+
+**Moving in.** An instance that gets a data folder moves these files out of `.chiro/` at its
+first start, and signs nobody out. An older `/data/backup-settings.json`, or a single backup
+repository, is moved into `/data/settings.json` once.

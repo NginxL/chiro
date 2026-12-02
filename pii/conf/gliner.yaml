@@ -1,0 +1,29 @@
+# GLiNER for chiro's PII service (ADR 0004, variant l).
+model: urchade/gliner_multi_pii-v1
+threshold: 0.3
+# Presidio's default chunk is 250 characters; GLiNER's encoder takes ~384 words, so larger
+# chunks mean fewer forward passes per page.
+chunk_chars: 1000
+chunk_overlap: 100
+
+# GLiNER is prompted with exactly these labels (English works best for the multilingual PII
+# model); each maps to the detector entity it reports. "organization" is not redacted; it is
+# there so company names have a class of their own instead of landing on "person".
+labels:
+  person: PERSON
+  organization: ORGANIZATION
+  address: ADDRESS
+  phone number: PHONE_NUMBER
+  email: EMAIL_ADDRESS
+  date of birth: DATE_OF_BIRTH
+  iban: IBAN_CODE
+  bank account number: ID_NUMBER
+  tax identification number: TAX_ID
+  social security number: SOCIAL_SECURITY
+  health insurance number: ID_NUMBER
+  insurance number: ID_NUMBER
+  customer number: ID_NUMBER
+  contract number: ID_NUMBER
+  license plate number: LICENSE_PLATE
+  identity card number: ID_NUMBER
+  passport number: ID_NUMBER

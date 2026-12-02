@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/verbindolai/chiro/docs/vault-format/schemas/folder-note.schema.json",
+  "title": "chiro folder note frontmatter (v0)",
+  "description": "Frontmatter of a folder note (<folder>/<folder>.md), and of one in the trash (.trash/<date>_<entry>/<folder>.md) with the trashed_* keys. See docs/vault-format.md. Unknown keys are allowed and must be preserved.",
+  "type": "object",
+  "required": ["chiro"],
+  "properties": {
+    "chiro": { "const": 0 },
+    "tier": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "trash_retention_days": { "type": "integer", "minimum": 1 },
+    "backup": { "enum": ["include", "exclude"] },
+    "hold": {
+      "oneOf": [
+        { "const": true },
+        { "type": "string", "format": "date" }
+      ]
+    },
+    "ocr": { "enum": ["off", false] },
+    "search": { "enum": ["metadata"] },
+    "injection": { "enum": ["full", "patterns"] },
+    "trashed_at": { "type": "string", "format": "date-time" },
+    "trashed_from": { "type": "string" },
+    "trashed_by": { "type": "string" },
+    "trashed_plan": { "type": "string" }
+  }
+}

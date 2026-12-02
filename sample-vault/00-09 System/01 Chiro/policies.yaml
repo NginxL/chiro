@@ -1,0 +1,42 @@
+chiro: 0
+default_tier: redacted
+
+tiers:
+  - id: open
+    name: Open
+    local: full
+    cloud: full
+  - id: redacted
+    name: Redacted
+    local: full
+    cloud: redacted
+    reveal: none              # approve: a client may ask to see a value in clear
+  - id: ask
+    name: Ask
+    local: approve
+    cloud: approve_redacted
+    reveal: none
+  - id: sealed
+    name: Sealed
+    local: deny
+    cloud: deny
+
+rules:
+  - name: Steuerunterlagen, 10 Jahre
+    match: { tags: ["steuer/*"] }
+    tier: ask
+    hold_years: 10
+  - name: Gehaltsabrechnungen
+    match: { type: payslip }
+    tier: ask
+
+ask_search_metadata: minimal   # minimal: id, type, date, folder | title: and its title | full
+ask_search: text
+
+trash:
+  retention_days: 30
+
+bulk_brake:
+  documents: 50
+  kilobytes: 2048
+  reveals: 10                 # requests to see redacted values in clear

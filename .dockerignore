@@ -1,0 +1,12 @@
+.git
+.github
+.gradle
+.kotlin
+.idea
+**/build
+web/node_modules
+web/dist
+docs/*
+!docs/vault-format
+*.md
+sample-vault

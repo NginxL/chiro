@@ -1,0 +1,132 @@
+# The vault format
+
+A chiro vault is an ordinary folder. Everything that matters is in plain files you can open
+without chiro: original documents, Markdown with YAML frontmatter, YAML and JSON Lines. What
+chiro knows beyond that is a cache it rebuilds. Text is UTF-8 with LF line endings, and names
+are Unicode NFC, so macOS, Linux and Windows agree on them. The machine-readable part is in
+[vault-format/schemas/](vault-format/schemas/): JSON Schemas for notes files, folder notes,
+`policies.yaml`, `mirrors.yaml` and `clients.yaml`.
+
+## Layout
+
+```
+<vault>/
+├── 00-09 System/
+│   ├── 01 Chiro/                    chiro's own files; never shown to clients or mirrored
+│   └── 02 Eingang/                  the inbox: documents waiting for review
+├── 10-19 Finanzen/                  area
+│   ├── 10-19 Finanzen.md            folder note (optional)
+│   └── 12 Bank & Depot/             category
+│       └── 12.02 Musterbank/        ID
+│           ├── 2026-03-31 Musterbank - Kontoauszug März 2026.pdf
+│           └── 2026-03-31 Musterbank - Kontoauszug März 2026.pdf.md    notes file
+├── .chiro/                          cache, safe to delete
+└── .trash/                          deleted documents until they are purged
+```
+
+Folders follow [Johnny.Decimal](https://johnnydecimal.com): areas (`10-19 Name`), categories
+(`12 Name`) and IDs (`12.02 Name`), recognised by their numbers; the names after the numbers are
+free and may be in any language (`02 Inbox` in an English vault). Documents live in ID folders;
+plain subfolders inside an ID folder belong to it. Renaming the text after a number is always
+safe. [starter-scheme.yaml](vault-format/starter-scheme.yaml) is the structure `chiro init`
+creates, in German and English.
+
+Files chiro files are named `YYYY-MM-DD Correspondent - Title.ext`, at most 100 characters
+before the extension, without the characters Windows or Obsidian links cannot take. A name you
+give a file yourself is respected.
+
+## Notes files
+
+Every document has a notes file beside it, its file name plus `.md`: an ordinary Obsidian note
+whose frontmatter holds the metadata and whose body embeds the document.
+
+```markdown
+---
+chiro: 0
+id: 01JDX4Q8M3K7R2B6YQ9T0C5W1E
+file: "2026-03-31 Musterbank - Kontoauszug März 2026.pdf"
+sha256: 9f2c4e0b1d7a6c3e8f5a2b9d0c4e7f1a3b6d9e2c5f8a1b4d7e0c3f6a9b2d5e8f
+title: Kontoauszug März 2026
+date: 2026-03-31
+date_source: document
+correspondent: Musterbank
+type: bank-statement
+tags: [finanzen/bank, steuer/2026]
+added: 2026-04-02T09:14:00+02:00
+source: scanner
+---
+![[2026-03-31 Musterbank - Kontoauszug März 2026.pdf]]
+
+## Notes
+Your own notes. chiro never edits this section.
+```
+
+- `id` is the document's identity for life: it survives renames and moves, and the `sha256`
+  lets chiro find a document again after a move outside chiro.
+- chiro owns the keys it defines and the `## Extracted text` section (OCR text of images). You
+  own `## Notes`, every other section and every other key; chiro keeps unknown keys and their
+  order.
+- A Markdown document carries the same frontmatter itself, instead of a notes file beside it.
+- In the inbox, `suggested_*` keys hold chiro's suggestion of where the document belongs.
+- `flags` (`hidden_text`, `javascript`, `injection_suspect`) are set by chiro's checks of what a
+  PDF hides from a reader; only you take one out.
+
+## Folder notes and tiers
+
+Any area, category or ID folder may have a folder note named after it (`10-19 Finanzen.md`). Its
+frontmatter sets what everything below inherits: `tier`, `trash_retention_days`, `hold`,
+`backup: exclude`, `ocr: off`, `search: metadata` (found by metadata only, not by its text) and
+`injection: patterns`. Its body is yours.
+
+A tier says what a document releases to a local and to a cloud client: the full text, redacted
+text, either only after your approval, or nothing. The default tiers, from most open, are `open`,
+`redacted`, `ask` and `sealed`; `policies.yaml` defines them and can rename or add tiers. A
+document's tier is the most restrictive of its folders' tiers, the rules in `policies.yaml` that
+match it, and its own `tier`; a setting below can tighten a tier, never loosen it. The last tier
+never leaves the server.
+
+## chiro's own files
+
+```
+00-09 System/01 Chiro/
+├── policies.yaml          tiers, rules, trash and limits
+├── mirrors.yaml           sync targets and their limits
+├── clients.yaml           AI and API clients, their trust and limits (tokens only as SHA-256)
+├── backup.ignore          what backups leave out, in gitignore syntax
+├── journal/2026-11.jsonl  every change to the vault, in order
+├── undo/2026-11.jsonl     applied plans and how to reverse them
+└── audit/2026-11.jsonl    every client request and every decision
+```
+
+The logs are JSON Lines, append-only, one file per month. This folder holds what the archive
+needs to be the same archive on another server. Secrets are never in the vault: the known-secrets
+list, its key and backup passwords live in chiro's data folder or the server's environment
+([configuration.md](configuration.md#what-chiro-keeps-for-itself)), and client tokens are kept only
+as their SHA-256.
+
+`.chiro/` is a cache (the search index, embeddings, extracted text, fingerprints): delete it and
+chiro builds it again. Deleting never removes a file: a document and its notes file move to
+`.trash/<date>_<id>/` with where they came from, and are purged after the retention days.
+
+`chiro doctor` checks a vault against this format and the schemas, and says what to fix.
+
+## A vault, an empty folder, or neither
+
+chiro asks this of every folder it is pointed at: the server's `CHIRO_VAULT`, and the `VAULT` of
+each command.
+
+- **A vault** has `00-09 <name>/01 <name>/policies.yaml`, whatever the text after the numbers.
+  Nothing else marks it: a vault without `.chiro/` is still a vault, and chiro builds the cache
+  again.
+- **An empty folder** is missing, empty, or holds nothing but `.chiro/`, `lost+found` (a new file
+  system has one at its root; chiro leaves it out of the vault) and the files an operating system
+  writes into folders by itself: `.DS_Store`, `._*`, `.localized`, `Thumbs.db`, `desktop.ini`. A
+  new vault may be made in it, by `chiro init`, `chiro import` or the first setup in the browser.
+- **Any other folder is no vault, and chiro writes nothing into it**: no `.chiro/`, no notes
+  files, no folder notes, no index. The server starts but serves no vault, and says why in its log
+  and on the web app's first page. Every command refuses it with exit code 2, except `chiro
+  doctor`, which only reads and can check a folder before you import it. Its files come into a
+  vault through `chiro import` or the setup's import, which only read the folder they import from.
+
+A vault that stops being one while chiro runs (its `policies.yaml` deleted, or files put into an
+empty folder before the setup made a vault there) is refused the same way from its next sync on.

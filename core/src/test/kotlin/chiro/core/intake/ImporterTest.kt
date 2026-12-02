@@ -1,0 +1,402 @@
+package chiro.core.intake
+
+import chiro.core.init.StarterScheme
+import chiro.core.init.VaultInitializer
+import chiro.core.ocr.OcrCheck
+import chiro.core.service.VaultService
+import chiro.core.text.TestPdfs
+import chiro.core.vault.Document
+import chiro.core.vault.FileNames
+import chiro.core.vault.Location
+import chiro.core.vault.VaultScanner
+import java.nio.file.Path
+import java.text.Normalizer
+import java.time.LocalDate
+import kotlin.io.path.copyTo
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ImporterTest {
+    private val sample = Path.of(System.getProperty("chiro.sampleVault") ?: "../sample-vault")
+    private val temp: Path = createTempDirectory("chiro-import")
+    private val vault: Path = temp.resolve("vault").also { sample.toFile().copyRecursively(it.toFile()) }
+    private val old: Path = temp.resolve("old")
+
+    @AfterTest
+    fun cleanUp() {
+        temp.toFile().deleteRecursively()
+    }
+
+    private fun put(
+        relative: String,
+        from: String? = null,
+        text: String = "x",
+    ) {
+        val target = old.resolve(relative).also { it.parent.createDirectories() }
+        if (from != null) sample.resolve(from).copyTo(target) else target.writeText(text)
+    }
+
+    @Test
+    fun `names from old file names`() {
+        assertEquals(
+            FromName(LocalDate.of(2023, 2, 14), "Wertpapierabrechnung-XX0123456789"),
+            FromName.parse("2023-02-14-Wertpapierabrechnung-XX0123456789"),
+        )
+        assertEquals(
+            FromName(LocalDate.of(2025, 9, 17), "rechnung drucker"),
+            FromName.parse("2025.09.17-143205-Scan_rechnung drucker"),
+        )
+        assertEquals(
+            FromName(LocalDate.of(2023, 11, 21), "rechnung-drucker"),
+            FromName.parse("21.11.2023-10-42-18-Scan_rechnung-drucker"),
+        )
+        assertEquals(FromName(LocalDate.of(2023, 7, 4), "AB Mietvertrag"), FromName.parse("20230704 AB Mietvertrag"))
+        assertEquals(FromName(null, "shop rechnung"), FromName.parse("shop_rechnung"))
+    }
+
+    @Test
+    fun `a title that starts with its sender loses it, as the new name puts the sender in front`() {
+        val canonical = FromName.parse("2026-03-12 Wolkenhain Optik - Rechnung Lesebrille")
+        assertEquals("Rechnung Lesebrille", canonical.titleWithout("Wolkenhain Optik"))
+        assertEquals("Rechnung Lesebrille", canonical.titleWithout("wolkenhain optik"))
+        assertEquals("Wolkenhain Optik - Rechnung Lesebrille", canonical.titleWithout("Kranhaus Bau"))
+        assertEquals("Wolkenhain Optik - Rechnung Lesebrille", canonical.titleWithout(null))
+        // A name with a character file names cannot hold was written with a hyphen.
+        assertEquals(
+            "Buchung Juni",
+            FromName.parse("2026-06-01 Nord-Süd Reisen - Buchung Juni").titleWithout("Nord/Süd Reisen"),
+        )
+        // Only the sender followed by " - ": a longer word or the sender alone stays.
+        assertEquals(
+            "Wolkenhain Optiker - Brille",
+            FromName.parse("2026-03-12 Wolkenhain Optiker - Brille").titleWithout("Wolkenhain Optik"),
+        )
+        assertEquals(
+            "Wolkenhain Optik",
+            FromName.parse("2026-03-12 Wolkenhain Optik - ").titleWithout("Wolkenhain Optik"),
+        )
+    }
+
+    /** Files named `YYYY-MM-DD Sender - Title` came out as `… Sender - Sender - Title`. */
+    @Test
+    fun `an import does not put the sender twice into a name that is canonical already`() {
+        val lines = listOf("Wolkenhain Optik", "Am Brunnen 7", "Rechnung Lesebrille", "Betrag 189,00 EUR")
+        TestPdfs.letter(old.resolve("Belege/2026-03-12 Wolkenhain Optik - Rechnung Lesebrille.pdf"), lines)
+        TestPdfs.letter(old.resolve("Belege/2026-04-02 Rechnung Ersatzglas.pdf"), lines)
+        val preview = Importer(VaultService(vault).also { it.sync() }, old).preview()
+        val items = preview.items.associateBy { it.relative.substringAfterLast('/') }
+        val canonical = items.getValue("2026-03-12 Wolkenhain Optik - Rechnung Lesebrille.pdf")
+        assertEquals("2026-03-12 Wolkenhain Optik - Rechnung Lesebrille.pdf", canonical.name)
+        assertEquals("\"Rechnung Lesebrille\"", canonical.set["title"].toString())
+        assertEquals(
+            "2026-04-02 Wolkenhain Optik - Rechnung Ersatzglas.pdf",
+            items.getValue("2026-04-02 Rechnung Ersatzglas.pdf").name,
+        )
+    }
+
+    @Test
+    fun `imports a messy folder by number, mapping and inbox, and leaves it untouched`() {
+        val bank = "10-19 Finanzen/11 Bank & Depot/11.01 Hanse Direktbank"
+        val strom = "50-59 Zuhause/52 Energie & Wasser/52.01 Stadtwerke Musterstadt Strom"
+        put(
+            "10 Finanzen/11 Bank/11.01 Hanse/2026-04-30-Kontoauszug-April.pdf",
+            "$bank/2026-01-31 Hanse Direktbank - Kontoauszug Januar 2026.pdf",
+        )
+        put(
+            "50 Zuhause/Strom/stromrechnung_2025.pdf",
+            "$strom/2026-02-14 Stadtwerke Musterstadt - Jahresabrechnung Strom 2025.pdf",
+        )
+        put(
+            "Unsortiert/scan0042.pdf",
+            "50-59 Zuhause/53 Internet & Telefon/53.01 Weitblick Telekom/2023-09-20 Weitblick Telekom - Auftragsbestätigung Glasfaser 500.pdf",
+        )
+        put("70 Bildung/75 Lesestoff/roman.epub")
+        put("Bewerbung.md", text = "# notes")
+        put(
+            "10 Finanzen/11 Bank/11.01 Hanse/Kontonotizen.md",
+            text =
+                "---\ntags: [bank]\nsource: web\n---\n# Konto bei Hanse\n\n" +
+                    "PIN-Brief kam getrennt, siehe [[Kontoauszug April]].\n",
+        )
+        put("Unbenannt.md", text = "\n")
+        put("Board.canvas", text = "{}")
+        put("80 Digital/83 Projekte/tool.exe")
+        val before =
+            old
+                .toFile()
+                .walk()
+                .filter { it.isFile }
+                .associate { it.path to it.readBytes().contentHashCode() }
+
+        val service = VaultService(vault).also { it.sync() }
+        val mapping =
+            ImportMapping(
+                map = mapOf("50 Zuhause/Strom" to "50-59 Zuhause/52 Energie & Wasser/52.02 Strom alt"),
+                skip = listOf("70 Bildung/75 Lesestoff"),
+            )
+        val importer = Importer(service, old, mapping)
+        val preview = importer.preview()
+        assertEquals(
+            mapOf(
+                "70 Bildung/75 Lesestoff/roman.epub" to "left out by the mapping",
+                "80 Digital/83 Projekte/tool.exe" to "code or an app file, not a document",
+                "Board.canvas" to "an Obsidian canvas, not a document",
+                "Unbenannt.md" to "an empty note",
+            ),
+            preview.skipped,
+        )
+        val byFile = preview.items.associateBy { it.relative.substringAfterLast('/') }
+        assertEquals(bank, byFile.getValue("2026-04-30-Kontoauszug-April.pdf").folder) // same ID number
+        assertEquals(
+            "2026-04-30 Hanse Direktbank - Kontoauszug-April.pdf",
+            byFile.getValue("2026-04-30-Kontoauszug-April.pdf").name,
+        )
+        assertTrue(byFile.getValue("stromrechnung_2025.pdf").newFolder) // mapped to an ID that does not exist yet
+        assertTrue(byFile.getValue("scan0042.pdf").toInbox)
+        assertTrue(byFile.getValue("Bewerbung.md").toInbox)
+
+        // A note keeps its own keys, except those chiro keeps; its heading is its title.
+        val note = byFile.getValue("Kontonotizen.md")
+        assertEquals(bank, note.folder)
+        assertTrue(note.name.endsWith("Konto bei Hanse.md"), note.name)
+        assertEquals("[\"bank\"]", note.set["tags"].toString())
+        assertTrue("source" !in note.set)
+        assertEquals(2, note.warnings.size, note.warnings.toString()) // [[links]], and its own `source`
+
+        val plans = importer.propose(preview)
+        assertEquals(3, plans.size) // 11 Bank, 52 Energie, the inbox
+        assertTrue(plans.flatMap { it.risks }.any { "[[links]]" in it })
+        plans.forEach { service.apply(it.id) }
+
+        val after = VaultScanner(vault).scan()
+        val imported = after.documents.filter { "imported_from" in it.meta.raw } // the sample vault has older imports
+        assertEquals(5, imported.size)
+        assertEquals(2, imported.count { it.location.zone == Location.Zone.INBOX && it.meta.status == "inbox" })
+        val markdown = imported.single { it.location.folder == bank && it.kind == Document.Kind.MARKDOWN }
+        assertEquals(markdown.path, markdown.notesPath) // its frontmatter is in the note itself
+        assertEquals("import", markdown.meta.raw["source"])
+        assertEquals(listOf("bank"), markdown.meta.raw["tags"])
+        assertContains(vault.resolve(markdown.path).readText(), "siehe [[Kontoauszug April]].")
+        assertTrue(vault.toFile().walk().none { it.name.endsWith(".md.md") })
+        assertEquals(
+            emptyList(),
+            after.problems.filter { p ->
+                imported.any { p.path.startsWith(it.path) } &&
+                    p.code.name != "DUPLICATE_CONTENT"
+            },
+        )
+        assertEquals(
+            before,
+            old.toFile().walk().filter { it.isFile }.associate {
+                it.path to
+                    it.readBytes().contentHashCode()
+            },
+        ) // source untouched
+
+        // Undo trashes the note like any imported document.
+        val bankPlan = plans.single { plan -> plan.effects.any { it.to == bank } }
+        service.apply(service.undo(bankPlan.id).id)
+        val trashed = VaultScanner(vault).scan().documents.single { it.meta.id == markdown.meta.id }
+        assertEquals(Location.Zone.TRASH, trashed.location.zone)
+        assertContains(vault.resolve(trashed.path).readText(), "# Konto bei Hanse")
+    }
+
+    /**
+     * The import case: a vault fresh from `init --from` holds no documents, only folders. Each
+     * sample document whose folder the import knows by its ID number is held out in turn; the
+     * suggester learns from the others as the import found them (their text and old file name,
+     * no notes) and must put it back. Before the two-pass import learned from them, it got
+     * 0 of 41 folders right and 14 categories.
+     */
+    @Test
+    fun `import eval over the sample vault`() {
+        sample.toFile().walk().filter { it.isFile }.forEach { f ->
+            val relative = sample.relativize(f.toPath()).joinToString("/")
+            if (relative.endsWith(".md") ||
+                relative.startsWith("00-09 System") ||
+                relative.startsWith(".")
+            ) {
+                return@forEach
+            }
+            put(relative, relative)
+        }
+        val fresh = temp.resolve("fresh")
+        VaultInitializer(StarterScheme.bundled("de")).initFrom(fresh, old)
+        val eval = Importer(VaultService(fresh).also { it.sync() }, old).evaluate()
+        val n = eval.blind.files
+
+        fun pct(a: Int) = "%2d/%-2d %3.0f%%".format(a, n, 100.0 * a / n)
+        println("Import eval, ${eval.known} files with a known folder, $n with text, each held out:")
+        for ((label, s) in listOf("category known" to eval.hinted, "text only" to eval.blind)) {
+            println(
+                "  $label: folder ${pct(s.folderRight)}, category ${pct(s.categoryRight)}, new ID ${pct(s.newFolder)}",
+            )
+        }
+        eval.blind.misses.forEach { println("  miss: $it") }
+        assertTrue(eval.blind.folderRight >= n * 0.75, "folder accuracy, text only, below 75 %")
+        assertTrue(eval.hinted.folderRight >= n * 0.8, "folder accuracy, category known, below 80 %")
+        assertTrue(eval.blind.categoryRight >= n * 0.85, "category accuracy, text only, below 85 %")
+    }
+
+    /** The sample's `92 Urkunden` says `ocr: off`; the inbox never does. */
+    @Test
+    fun `the import leaves scans below ocr off alone, but not those going to the inbox`() {
+        val scan =
+            "90-99 Persönlich/92 Urkunden/92.01 Geburtsurkunde/1990-08-20 Standesamt Musterstadt - Geburtsurkunde.pdf"
+        put("90 Persönlich/92 Urkunden/92.01 Geburtsurkunde/urkunde.pdf", scan)
+        put("Unsortiert/urkunde.pdf", scan)
+        val read = mutableListOf<String>()
+        val preview =
+            Importer(VaultService(vault).also { it.sync() }, old, ocr = { file, _ ->
+                read += old.relativize(file).joinToString("/")
+                null
+            }).preview()
+
+        val filed = preview.items.single { !it.toInbox }
+        assertEquals(OcrCheck.Need.PDF, filed.ocrNeed)
+        assertEquals(1, filed.ocrPages)
+        assertEquals("90-99 Persönlich/92 Urkunden", filed.ocrOff)
+        assertNull(preview.items.single { it.toInbox }.ocrOff)
+        assertEquals(listOf("Unsortiert/urkunde.pdf"), read)
+    }
+
+    @Test
+    fun `files in a named folder without an ID go to one ID of that name`() {
+        val strom = "50-59 Zuhause/52 Energie & Wasser/52.01 Stadtwerke Musterstadt Strom"
+        val bill = "$strom/2026-02-14 Stadtwerke Musterstadt - Jahresabrechnung Strom 2025.pdf"
+        put("50 Zuhause/52 Energie/Gaswerk Nord/rechnung.pdf", bill)
+        put("50 Zuhause/52 Energie/Gaswerk Nord/2025/rechnung.pdf", bill)
+        put("50 Zuhause/52 Energie/Gaswerk Nord/2026/rechnung.pdf", bill)
+        val preview = Importer(VaultService(vault).also { it.sync() }, old).preview()
+        val items = preview.items.filter { it.relative.contains("Gaswerk Nord") }
+        assertEquals(3, items.size)
+        assertTrue(items.all { it.toInbox })
+        assertEquals(
+            setOf("50-59 Zuhause/52 Energie & Wasser/52.02 Gaswerk Nord"),
+            items.map { it.suggestion?.folder }.toSet(),
+        )
+        assertTrue(items.all { it.suggestion?.newFolder == true })
+        // Three files with the same name in the inbox are numbered, not stuck.
+        assertEquals(3, items.map { it.name }.toSet().size, items.map { it.name }.toString())
+        assertEquals(1, preview.inbox.byCategory.size)
+    }
+
+    /** An imported PDF is checked like any arrival; the plan says why it is flagged. */
+    @Test
+    fun `an imported PDF with hidden text is flagged in its plan`() {
+        TestPdfs.letter(
+            old.resolve("10 Finanzen/11 Bank/11.01 Hanse/2026-05-31 Kontoauszug Mai.pdf"),
+            listOf("Hanse Direktbank", "Kontoauszug Mai 2026"),
+            TestPdfs.INJECTION,
+        )
+        val service = VaultService(vault).also { it.sync() }
+        val importer = Importer(service, old)
+        val item = importer.preview().items.single()
+        assertEquals("[\"injection_suspect\",\"hidden_text\"]", item.set["flags"].toString())
+        assertTrue(item.warnings.any { "hidden text" in it && "injection_suspect" in it }, item.warnings.toString())
+        val plans = importer.propose()
+        assertTrue(plans.single().risks.any { "hidden text" in it })
+        service.apply(plans.single().id)
+        val imported =
+            service.snapshot!!.documents.single {
+                it.meta.raw["imported_from"] != null &&
+                    it.fileName.contains("Mai")
+            }
+        assertEquals(listOf("injection_suspect", "hidden_text"), imported.meta.flags)
+    }
+
+    /**
+     * A source folder copied from a Mac keeps its decomposed name (`ü` as `u` and a combining
+     * diaeresis). On Linux the mapping, typed composed, missed it in the real import: its files
+     * went to the inbox and the skipped folder came in. Now both meet in NFC, and the file is
+     * still read and copied from where it lies.
+     */
+    @Test
+    fun `a decomposed source folder name meets the mapping`() {
+        fun nfd(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
+        val konto = "50-59 Zuhause/54 Rundfunkbeitrag/54.01 Beitragskonto"
+        put(
+            nfd("50 Zuhause/Gebühren/2026-01-02 Rundfunk.pdf"),
+            "$konto/2026-01-02 Beitragsservice Rundfunk - Zahlungsaufforderung Rundfunkbeitrag 2026.pdf",
+        )
+        put(nfd("50 Zuhause/Gebühren alt/brief.pdf"))
+        val service = VaultService(vault).also { it.sync() }
+        val mapping =
+            ImportMapping(map = mapOf("50 Zuhause/Gebühren" to konto), skip = listOf("50 Zuhause/Gebühren alt"))
+        val importer = Importer(service, old, mapping)
+        val preview = importer.preview()
+        assertEquals(mapOf("50 Zuhause/Gebühren alt/brief.pdf" to "left out by the mapping"), preview.skipped)
+        val item = preview.items.single()
+        assertEquals("50 Zuhause/Gebühren/2026-01-02 Rundfunk.pdf", item.relative)
+        assertEquals(konto, item.folder)
+        assertContains(item.set["imported_from"].toString(), "Gebühren/")
+
+        importer.propose(preview).forEach { service.apply(it.id) }
+        val imported =
+            service.snapshot!!.documents.single {
+                "imported_from" in it.meta.raw &&
+                    it.location.folder == konto
+            }
+        assertEquals("50 Zuhause/Gebühren/2026-01-02 Rundfunk.pdf", imported.meta.raw["imported_from"])
+    }
+
+    /**
+     * Three files whose long names shorten to the same title: numbered within the 100
+     * characters, so their plan is not refused (it was, in the real import).
+     */
+    @Test
+    fun `long names that collide are numbered within the limit`() {
+        val bank = "10-19 Finanzen/11 Bank & Depot/11.01 Hanse Direktbank"
+        val long = "Antrag-auf-Zulassung-zur-Abschlussarbeit-im-Studiengang-Informatik-mit-Anlagen-und-Unterschriften"
+        for (tail in listOf("", "-Signiert", "-Signiert2")) {
+            put(
+                "10 Finanzen/11 Bank/11.01 Hanse/2020-03-17 $long$tail.pdf",
+                "$bank/2026-01-31 Hanse Direktbank - Kontoauszug Januar 2026.pdf",
+            )
+        }
+        val service = VaultService(vault).also { it.sync() }
+        val importer = Importer(service, old)
+        val items = importer.preview().items.filter { "Antrag" in it.relative }
+        assertEquals(3, items.map { it.name.lowercase() }.toSet().size, items.map { it.name }.toString())
+        assertTrue(
+            items.all { it.name.substringBeforeLast('.').length <= FileNames.MAX },
+            items.map { it.name }.toString(),
+        )
+        assertTrue(items.any { it.name.endsWith("… (2).pdf") }, items.map { it.name }.toString())
+        importer.propose().forEach { service.apply(it.id) }
+        assertEquals(3, service.snapshot!!.documents.count { it.location.folder == bank && "Antrag" in it.fileName })
+    }
+
+    @Test
+    fun `a refused plan takes the import's other plans with it`() {
+        put(
+            "10 Finanzen/11 Bank/11.01 Hanse/2026-04-30-Kontoauszug-April.pdf",
+            "10-19 Finanzen/11 Bank & Depot/11.01 Hanse Direktbank/2026-01-31 Hanse Direktbank - Kontoauszug Januar 2026.pdf",
+        )
+        put("50 Zuhause/Strom/stromrechnung_2025.pdf", text = "x")
+        val service = VaultService(vault).also { it.sync() }
+        val importer = Importer(service, old)
+        val preview = importer.preview()
+        // A file that vanishes after the preview makes its category's plan fail.
+        old.resolve("50 Zuhause/Strom/stromrechnung_2025.pdf").toFile().delete()
+        val refused = assertFails { importer.propose(preview) }
+        assertContains(refused.toString(), "stromrechnung_2025.pdf")
+        assertEquals(
+            2,
+            preview.items
+                .map { it.folder.split('/').take(2) }
+                .toSet()
+                .size,
+        ) // two plans, one refused
+        assertEquals(emptyList(), service.pendingPlans())
+    }
+}

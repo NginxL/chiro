@@ -1,0 +1,383 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { api, query } from './api.ts'
+import { PALETTE_KEY, areaOf, formatDate, splitFolderName } from './format.ts'
+import { useLoad, useMedia } from './hooks.ts'
+import { Icon, type IconName } from './icons.tsx'
+import { fold, searchFolders } from './match.ts'
+import { navigate } from './router.ts'
+import { Thumb } from './thumbs.tsx'
+import type { DocSummary, FolderNode, SearchAnswer } from './types.ts'
+import { AreaTab, FolderName, QuarantineBadge, TierBadge } from './ui.tsx'
+import { vaultUrl } from './vault.ts'
+
+/** A page of the app the palette can go to. */
+export type PageLink = { label: string; path: string; icon: IconName }
+
+type Item =
+  | { kind: 'doc'; doc: DocSummary }
+  | { kind: 'folder'; node: FolderNode }
+  | { kind: 'page'; page: PageLink }
+  | { kind: 'all'; q: string }
+
+type Section = { title: string; items: Item[] }
+
+const ENTER_ALL = PALETTE_KEY.startsWith('⌘') ? '⌘↵' : 'Ctrl ↵'
+
+/**
+ * The search palette, from ⌘K or Ctrl+K anywhere, the search button in the navigation,
+ * or on a phone the one in the top bar. As you type it finds folders, documents and pages; Enter
+ * opens the one chosen, ⌘Enter shows every hit in the Vault with its facets. On a wide screen the
+ * chosen document shows beside the list with its first page.
+ */
+export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: () => void }) {
+  const [text, setText] = useState('')
+  const [q, setQ] = useState('')
+  const [selected, setSelected] = useState(0)
+  const wide = useMedia('(min-width: 761px)')
+  const id = useId()
+  const input = useRef<HTMLInputElement>(null)
+
+  // The search waits for a short pause in typing; folders and pages answer at once.
+  useEffect(() => {
+    const next = text.trim()
+    const t = window.setTimeout(() => setQ(next), next ? 160 : 0)
+    return () => window.clearTimeout(t)
+  }, [text])
+
+  // Focus comes back to where it was; the page behind does not scroll.
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    input.current?.focus()
+    return () => {
+      document.body.style.overflow = overflow
+      before?.focus?.()
+    }
+  }, [])
+
+  const tree = useLoad(() => api.get<FolderNode>('/api/tree'), [])
+  const recent = useLoad(() => api.get<DocSummary[]>('/api/recent?limit=6'), [])
+  const found = useLoad(
+    () => (q ? api.get<SearchAnswer>(`/api/search${query({ q, limit: 8 })}`) : Promise.resolve(null)),
+    [q],
+  )
+
+  const typed = text.trim()
+  const sections: Section[] = []
+  if (!typed) {
+    if (recent.data?.length) sections.push({ title: 'Filed lately', items: recent.data.map((doc) => ({ kind: 'doc', doc })) })
+    sections.push({ title: 'Go to', items: pages.map((page) => ({ kind: 'page', page })) })
+  } else {
+    const folders = searchFolders(tree.data, typed, 3, ['area', 'category', 'id', 'folder'])
+    if (folders.length) sections.push({ title: 'Folders', items: folders.map((node) => ({ kind: 'folder', node })) })
+    const docs = found.data?.results.map((r) => r.doc) ?? []
+    if (docs.length) sections.push({ title: 'Documents', items: docs.map((doc) => ({ kind: 'doc', doc })) })
+    const words = fold(typed)
+    const matching = pages.filter((p) => fold(p.label).split(/\s+/).some((w) => w.startsWith(words)))
+    if (matching.length) sections.push({ title: 'Pages', items: matching.map((page) => ({ kind: 'page', page })) })
+    sections.push({ title: 'Vault', items: [{ kind: 'all', q: typed }] })
+  }
+  const items = sections.flatMap((s) => s.items)
+  const sel = Math.min(selected, Math.max(0, items.length - 1))
+  const current = items[sel] ?? null
+  const searching = typed !== '' && (q !== typed || found.loading)
+  const nothing = typed !== '' && !searching && !found.error && found.data?.results.length === 0
+
+  useEffect(() => {
+    document.getElementById(`${id}-${sel}`)?.scrollIntoView({ block: 'nearest' })
+  }, [id, sel])
+
+  function open(item: Item | null, all = false) {
+    if (all || item?.kind === 'all') {
+      if (typed) navigate(vaultUrl({ q: typed }))
+    } else if (item?.kind === 'doc') {
+      navigate(item.doc.id ? `/documents/${item.doc.id}` : item.doc.zone === 'inbox' ? '/inbox' : vaultUrl({ folder: item.doc.folder }))
+    } else if (item?.kind === 'folder') {
+      navigate(vaultUrl({ folder: item.node.path }))
+    } else if (item?.kind === 'page') {
+      navigate(item.page.path)
+    } else {
+      return
+    }
+    onClose()
+  }
+
+  function onKey(e: KeyboardEvent<HTMLInputElement>) {
+    const n = items.length
+    if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
+      e.preventDefault()
+      if (n) setSelected((sel + 1) % n)
+    } else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
+      e.preventDefault()
+      if (n) setSelected((sel - 1 + n) % n)
+    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      open(current, e.metaKey || e.ctrlKey)
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      if (text) setText('')
+      else onClose()
+    }
+  }
+
+  let index = -1
+  return (
+    <div className="palette-layer" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <div className="palette-scrim" aria-hidden="true" onClick={onClose} />
+      <div className="palette" role="dialog" aria-modal="true" aria-label="Search">
+        <div className="palette-input">
+          <Icon name="search" size={20} />
+          <input
+            ref={input}
+            type="search"
+            enterKeyHint="go"
+            placeholder="Search documents, folders and pages"
+            aria-label="Search documents, folders and pages"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={`${id}-list`}
+            aria-activedescendant={current ? `${id}-${sel}` : undefined}
+            aria-autocomplete="list"
+            autoComplete="off"
+            spellCheck={false}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value)
+              setSelected(0)
+            }}
+            onKeyDown={onKey}
+          />
+          {searching && <span className="palette-busy" aria-hidden="true" />}
+          <button type="button" className="link palette-cancel" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+        <div className="palette-body">
+          <div className="palette-list" id={`${id}-list`} role="listbox" aria-label="Results">
+            {sections.map((section) => (
+              <div key={section.title} role="group" aria-labelledby={`${id}-${section.title}`}>
+                {section.title === 'Vault' && nothing && <p className="palette-note">No document fits “{typed}”.</p>}
+                <div className="palette-section" id={`${id}-${section.title}`} role="presentation">
+                  {section.title}
+                </div>
+                {section.items.map((item) => {
+                  index += 1
+                  const i = index
+                  return (
+                    <div
+                      key={keyOf(item)}
+                      id={`${id}-${i}`}
+                      role="option"
+                      aria-selected={i === sel}
+                      className={`palette-item${i === sel ? ' selected' : ''}`}
+                      onMouseMove={() => i !== sel && setSelected(i)}
+                      onClick={() => open(item)}
+                    >
+                      <Row item={item} />
+                    </div>
+                  )
+                })}
+              </div>
+            ))}
+            {typed && !searching && found.error && <p className="palette-note">The search failed: {found.error}</p>}
+          </div>
+          {wide && (
+            <aside className="palette-preview" aria-live="polite">
+              {current && <Preview item={current} />}
+            </aside>
+          )}
+        </div>
+        {wide && (
+          <footer className="palette-foot" aria-hidden="true">
+            <span>
+              <kbd>↑</kbd>
+              <kbd>↓</kbd> choose
+            </span>
+            <span>
+              <kbd>↵</kbd> open
+            </span>
+            <span>
+              <kbd>{ENTER_ALL}</kbd> all hits in the Vault
+            </span>
+            <span>
+              <kbd>esc</kbd> close
+            </span>
+          </footer>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function keyOf(item: Item): string {
+  switch (item.kind) {
+    case 'doc':
+      return `d:${item.doc.id ?? item.doc.path}`
+    case 'folder':
+      return `f:${item.node.path}`
+    case 'page':
+      return `p:${item.page.path}`
+    case 'all':
+      return 'all'
+  }
+}
+
+/** The folder's icon in its area's colour. */
+function FolderIcon({ path, size = 20 }: { path: string; size?: number }) {
+  const area = areaOf(path)
+  return (
+    <span className="palette-icon folder-tile-icon" style={area === null ? undefined : { color: `var(--area-${area})` }}>
+      <Icon name="folder" size={size} />
+    </span>
+  )
+}
+
+/** One result: a document as the Vault lists it, in two lines; a folder; a page; the Vault's search. */
+function Row({ item }: { item: Item }) {
+  switch (item.kind) {
+    case 'doc': {
+      const d = item.doc
+      const { number } = splitFolderName(d.folder.split('/').pop() ?? '')
+      return (
+        <>
+          <Thumb doc={d} width={30} className="palette-thumb" />
+          <span className="palette-text">
+            <span className="palette-title">
+              <TierBadge tier={d.tier} compact />
+              <span className="palette-name">{d.title}</span>
+              <QuarantineBadge flags={d.flags} compact />
+            </span>
+            <span className="palette-meta">{[d.correspondent, d.date ? formatDate(d.date) : null].filter(Boolean).join(' · ')}</span>
+          </span>
+          {number && (
+            <span className="palette-side" title={d.folder}>
+              <AreaTab path={d.folder} />
+              <span className="jd">{number}</span>
+            </span>
+          )}
+        </>
+      )
+    }
+    case 'folder': {
+      const n = item.node
+      const up = n.path.split('/').slice(0, -1).map((f) => splitFolderName(f).label)
+      return (
+        <>
+          <FolderIcon path={n.path} />
+          <span className="palette-text">
+            <span className="palette-title">
+              <FolderName path={n.path} name={n.name} />
+            </span>
+            <span className="palette-meta">
+              {[...up, `${n.documents} ${n.documents === 1 ? 'document' : 'documents'}`].join(' · ')}
+            </span>
+          </span>
+        </>
+      )
+    }
+    case 'page':
+      return (
+        <>
+          <span className="palette-icon">
+            <Icon name={item.page.icon} size={20} />
+          </span>
+          <span className="palette-text">
+            <span className="palette-title">{item.page.label}</span>
+          </span>
+        </>
+      )
+    case 'all':
+      return (
+        <>
+          <span className="palette-icon">
+            <Icon name="vault" size={20} />
+          </span>
+          <span className="palette-text">
+            <span className="palette-title">All hits for “{item.q}” in the Vault</span>
+          </span>
+          <kbd className="palette-side" aria-hidden="true">
+            {ENTER_ALL}
+          </kbd>
+        </>
+      )
+  }
+}
+
+/** What the chosen result is, beside the list on a wide screen: a document with its first page. */
+function Preview({ item }: { item: Item }) {
+  switch (item.kind) {
+    case 'doc': {
+      const d = item.doc
+      const facts: [string, ReactNode][] = [
+        ['From', d.correspondent],
+        ['Date', d.date ? formatDate(d.date) : null],
+        ['Type', d.type],
+        ['Folder', d.folder ? <FolderName path={d.folder} tab /> : d.zone === 'inbox' ? 'Inbox' : null],
+        ['Tier', d.tier ? <TierBadge tier={d.tier} /> : null],
+      ]
+      return (
+        <>
+          <Thumb doc={d} width={300} className="palette-page" />
+          <h2 className="palette-preview-title">{d.title}</h2>
+          <QuarantineBadge flags={d.flags} />
+          <dl className="palette-facts">
+            {facts
+              .filter(([, v]) => v)
+              .map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+          </dl>
+        </>
+      )
+    }
+    case 'folder': {
+      const n = item.node
+      return (
+        <>
+          <FolderIcon path={n.path} size={40} />
+          <h2 className="palette-preview-title">
+            <FolderName path={n.path} name={n.name} />
+          </h2>
+          <dl className="palette-facts">
+            <div>
+              <dt>Documents</dt>
+              <dd>{n.documents}</dd>
+            </div>
+            <div>
+              <dt>Tier</dt>
+              <dd>
+                <TierBadge tier={n.tier} />
+                <span className="muted">{n.ownTier ? ', set by this folder' : ', inherited'}</span>
+              </dd>
+            </div>
+            {n.children.length > 0 && (
+              <div>
+                <dt>Folders</dt>
+                <dd>{n.children.length}</dd>
+              </div>
+            )}
+          </dl>
+        </>
+      )
+    }
+    case 'page':
+      return (
+        <p className="palette-hint">
+          <Icon name={item.page.icon} size={40} />
+          Open {item.page.label}.
+        </p>
+      )
+    case 'all':
+      return (
+        <p className="palette-hint">
+          <Icon name="vault" size={40} />
+          The Vault shows every hit for “{item.q}”, where they lie in the folders, and filters by year, type and tier.
+        </p>
+      )
+  }
+}

@@ -1,0 +1,14 @@
+chiro: 0
+mirrors:
+  - name: pcloud
+    tier_limit: open
+    areas: all
+    active: true
+    sync_tool: pcloud
+    created: 2026-12-11T08:30:00+01:00
+  - name: syncthing-laptop
+    tier_limit: ask
+    areas: ["10-19", "50-59", "60-69"]
+    active: true
+    sync_tool: syncthing
+    created: 2026-12-11T08:35:00+01:00

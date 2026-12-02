@@ -1,0 +1,438 @@
+/* chiro's approval pages (ApprovalPages.kt): the web app's Register look on one small,
+   server-rendered page, phone first. The page carries this file inline; its CSP allows exactly this
+   text by its hash, so keep it free of anything that changes per request. The tokens are a subset of
+   web/src/index.css: change them there first. */
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f8;
+  --surface: #ffffff;
+  --surface-2: #eceef1;
+  --text: #1b1e22;
+  --muted: #5a616a;
+  --line: #e1e4e8;
+  --line-strong: #c5cad1;
+  --rule: color-mix(in srgb, var(--text) 10%, transparent);
+  --accent: #2457d6;
+  --accent-text: #ffffff;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  --danger: #b42318;
+  --ok: #1a7f45;
+  --ok-text: #ffffff;
+  --warn: #8a5700;
+  --open: #1a7f45;
+  --redacted: #646b74;
+  --ask: #9c6106;
+  --sealed: #c4343c;
+  --focus: color-mix(in srgb, var(--accent) 45%, transparent);
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --fs-small: 13px;
+  --fs-body: 15px;
+  --fs-title: 22px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121416;
+    --surface: #1f2226;
+    --surface-2: #1b1e22;
+    --text: #e7e9ec;
+    --muted: #a2a8b0;
+    --line: #272b30;
+    --line-strong: #3b4148;
+    --accent: #7ea2ff;
+    --accent-text: #0b1220;
+    --danger: #ff8f86;
+    --ok: #5fd394;
+    --ok-text: #0b1a10;
+    --warn: #f0b65e;
+    --open: #5fd394;
+    --redacted: #a2a8b0;
+    --ask: #f2b54e;
+    --sealed: #ff7b84;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* One readable column, 16 px from the edges on a phone. */
+.bar,
+main {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+/* A calm header: the wordmark, and where you are. */
+.top {
+  border-bottom: 1px solid var(--line);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+}
+
+.brand:hover {
+  text-decoration: none;
+}
+
+.wordmark {
+  display: inline-flex;
+  align-items: baseline;
+  font-weight: 750;
+  font-size: var(--fs-title);
+  letter-spacing: -0.035em;
+  line-height: 1;
+  color: var(--text);
+}
+
+.wordmark .keyhole {
+  height: 0.98em;
+  width: 0.4em;
+  margin: 0 0.035em 0 0.02em;
+  fill: var(--accent);
+  position: relative;
+  top: 0.02em;
+}
+
+.where {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+main {
+  padding-top: 24px;
+  padding-bottom: 48px;
+}
+
+h1 {
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 24px 0 8px;
+}
+
+p {
+  margin: 0 0 12px;
+}
+
+b,
+strong {
+  font-weight: 600;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+/* What is asked: label and value on a surface, a hairline between the rows. */
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 16px;
+  margin: 16px 0;
+  padding: 2px 16px;
+  background: var(--surface-2);
+  border-radius: 8px;
+}
+
+.facts dt,
+.facts dd {
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.facts dt:first-child,
+.facts dt:first-child + dd {
+  border-top: none;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+/* A second line under a value, quieter: the document's id under its title. */
+.facts .sub {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+/* A tier is its shape in its colour; the name stays in the text's colour. */
+.tier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: -3px;
+}
+
+.tier .icon {
+  color: var(--tier-colour, var(--muted));
+}
+
+.tier-open {
+  --tier-colour: var(--open);
+}
+
+.tier-redacted {
+  --tier-colour: var(--redacted);
+}
+
+.tier-ask {
+  --tier-colour: var(--ask);
+}
+
+.tier-sealed {
+  --tier-colour: var(--sealed);
+}
+
+/* Exactly what would leave. */
+pre.payload {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+/* A long text shows its first lines; "Show all" opens the rest. No script: a checkbox and its label. */
+.more {
+  position: relative;
+}
+
+.more-toggle {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+
+pre.clamp {
+  max-height: calc(8 * 1.5em + 24px);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+.more-toggle:checked + pre.clamp {
+  max-height: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.more label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.more-toggle:focus-visible ~ label {
+  outline: 3px solid var(--focus);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+.more .opened,
+.more-toggle:checked ~ label .closed {
+  display: none;
+}
+
+.more-toggle:checked ~ label .opened {
+  display: inline;
+}
+
+/* A plane for something to know before you decide. */
+.notice {
+  margin: 16px 0 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 13%, var(--bg));
+}
+
+/* The decision: big targets, one primary, Deny set apart but calm. */
+.choices {
+  display: grid;
+  gap: 16px;
+  margin: 24px 0 0;
+}
+
+.choice p {
+  margin: 6px 2px 0;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.choice.apart {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+button,
+.button {
+  font: inherit;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+  cursor: pointer;
+}
+
+button:hover,
+.button:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+
+button.primary,
+.button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+button.primary:hover,
+.button.primary:hover {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
+button.deny {
+  background: transparent;
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+}
+
+button.deny:hover {
+  background: color-mix(in srgb, var(--danger) 7%, var(--bg));
+}
+
+/* An outcome: its shape in a disc, a title beside it, plain words below. */
+.state {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 4px 0 12px;
+}
+
+.state h1,
+.state h2 {
+  margin: 0;
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.mark .icon {
+  width: 24px;
+  height: 24px;
+}
+
+.mark-ok {
+  background: var(--ok);
+  color: var(--ok-text);
+}
+
+.mark-no {
+  background: color-mix(in srgb, var(--danger) 13%, var(--bg));
+  color: var(--danger);
+}
+
+.mark-info {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mark-warn {
+  background: color-mix(in srgb, var(--warn) 16%, var(--bg));
+  color: var(--warn);
+}
+
+.outcome {
+  margin-top: 24px;
+}
+
+/* Ways on: side by side where there is room, stacked on a phone. */
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 24px 0 0;
+}
+
+.next .button {
+  flex: 1 1 13rem;
+  width: auto;
+}

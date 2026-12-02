@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/verbindolai/chiro/docs/vault-format/schemas/policies.schema.json",
+  "title": "chiro policies.yaml (v0)",
+  "description": "00-09 System/01 Chiro/policies.yaml. See docs/vault-format.md. Semantic checks the schema cannot express: tier ids are unique, default_tier and every rule tier name a defined tier, and the last tier is deny/deny.",
+  "type": "object",
+  "required": ["chiro", "default_tier", "tiers"],
+  "properties": {
+    "chiro": { "const": 0 },
+    "default_tier": { "$ref": "#/$defs/slug" },
+    "tiers": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "local", "cloud"],
+        "properties": {
+          "id": { "$ref": "#/$defs/slug" },
+          "name": { "type": "string", "minLength": 1 },
+          "local": { "$ref": "#/$defs/release" },
+          "cloud": { "$ref": "#/$defs/release" },
+          "reveal": { "enum": ["none", "approve"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "match"],
+        "anyOf": [{ "required": ["tier"] }, { "required": ["hold_years"] }],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "match": {
+            "type": "object",
+            "minProperties": 1,
+            "properties": {
+              "tags": { "$ref": "#/$defs/stringOrList" },
+              "type": { "$ref": "#/$defs/stringOrList" },
+              "correspondent": { "$ref": "#/$defs/stringOrList" },
+              "path": { "$ref": "#/$defs/stringOrList" }
+            },
+            "additionalProperties": false
+          },
+          "tier": { "$ref": "#/$defs/slug" },
+          "hold_years": { "type": "integer", "minimum": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ask_search_metadata": { "enum": ["minimal", "title", "full"] },
+    "ask_search": { "enum": ["text", "none"] },
+    "search_model": { "enum": ["keep", "idle"] },
+    "trash": {
+      "type": "object",
+      "properties": {
+        "retention_days": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "bulk_brake": {
+      "type": "object",
+      "properties": {
+        "documents": { "type": "integer", "minimum": 1 },
+        "kilobytes": { "type": "integer", "minimum": 1 },
+        "reveals": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "release": { "enum": ["full", "redacted", "approve", "approve_redacted", "deny"] },
+    "stringOrList": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+      ]
+    }
+  }
+}

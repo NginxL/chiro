@@ -1,0 +1,11 @@
+# The injection scanner's classifier (ADR 0017): a small local model beside the patterns, asked of
+# every text a client can read. Chosen by measurement (ADR 0017): on the sample vault's 75 texts
+# no false alarm (highest score 0.001), on a synthetic German and English attack set 10 of 12.
+model: NeuralTrust/prompt-guard-oss-small
+# The label(s) the model uses for an attack.
+labels: [jailbreak]
+# A text counts as an attack when any chunk scores at least this.
+threshold: 0.5
+# Tokens per chunk and the step between chunks.
+chunk_tokens: 510
+stride: 400
