@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 
-from api import ModelQueue, create_app, server  # noqa: E402
+from api import BUSY, ModelQueue, create_app, server  # noqa: E402
 
 
 class Model:
@@ -130,9 +130,11 @@ class ApiTest(unittest.TestCase):
         self.wait_queued(2)
         calls.append(self.send("/analyze", "c"))
         self.wait_queued(3)
-        status, body = self.request("/injection", "d", timeout=2)
+        with self.assertLogs("chiro-pii", "WARNING") as logged:
+            status, body = self.request("/injection", "d", timeout=2)
         self.assertEqual(503, status)
-        self.assertIn("busy", body["error"])
+        self.assertEqual({"error": BUSY}, body, "a fixed sentence, nothing from the exception")
+        self.assertIn("/injection refused: busy: 3 calls", logged.output[0])
         self.model.go.set()
         for c in calls:
             c.join(5)
