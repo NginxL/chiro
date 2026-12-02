@@ -205,11 +205,19 @@ jobs:
     # architectures' builds and checks; a push tags their two digests as one multi-arch image.
     name: ${{ github.event_name == 'push' && 'Publish image' || 'Build image' }}
     needs: image-arch
+    # Always runs, so the required check reports even when an earlier job failed: it fails then.
+    if: always()
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
+      - name: Both architectures built
+        if: needs.image-arch.result != 'success'
+        run: |
+          echo "the architectures' builds ended with: ${{ needs.image-arch.result }}"
+          exit 1
+
       - uses: actions/download-artifact@v8
         if: github.event_name == 'push'
         with:
@@ -250,7 +258,7 @@ jobs:
             $(printf "$IMAGE@sha256:%s " *)
           docker buildx imagetools inspect "$IMAGE:${{ steps.meta.outputs.version }}"
 
-      - name: Both architectures built
+      - name: Done
         if: github.event_name != 'push'
         run: echo "amd64 and arm64 images built and checked"
 
