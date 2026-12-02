@@ -1,5 +1,10 @@
 # chiro
 
+[![CI](https://github.com/verbindolai/chiro/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/verbindolai/chiro/actions/workflows/ci.yml?query=branch%3Amain)
+[![Latest release](https://img.shields.io/github/v/release/verbindolai/chiro?label=release)](https://github.com/verbindolai/chiro/releases/latest)
+[![Licence: AGPL-3.0-only](https://img.shields.io/badge/licence-AGPL--3.0--only-blue)](LICENSE)
+[![Image on ghcr.io](https://img.shields.io/badge/image-ghcr.io%2Fverbindolai%2Fchiro-2496ED?logo=docker&logoColor=white)](https://github.com/verbindolai/chiro/pkgs/container/chiro)
+
 A self-hosted document archive whose source of truth is a plain folder: your letters, bills,
 contracts and statements as PDFs, images and Markdown, in [Johnny.Decimal](https://johnnydecimal.com)
 folders, each document with a small Markdown notes file beside it. chiro puts a web app, search,
@@ -32,6 +37,33 @@ one gate that limits what it sees and turns every change it wants into a plan yo
   through Syncthing or rclone, and bring back what you drop into their inbox.
 - **Prompt-injection defences.** Text a reader cannot see on the page is left out of what any model
   reads, and documents that look like instructions to a model are flagged and wait for you.
+
+## Screenshots
+
+All from the fictional sample vault.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="The inbox: a scanned invoice, OCR'd, with chiro's suggestion of folder, title, date and correspondent" src="docs/images/inbox.png"><br>
+      <b>Inbox.</b> A scan, OCR'd, with a suggestion of where it belongs.
+    </td>
+    <td width="50%" valign="top">
+      <img alt="A document's What a client sees tab: the text a cloud AI client gets, with the address, name, licence plate and IBAN replaced by placeholders" src="docs/images/client-view.png"><br>
+      <b>What a client sees.</b> A Redacted document as a cloud AI client gets it.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="Two plans from an AI client waiting for review: new titles and tags for four documents, and a new note" src="docs/images/plans.png"><br>
+      <b>Plans.</b> An AI client's changes wait for you to apply or reject them.
+    </td>
+    <td width="50%" valign="top">
+      <img alt="The approval page on a phone: a client asks for a payslip, the page shows the exact redacted text it would get, then Allowed once" src="docs/images/approval-phone.png"><br>
+      <b>Approval on the phone.</b> An Ask document leaves only once you allow it.
+    </td>
+  </tr>
+</table>
 
 ## Security model
 
