@@ -12,8 +12,9 @@ else is optional and can come later. Every setting chiro reads is listed in
 
 ## 1. What you need
 
-- **Docker** with Compose 2.24 or newer, on an x86-64 (amd64) server that is always on. The images
-  are not built for ARM yet: no Raspberry Pi, and on an Apple Silicon Mac only emulated, for a look.
+- **Docker** with Compose 2.24 or newer, on a server that is always on. The images are built for
+  amd64 (x86-64) and arm64: a Raspberry Pi 4 or 5 with a 64-bit OS, an Apple Silicon Mac, an ARM
+  server or NAS.
   Memory: 2 GB for chiro. The optional PII service uses about 2 GB more and is capped at 3.5 GB; the
   optional Ollama companion is capped at 2 GB. Two CPU cores are enough.
 - **Two empty folders**: the vault, where your documents will live as plain files, and chiro's data
