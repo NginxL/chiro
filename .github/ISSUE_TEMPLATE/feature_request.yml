@@ -5,11 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        As [CONTRIBUTING.md](https://github.com/verbindolai/chiro/blob/main/CONTRIBUTING.md) puts it:
-        open an issue first "for anything bigger than a fix, so we can agree on the approach before
-        you spend time on it, above all for a change to how chiro decides what a client may see."
-        This form is that place. For an open question, or an idea that is not yet a proposal,
-        [Discussions](https://github.com/verbindolai/chiro/discussions) fit better.
+        As [CONTRIBUTING.md](https://github.com/verbindolai/chiro/blob/main/CONTRIBUTING.md) puts it: open an issue first "for anything bigger than a fix, so we can agree on the approach before you spend time on it, above all for a change to how chiro decides what a client may see." This form is that place. For an open question, or an idea that is not yet a proposal, [Discussions](https://github.com/verbindolai/chiro/discussions) fit better.
 
         Use invented examples only: no names, documents or folder names from your own archive.
   - type: textarea

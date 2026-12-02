@@ -5,10 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for reporting. Issues are public: never paste anything from your own archive here,
-        not a document's text, a name, an IBAN, an address or a date. Recreate the problem on the
-        synthetic `sample-vault/` if you can. Security problems go to the private channel in
-        [SECURITY.md](https://github.com/verbindolai/chiro/blob/main/SECURITY.md), not into an issue.
+        Thank you for reporting. Issues are public: never paste anything from your own archive here, not a document's text, a name, an IBAN, an address or a date. Recreate the problem on the synthetic `sample-vault/` if you can. Security problems go to the private channel in [SECURITY.md](https://github.com/verbindolai/chiro/blob/main/SECURITY.md), not into an issue.
   - type: input
     id: version
     attributes:
@@ -50,7 +47,5 @@ body:
     attributes:
       label: Log lines
       description: |
-        From `docker compose logs chiro`, or the browser console for the web app.
-        **Issues are public.** Before you paste, remove personal data: names, addresses, account
-        numbers, folder and file names, and any document text.
+        From `docker compose logs chiro`, or the browser console for the web app. **Issues are public.** Before you paste, remove personal data: names, addresses, account numbers, folder and file names, and any document text.
       render: text
