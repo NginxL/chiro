@@ -79,7 +79,7 @@ export function serviceOf(t: BackupTargetView, data: BackupView): ServiceId {
     case 'rest':
       return 'rest'
     case 's3':
-      return /backblazeb2\.com/i.test(t.settings.endpoint ?? '') ? 'b2' : 's3'
+      return endpointOn(t.settings.endpoint, 'backblazeb2.com') ? 'b2' : 's3'
     default: {
       const type = remotesOf(data).find((r) => r.name === t.settings.remote)?.type
       return (SERVICES.find((s) => s.rclone?.type === type)?.id ?? 'rclone') as ServiceId
@@ -95,10 +95,9 @@ export function targetName(t: BackupTargetView, data: BackupView): string {
     case 'rest':
       return 'REST server'
     case 's3': {
-      const endpoint = (t.settings.endpoint ?? '').toLowerCase()
-      if (!endpoint) return 'Amazon S3'
-      if (endpoint.includes('backblazeb2.com')) return 'Backblaze B2'
-      if (endpoint.includes('wasabisys.com')) return 'Wasabi'
+      if (!t.settings.endpoint?.trim()) return 'Amazon S3'
+      if (endpointOn(t.settings.endpoint, 'backblazeb2.com')) return 'Backblaze B2'
+      if (endpointOn(t.settings.endpoint, 'wasabisys.com')) return 'Wasabi'
       return 'S3'
     }
     case 'rclone': {
@@ -114,6 +113,22 @@ export function targetName(t: BackupTargetView, data: BackupView): string {
     default:
       return t.label
   }
+}
+
+/**
+ * Whether an S3 endpoint's host is [domain] or a name under it. An endpoint without a scheme is read
+ * as https; one that is no URL is on no domain.
+ */
+function endpointOn(endpoint: string | undefined, domain: string): boolean {
+  const e = (endpoint ?? '').trim()
+  if (!e) return false
+  let host: string
+  try {
+    host = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(e) ? e : `https://${e}`).hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  return host === domain || host.endsWith(`.${domain}`)
 }
 
 /** The server's lowercase reasons as a sentence; a name or an address at the start keeps its case. */

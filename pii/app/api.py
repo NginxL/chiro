@@ -13,12 +13,19 @@ thread, in the order the calls came (ModelQueue). So /health never waits for an 
 memory stays what one call needs.
 """
 
+import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from flask import Flask, jsonify, request
 from werkzeug.serving import BaseWSGIServer, make_server
+
+
+log = logging.getLogger("chiro-pii")
+
+# What a caller gets when the queue is full; the count behind it goes to the log only.
+BUSY = "The PII service is busy. Try again in a moment."
 
 
 class Busy(Exception):
@@ -79,6 +86,10 @@ def create_app(info: dict, analyze, injection, models: ModelQueue, max_chars: in
             return None, (jsonify({"error": f"text longer than {max_chars} characters"}), 413)
         return text, None
 
+    def busy(e: Busy):
+        log.warning("%s refused: %s", request.path, e)
+        return jsonify({"error": BUSY}), 503
+
     @app.post("/analyze")
     def analyze_route():
         text, error = text_or_error()
@@ -87,7 +98,7 @@ def create_app(info: dict, analyze, injection, models: ModelQueue, max_chars: in
         try:
             results, ms = models.run(analyze, text)
         except Busy as e:
-            return jsonify({"error": str(e)}), 503
+            return busy(e)
         return jsonify({
             "version": info["version"],
             "ms": ms,
@@ -105,7 +116,7 @@ def create_app(info: dict, analyze, injection, models: ModelQueue, max_chars: in
         try:
             score, ms = models.run(injection.score, text)
         except Busy as e:
-            return jsonify({"error": str(e)}), 503
+            return busy(e)
         return jsonify({
             "version": injection.version,
             "ms": ms,
