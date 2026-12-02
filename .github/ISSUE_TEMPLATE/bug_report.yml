@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in chiro does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting. Issues are public: never paste anything from your own archive here, not a document's text, a name, an IBAN, an address or a date. Recreate the problem on the synthetic `sample-vault/` if you can. Security problems go to the private channel in [SECURITY.md](https://github.com/verbindolai/chiro/blob/main/SECURITY.md), not into an issue.
+  - type: input
+    id: version
+    attributes:
+      label: chiro version
+      description: On the web app's Server page, under "This instance", or at `/version` of your instance.
+      placeholder: 1.2.1 (64c5fd1)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run chiro
+      options:
+        - Docker Compose
+        - docker run
+        - Other (say how below)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+      description: What you saw, and what you expected to see instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: From a fresh start, ideally on a copy of the sample vault.
+      placeholder: |
+        1. Open the Inbox
+        2. Accept the suggestion for …
+        3. See …
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: |
+        From `docker compose logs chiro`, or the browser console for the web app. **Issues are public.** Before you paste, remove personal data: names, addresses, account numbers, folder and file names, and any document text.
+      render: text

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security issue privately
+    url: https://github.com/verbindolai/chiro/security/advisories/new
+    about: Anything that lets a client or device see or change more than chiro's gate allows. Never in a public issue.
+  - name: Questions and ideas
+    url: https://github.com/verbindolai/chiro/discussions
+    about: How to set something up, how chiro works, or an idea that is not yet a proposal.
