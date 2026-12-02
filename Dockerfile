@@ -57,12 +57,12 @@ ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends bzip2 ca-certificates curl unzip \
  && case "${TARGETARCH}" in \
-      amd64) RESTIC_SHA256="${RESTIC_SHA256_amd64}"; SUM_RCLONE="${SHA256_RCLONE_amd64}"; SUM_TINI="${SHA256_TINI_amd64}" ;; \
-      arm64) RESTIC_SHA256="${RESTIC_SHA256_arm64}"; SUM_RCLONE="${SHA256_RCLONE_arm64}"; SUM_TINI="${SHA256_TINI_arm64}" ;; \
+      amd64) SUM_RESTIC="${RESTIC_SHA256_amd64}"; SUM_RCLONE="${SHA256_RCLONE_amd64}"; SUM_TINI="${SHA256_TINI_amd64}" ;; \
+      arm64) SUM_RESTIC="${RESTIC_SHA256_arm64}"; SUM_RCLONE="${SHA256_RCLONE_arm64}"; SUM_TINI="${SHA256_TINI_arm64}" ;; \
       *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
  && curl -fsSL -o /tmp/restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2" \
- && echo "${RESTIC_SHA256}  /tmp/restic.bz2" | sha256sum -c - \
+ && echo "${SUM_RESTIC}  /tmp/restic.bz2" | sha256sum -c - \
  && bunzip2 -c /tmp/restic.bz2 > /usr/local/bin/restic \
  && chmod 755 /usr/local/bin/restic \
  && rm /tmp/restic.bz2 \
