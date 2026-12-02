@@ -1,4 +1,4 @@
-# chiro
+# <img src="web/public/favicon.svg" alt="" width="36" height="36"> chiro
 
 [![CI](https://github.com/verbindolai/chiro/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/verbindolai/chiro/actions/workflows/ci.yml?query=branch%3Amain)
 [![Latest release](https://img.shields.io/github/v/release/verbindolai/chiro?label=release)](https://github.com/verbindolai/chiro/releases/latest)
