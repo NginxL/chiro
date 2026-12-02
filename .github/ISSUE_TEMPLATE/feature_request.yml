@@ -1,0 +1,33 @@
+name: Feature request
+description: An idea for something chiro should do, or do differently.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        As [CONTRIBUTING.md](https://github.com/verbindolai/chiro/blob/main/CONTRIBUTING.md) puts it:
+        open an issue first "for anything bigger than a fix, so we can agree on the approach before
+        you spend time on it, above all for a change to how chiro decides what a client may see."
+        This form is that place. For an open question, or an idea that is not yet a proposal,
+        [Discussions](https://github.com/verbindolai/chiro/discussions) fit better.
+
+        Use invented examples only: no names, documents or folder names from your own archive.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Your proposal
+      description: What chiro could do about it. If it changes what a client may see or how a change gets approved, say so.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways you considered, including what you do today instead.
