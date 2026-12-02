@@ -13,7 +13,7 @@ one gate that limits what it sees and turns every change it wants into a plan yo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/vault-dark.png">
-  <img alt="The vault view of chiro's web app, with the fictional sample vault" src="docs/images/vault-light.png">
+  <img alt="The vault view of chiro's web app in tiles: the areas of the fictional sample vault in colour, its documents by tier, and the latest documents with their first pages" src="docs/images/vault-light.png">
 </picture>
 
 ## What it does
