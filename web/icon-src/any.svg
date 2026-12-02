@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- The installed app's icon: the favicon's tile with a smaller keyhole, as on the home screen. -->
+  <rect width="512" height="512" rx="112" fill="#2457d6"/>
+  <g fill="#fff" transform="translate(193.5 116) scale(12.5)"><circle cx="5" cy="5" r="4.3"/><path d="M3.2 8.6h3.6L8.4 24H1.6z"/></g>
+</svg>

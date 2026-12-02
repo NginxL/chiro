@@ -1,5 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-  <defs><linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#6b50e6"/><stop offset="1" stop-color="#4527b8"/></linearGradient></defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <path d="M162 96h124l88 88v208a24 24 0 0 1-24 24H162a24 24 0 0 1-24-24V120a24 24 0 0 1 24-24z" fill="#fff"/><path d="M286 96v64a24 24 0 0 0 24 24h64z" fill="#d6cdfa"/><circle cx="256" cy="262" r="36" fill="#4a2cc0"/><path d="M237.5 284h37l14.5 82h-66z" fill="#4a2cc0"/>
+  <!-- chiro's mark: the wordmark's keyhole (its viewBox is 0 0 10 24) on a tile in the app's accent.
+       Sized for 16 px: the keyhole's sides and bottom fall on pixel edges at 16 and 32 px.
+       In a dark browser it takes the dark theme's accent, as the app's primary buttons do. -->
+  <style>
+    .tile { fill: #2457d6 }
+    .key { fill: #fff }
+    @media (prefers-color-scheme: dark) {
+      .tile { fill: #7ea2ff }
+      .key { fill: #0b1220 }
+    }
+  </style>
+  <rect class="tile" width="512" height="512" rx="112"/>
+  <g class="key" transform="translate(181 88) scale(15)"><circle cx="5" cy="5" r="4.3"/><path d="M3.2 8.6h3.6L8.4 24H1.6z"/></g>
 </svg>
