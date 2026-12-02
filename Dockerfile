@@ -36,32 +36,43 @@ RUN apt-get update \
 # Backups: restic's own release, pinned and checked, since the distribution's is old.
 # rclone, which restic starts for a target on one of rclone's remotes, such as pCloud:
 # rclone's own release, pinned and checked the same way; only its binary is kept.
-# A new version: change the version and its checksum (SHA256SUMS of the release on GitHub), here
-# and in ci.yml. rclone's arguments must not start with RCLONE_: an ARG is in the RUN step's
+# A new version: change the version and its checksums, one per architecture (SHA256SUMS of the
+# release on GitHub), here and in ci.yml. rclone's arguments must not start with RCLONE_: an ARG is in the RUN step's
 # environment, and rclone reads every variable that starts so as one of its flags (its version
 # would be --version, and rclone version would fail).
 ARG RESTIC_VERSION=0.20.0
-ARG RESTIC_SHA256=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
+ARG RESTIC_SHA256_amd64=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
+ARG RESTIC_SHA256_arm64=1188daded239bccb5952a01d2ad33e77a0d3dc34f9d9fc1e7fdda618d44938ef
 ARG VERSION_RCLONE=1.76.0
-ARG SHA256_RCLONE=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7
+ARG SHA256_RCLONE_amd64=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7
+ARG SHA256_RCLONE_arm64=ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78
 # tini, a tiny init: PID 1 reaps the rclone processes restic leaves behind, which the JVM
 # would not, and passes signals on. Its own static release, pinned and checked the same way.
 ARG VERSION_TINI=0.19.0
-ARG SHA256_TINI=c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee
+ARG SHA256_TINI_amd64=c5b0666b4cb676901f90dfcb37106783c5fe2077b04590973b885950611b30ee
+ARG SHA256_TINI_arm64=eae1d3aa50c48fb23b8cbdf4e369d0910dfc538566bfd09df89a774aa84a48b9
+# The image is built for linux/amd64 and linux/arm64; BuildKit sets TARGETARCH to either, and
+# each download is checked against that architecture's sum.
+ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends bzip2 ca-certificates curl unzip \
- && curl -fsSL -o /tmp/restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_amd64.bz2" \
- && echo "${RESTIC_SHA256}  /tmp/restic.bz2" | sha256sum -c - \
+ && case "${TARGETARCH}" in \
+      amd64) SUM_RESTIC="${RESTIC_SHA256_amd64}"; SUM_RCLONE="${SHA256_RCLONE_amd64}"; SUM_TINI="${SHA256_TINI_amd64}" ;; \
+      arm64) SUM_RESTIC="${RESTIC_SHA256_arm64}"; SUM_RCLONE="${SHA256_RCLONE_arm64}"; SUM_TINI="${SHA256_TINI_arm64}" ;; \
+      *) echo "unsupported architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/restic.bz2 "https://github.com/restic/restic/releases/download/v${RESTIC_VERSION}/restic_${RESTIC_VERSION}_linux_${TARGETARCH}.bz2" \
+ && echo "${SUM_RESTIC}  /tmp/restic.bz2" | sha256sum -c - \
  && bunzip2 -c /tmp/restic.bz2 > /usr/local/bin/restic \
  && chmod 755 /usr/local/bin/restic \
  && rm /tmp/restic.bz2 \
- && curl -fsSL -o /tmp/rclone.zip "https://github.com/rclone/rclone/releases/download/v${VERSION_RCLONE}/rclone-v${VERSION_RCLONE}-linux-amd64.zip" \
- && echo "${SHA256_RCLONE}  /tmp/rclone.zip" | sha256sum -c - \
- && unzip -p /tmp/rclone.zip "rclone-v${VERSION_RCLONE}-linux-amd64/rclone" > /usr/local/bin/rclone \
+ && curl -fsSL -o /tmp/rclone.zip "https://github.com/rclone/rclone/releases/download/v${VERSION_RCLONE}/rclone-v${VERSION_RCLONE}-linux-${TARGETARCH}.zip" \
+ && echo "${SUM_RCLONE}  /tmp/rclone.zip" | sha256sum -c - \
+ && unzip -p /tmp/rclone.zip "rclone-v${VERSION_RCLONE}-linux-${TARGETARCH}/rclone" > /usr/local/bin/rclone \
  && chmod 755 /usr/local/bin/rclone \
  && rm /tmp/rclone.zip \
- && curl -fsSL -o /usr/local/bin/tini "https://github.com/krallin/tini/releases/download/v${VERSION_TINI}/tini-static-amd64" \
- && echo "${SHA256_TINI}  /usr/local/bin/tini" | sha256sum -c - \
+ && curl -fsSL -o /usr/local/bin/tini "https://github.com/krallin/tini/releases/download/v${VERSION_TINI}/tini-static-${TARGETARCH}" \
+ && echo "${SUM_TINI}  /usr/local/bin/tini" | sha256sum -c - \
  && chmod 755 /usr/local/bin/tini \
  && apt-get purge -y bzip2 curl unzip && apt-get autoremove -y \
  && rm -rf /var/lib/apt/lists/* \
