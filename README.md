@@ -75,7 +75,7 @@ redaction for cloud clients and pushes to your phone are companions you switch o
 ## Status
 
 chiro is at v1.x and runs one real archive every day, its author's, of a few hundred documents. It is
-built for one owner per instance, on an amd64 server. It was built for a German household's papers:
+built for one owner per instance, on an amd64 or arm64 server. It was built for a German household's papers:
 the sample vault, the PII service and the OCR default are German; the web app is in English, and the
 starter folders come in German or English. Expect rough edges, and read the release notes before you
 update: a release that changes anything about the vault folder says so.
