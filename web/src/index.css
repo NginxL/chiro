@@ -5841,6 +5841,7 @@ button.tile[aria-pressed='true'] .tile-icon {
   .request-actions .action-end {
     flex-direction: column-reverse;
     align-items: stretch;
+    margin-left: 0;
     margin-right: 0;
   }
 
@@ -6142,6 +6143,66 @@ button.tile[aria-pressed='true'] .tile-icon {
 
 .chat-usage {
   margin-top: 1rem;
+}
+
+/* What waits for you in a conversation stands where the model asked: a request as a card with
+   your answer, the edge in the Ask colour; a proposed plan as chiro renders it everywhere. */
+.chat-ask {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  border-left: 4px solid var(--ask);
+}
+
+.chat-ask-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+.chat-ask-label .icon {
+  color: var(--ask);
+}
+
+.chat-ask h2 {
+  margin: 0;
+  font-size: var(--fs-body);
+  overflow-wrap: anywhere;
+}
+
+.chat-ask-facts {
+  margin: 0;
+  font-size: var(--fs-small);
+}
+
+.chat-ask-facts .tier {
+  font-size: var(--fs-small);
+}
+
+.chat-ask .handle {
+  justify-self: start;
+}
+
+.chat-ask .notice,
+.chat-ask .payload,
+.chat-ask pre.extracted {
+  margin: 0;
+}
+
+.chat-ask pre.extracted {
+  max-height: 24rem;
+  overflow: auto;
+  background: none;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0;
+  padding: 0.15rem 0 0.15rem 0.9rem;
+}
+
+.chat-plan .plan {
+  margin: 0;
 }
 
 .chat-sources {

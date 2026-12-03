@@ -46,6 +46,11 @@ data class ChatItem(
     val request: String? = null,
     /** For [NOTE]: [STOPPED], [FAILED] or [LIMIT]. */
     val note: String? = null,
+    /**
+     * For [TOOL]: the turn waits for your decision on [approval] now. Only a running turn says so:
+     * what a conversation keeps is what the call ended with.
+     */
+    val waits: Boolean = false,
 ) {
     companion object {
         const val USER = "user"

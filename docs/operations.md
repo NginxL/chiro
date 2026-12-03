@@ -274,9 +274,15 @@ token: nothing connects with it. It is as local as its provider, and never more.
 
 - **Asking.** Add a chat under Clients (a name, one of your AI providers, a model), then ask on
   the Chat page, on a phone too. An answer shows what the model asked chiro for and, under it, the
-  documents chiro gave it the text of: from the gate's own record, not from the model's words. A
-  request that waits for your approval and a plan the model proposed lead to Approvals and Plans.
-  An answer can be stopped; what had come in by then stays.
+  documents chiro gave it the text of: from the gate's own record, not from the model's words. An
+  answer can be stopped; what had come in by then stays.
+- **Deciding in the conversation.** When the model asks for a document that needs your approval,
+  the answer waits and the request stands in the conversation: which document, exactly what would
+  be sent, and Deny, Not now or Approve. Approve gives the model the text for this one answer;
+  Deny tells it so; Not now, or no answer within ten minutes, lets it go on without the document
+  and leaves the request on Approvals. It is the same request you see on Approvals, and an answer
+  there counts in the conversation too. A plan the model proposed stands there as chiro renders
+  it, with Reject and Apply; the model itself never applies one.
 - **What leaves.** Your questions, the answers of the tools the model called, and its own earlier
   answers go to the provider with each call. Every call is in `01 Chiro/audit/` under the chat's
   name, beside the searches and reads it made; what a call sent and what came back stay in
