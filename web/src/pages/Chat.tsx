@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { api, ApiError, CHANGED, message } from '../api.ts'
+import { fresh as unsent, handed, remember, remembered, take, watch, type Asked } from '../ask.ts'
 import {
   asks,
   keepChoices,
@@ -38,25 +39,6 @@ import type {
 import { ActionBar, ConfirmButton, ConfirmDialog, Empty, ErrorBox, Link, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
 import { estimate } from '../usage.ts'
 import { Payload } from './Requests.tsx'
-
-/** The chat this browser used last: a new conversation starts with it. */
-const LAST_CHAT = 'chiro.chat'
-
-function remembered(): string | null {
-  try {
-    return window.localStorage.getItem(LAST_CHAT)
-  } catch {
-    return null
-  }
-}
-
-function remember(id: string) {
-  try {
-    window.localStorage.setItem(LAST_CHAT, id)
-  } catch {
-    // No storage (a private window): the first chat is offered each time.
-  }
-}
 
 /** Sends a change; null when it went through, after telling [done] what the server said, else what went wrong. */
 async function change(path: string, body: unknown, done: (message: string) => void): Promise<string | null> {
@@ -277,6 +259,9 @@ export function ChatThread({ id }: { id: string | null }) {
   const overview = useLoad(() => api.get<ChatView>('/api/chat'), [])
   const chats = overview.data?.chats
   const [picked, setPicked] = useState<string | null>(null)
+  // A question that comes with the page, from the search palette: for a new conversation only.
+  const handedOver = useSyncExternalStore(watch, handed)
+  const asked = id === null ? handedOver : null
 
   const load = useCallback((conversation: string) => {
     api.get<ConversationView>(`/api/chat/conversations/${conversation}`).then(
@@ -378,9 +363,11 @@ export function ChatThread({ id }: { id: string | null }) {
     return overview.error ? <ErrorBox error={overview.error} onRetry={overview.reload} /> : <Loading />
   }
 
-  // A new conversation is with the chat picked here: the one this browser used last, else the first that can answer.
+  // A new conversation is with the chat picked here: the one a handed question names, the one
+  // this browser used last, else the first that can answer.
   const offered = chats ?? []
   const fresh =
+    offered.find((c) => c.id === asked?.chat) ??
     offered.find((c) => c.id === picked) ??
     offered.find((c) => c.id === remembered() && !c.problem) ??
     offered.find((c) => !c.problem) ??
@@ -514,6 +501,7 @@ export function ChatThread({ id }: { id: string | null }) {
           key={state.page}
           running={flying}
           busy={busy}
+          asked={conversation ? null : asked}
           onSend={send}
           onStop={() => (shownId ? change(`/api/chat/conversations/${shownId}/stop`, {}, () => undefined) : Promise.resolve(null))}
           note={
@@ -970,6 +958,7 @@ function toolWords(item: ChatItemView, plan: ReturnType<Plans['of']> | null): To
 function Composer({
   running,
   busy,
+  asked,
   onSend,
   onStop,
   note,
@@ -978,6 +967,8 @@ function Composer({
   running: boolean
   /** No question can be sent now: one is on its way or just ended. */
   busy: boolean
+  /** A question that came with the page: it is sent as if it were written here. */
+  asked?: Asked | null
   onSend: (text: string) => Promise<string | null>
   onStop: () => Promise<string | null>
   note: string | null
@@ -997,16 +988,35 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
   }, [text])
 
-  function submit() {
-    const question = text.trim()
+  function submit(written = text) {
+    const question = written.trim()
     if (!question || busy || sending) return
     setError(null)
     void run(async () => {
       const problem = await onSend(question)
-      if (problem) setError(problem)
-      else setText('')
+      if (problem) {
+        // What was not sent stands in the field, with the reason above it.
+        setError(problem)
+        setText(written)
+      } else {
+        setText('')
+      }
     })
   }
+
+  // A handed question is taken once and sent as one written here would be: should the chat refuse
+  // it, it stands in the field with the reason. One that waited too long is only dropped.
+  const send = useRef(submit)
+  useEffect(() => {
+    send.current = submit
+  })
+  const took = useRef<Asked | null>(null)
+  useEffect(() => {
+    if (!asked || took.current === asked) return
+    took.current = asked
+    take(asked)
+    if (unsent(asked)) send.current(asked.text)
+  }, [asked])
 
   return (
     <form

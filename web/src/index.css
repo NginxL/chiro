@@ -2315,6 +2315,31 @@ dialog.sheet::backdrop {
   }
 }
 
+/* Beside the field: what was typed becomes a question for the chat it names. */
+.palette-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+  max-width: 45%;
+  padding: 0.25rem 0.5rem;
+  font-size: var(--fs-small);
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.palette-ask > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-ask:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
 .palette-cancel {
   display: none;
 }
@@ -2466,6 +2491,23 @@ dialog.sheet::backdrop {
   margin: 0;
 }
 
+/* What was typed, as the question a chat would get. */
+.palette-question {
+  margin: 0 0 0.2rem;
+  overflow-wrap: anywhere;
+}
+
+.palette-ask-icon {
+  display: block;
+  color: var(--muted);
+  margin-bottom: 0.6rem;
+}
+
+.palette-ask-note {
+  margin-top: 0.8rem;
+  font-size: var(--fs-small);
+}
+
 .palette-preview .folder-tile-icon {
   margin-bottom: 0.6rem;
   width: auto;
@@ -2505,6 +2547,13 @@ dialog.sheet::backdrop {
 
   .palette-cancel {
     display: inline-flex;
+  }
+
+  /* No Tab key on a phone, and little room: the button says only what it does. */
+  .palette-ask kbd,
+  .palette-ask-name,
+  .palette-tab {
+    display: none;
   }
 
   .palette-item {
