@@ -465,7 +465,7 @@ class ClassifierFieldsTest {
         // A hold counts as much as a tier: a contract kept six years stays a contract.
         assertEquals("contract", merge(rules.copy(type = "contract"), CloudClassifier.Fields(type = "invoice")).type)
 
-        // A rule bound to a path counts wherever the owner may still file it.
+        // A rule bound to a path counts: the owner may still file the document there.
         assertEquals(
             "tax-assessment",
             merge(
@@ -520,6 +520,62 @@ class ClassifierFieldsTest {
 
         // Nothing answered: the suggestion as it was.
         assertEquals(rules, merge(rules, CloudClassifier.Fields.NONE))
+    }
+
+    @Test
+    fun `a rule bound to a path vouches for the classifier's type only in that path`() {
+        val policies =
+            Policies.parse(
+                """
+                chiro: 0
+                default_tier: redacted
+                tiers:
+                  - { id: open, name: Open, local: full, cloud: full }
+                  - { id: redacted, name: Redacted, local: full, cloud: redacted }
+                  - { id: ask, name: Ask, local: approve, cloud: approve_redacted }
+                  - { id: sealed, name: Sealed, local: deny, cloud: deny }
+                rules:
+                  - name: Rechnungen im Belegordner
+                    match: { type: invoice, path: "10-19 */12 */**" }
+                    tier: sealed
+                    hold_years: 12
+                  - name: Gehalt
+                    match: { type: payslip }
+                    tier: ask
+                  - name: Verträge
+                    match: { type: contract }
+                    hold_years: 6
+                  - name: Belege
+                    match: { path: "10-19 */**" }
+                    hold_years: 9
+                """.trimIndent(),
+            )
+        val step = step(policies)
+
+        fun merge(
+            type: String,
+            answered: String,
+        ) = step.merge(rules.copy(type = type), CloudClassifier.Fields(type = answered), emptyList()).type
+
+        fun tier(
+            type: String,
+            folder: String,
+        ): String {
+            val meta = NotesMeta(mapOf("type" to type))
+            val document = Document("$folder/x.pdf", null, Location.of(folder), meta, Document.Kind.FILE)
+            return TierResolver(policies, emptyMap()).resolve(document).effective
+        }
+
+        // An invoice is Sealed in 12 but below Ask in 11, where a payslip is Ask: the payslip stays one.
+        assertEquals(listOf("sealed", "redacted"), listOf(tier("invoice", folders[1]), tier("invoice", folders[0])))
+        assertEquals("ask", tier("payslip", folders[0]))
+        assertEquals("payslip", merge("payslip", "invoice"))
+        // A hold the same way: a contract's six years hold in every folder, an invoice's twelve only in 12.
+        assertEquals("contract", merge("contract", "invoice"))
+        // Nor the other way: in 12 an invoice is Sealed and a payslip only Ask.
+        assertEquals("invoice", merge("invoice", "payslip"))
+        // A rule that both meet apart from its path applies to both in the same folders: it is no reason to refuse.
+        assertEquals("invoice", merge("receipt", "invoice"))
     }
 
     @Test

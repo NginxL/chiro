@@ -147,28 +147,26 @@ data class Policies(
     ): String = if (rank(a) >= rank(b)) a else b
 
     /**
-     * What the rules give a document with these [tags], [type] and [correspondent], wherever it is
-     * filed: every path condition counts as met, so a folder chosen later cannot make it less.
+     * Whether the rules give a document with these [tags], [type] and [correspondent] at least as
+     * strict a tier and as long a hold as with [thanType] and [thanCorrespondent] instead, in any
+     * folder it may be filed in. A rule both meet apart from its path applies to both in the same
+     * folders. A rule only the other meets may apply wherever its path allows, so it must be matched
+     * by rules this one meets without a path condition, as those apply in every folder.
      */
-    fun ruleEffect(
+    fun givesAtLeast(
         tags: List<String>,
         type: String?,
         correspondent: String?,
-    ): RuleEffect {
-        val matched = rules.filter { it.matches(tags, type, correspondent, path = null) }
-        return RuleEffect(
-            tierRank = matched.mapNotNull { it.tier }.maxOfOrNull { rank(it) } ?: -1,
-            holdYears = matched.mapNotNull { it.holdYears }.maxOrNull() ?: -1,
-        )
-    }
-
-    /** The strictest tier the matching rules set, by rank (-1 for none), and their longest hold (-1 for none). */
-    data class RuleEffect(
-        val tierRank: Int,
-        val holdYears: Int,
-    ) {
-        /** A tier at least as strict and a hold at least as long as [other]'s. */
-        fun atLeast(other: RuleEffect): Boolean = tierRank >= other.tierRank && holdYears >= other.holdYears
+        thanType: String?,
+        thanCorrespondent: String?,
+    ): Boolean {
+        val met = rules.filter { it.matches(tags, type, correspondent, path = null) }
+        val everywhere = met.filter { it.paths.isEmpty() }
+        val tier = everywhere.mapNotNull { it.tier }.maxOfOrNull { rank(it) } ?: -1
+        val hold = everywhere.mapNotNull { it.holdYears }.maxOrNull() ?: -1
+        return rules
+            .filter { it.matches(tags, thanType, thanCorrespondent, path = null) && it !in met }
+            .all { (it.tier == null || rank(it.tier) <= tier) && (it.holdYears == null || it.holdYears <= hold) }
     }
 
     /** The server-only tier: never released, never mirrored. */
