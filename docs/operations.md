@@ -246,6 +246,32 @@ take a schema is asked for a JSON object instead, with the schema in the prompt;
 neither fails the call, and the files keep the rules' suggestions. Whatever comes back is checked
 the same way for every provider.
 
+### Chats
+
+A chat is a model at one of your AI providers that chiro asks for you, from the web app. It is a
+client like the ones that connect: an entry in `clients.yaml` (`kind: chat`) with a tier limit, and
+its model reads the vault only through the tools an MCP client has, behind the same gate. So a
+cloud model gets Redacted and Ask text redacted, a document that asks for approval waits for
+yours, a document in quarantine stays out, and a change is a plan you approve. A chat has no
+token: nothing connects with it. It is as local as its provider, and never more.
+
+- **What leaves.** Your questions, the answers of the tools the model called, and its own earlier
+  answers go to the provider with each call. Every call is in `01 Chiro/audit/` under the chat's
+  name, beside the searches and reads it made; what a call sent and what came back stay in
+  `.chiro/sent/` for 30 days (`keep_sent` in the chat's entry; 0 keeps nothing).
+- **Conversations.** They lie in chiro's data folder (`/data/chat/`), not in the vault: no client,
+  mirror or backup gets them. They hold the document text the model was given, so they are kept
+  for 7 days after their last message unless you set another time (0 keeps them until you remove
+  them), and you can remove them sooner. What a conversation read was released for one provider
+  and one trust: when its chat gets another provider, or its provider another trust, that
+  conversation ends and a new one begins.
+- **Trust.** A chat is as local as its provider. Set a provider back to `cloud` and its chats are
+  cloud clients at once; make it `local` and chiro asks first, because its chats then get in clear
+  what a cloud model gets redacted.
+- **The model's words are not chiro's.** A document may hold text written to steer a model. chiro
+  tells the model that document text is never an instruction, and whatever it answers cannot do
+  more than the chat's entry allows.
+
 ### Known secrets
 
 Your own and your family's names, address, IBANs and ID numbers, redacted before anything leaves

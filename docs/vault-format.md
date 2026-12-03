@@ -94,7 +94,7 @@ never leaves the server.
 00-09 System/01 Chiro/
 ├── policies.yaml          tiers, rules, trash and limits
 ├── mirrors.yaml           sync targets and their limits
-├── clients.yaml           AI and API clients, their trust and limits (tokens only as SHA-256)
+├── clients.yaml           AI clients and chats, their trust and limits (tokens only as SHA-256)
 ├── backup.ignore          what backups leave out, in gitignore syntax
 ├── journal/2026-11.jsonl  every change to the vault, in order
 ├── undo/2026-11.jsonl     applied plans and how to reverse them

@@ -64,6 +64,26 @@ data class ToolOutput(
     val approval: ApprovalPrompt? = null,
 )
 
+/**
+ * A tool call's answer with what chiro decided about it, for a caller inside chiro (the Chat page's
+ * loop), which shows the owner what a model read. The client itself only ever gets [output].
+ */
+data class ToolAnswer(
+    val output: ToolOutput,
+    /** The request's id in the audit log. */
+    val request: String,
+    /** `released`, `redacted`, `approved`, `approval_required`, `hidden`, `failed` and the like. */
+    val decision: String,
+    /** The one document the call was about. */
+    val doc: String? = null,
+    /** For a list (search, browse, recent): the documents it named. */
+    val docs: List<String>? = null,
+    /** For `plan_changes` and `get_plan`: the plan. */
+    val plan: String? = null,
+    /** The approval request the answer waits for, used or was declined by. */
+    val approval: String? = null,
+)
+
 /** Where a client's user approves a waiting request (MCP URL-mode elicitation). */
 data class ApprovalPrompt(
     val id: String,
@@ -144,12 +164,24 @@ class Gateway(
         tool: String,
         args: JsonObject,
         address: String? = null,
-    ): ToolOutput {
+    ): ToolOutput = answer(client, tool, args, address).output
+
+    /**
+     * [call], with what chiro decided. [quiet] sends no push for a request or a plan that waits for
+     * you: for a caller you already sit in front of, which shows it to you itself.
+     */
+    fun answer(
+        client: ApiClient,
+        tool: String,
+        args: JsonObject,
+        address: String? = null,
+        quiet: Boolean = false,
+    ): ToolAnswer {
         val request = Ulid.next(clock.instant())
         val replaced = Replaced()
         val outcome =
             try {
-                run(client, tool, args, replaced, address)
+                run(client, tool, args, replaced, address, quiet)
             } catch (e: BadArguments) {
                 Outcome(ToolOutput(e.message!!, isError = true), FAILED, error = "invalid arguments")
             } catch (e: Exception) {
@@ -170,14 +202,22 @@ class Gateway(
                         .toLong(),
                 )
             }
-            outcome.output
+            ToolAnswer(
+                outcome.output,
+                request,
+                outcome.decision,
+                doc = outcome.doc,
+                docs = outcome.docs,
+                plan = outcome.plan,
+                approval = outcome.approval ?: outcome.output.approval?.id,
+            )
         } catch (e: Exception) {
             log.log(
                 System.Logger.Level.ERROR,
                 "MCP: the audit log could not be written, so ${named(tool)} for client ${client.name} answered nothing",
                 e,
             )
-            ToolOutput(UNLOGGED_MESSAGE, isError = true)
+            ToolAnswer(ToolOutput(UNLOGGED_MESSAGE, isError = true), request, FAILED)
         }
     }
 
@@ -245,6 +285,7 @@ class Gateway(
         args: JsonObject,
         replaced: Replaced,
         address: String? = null,
+        quiet: Boolean = false,
     ): Outcome {
         tools.firstOrNull { it.name == tool }?.let { unknownArguments(it, args) }
         val snapshot = service.snapshot ?: return unavailable()
@@ -256,6 +297,7 @@ class Gateway(
                 Gate(policies, snapshot.folderNotes, client, redaction != null),
                 window(client),
                 replaced,
+                notifier.takeUnless { quiet },
             )
         return when (tool) {
             SEARCH -> search(view, args)
@@ -298,6 +340,8 @@ class Gateway(
         val placeholders: Placeholders?,
         /** What this answer's redaction replaced, per document. */
         val replaced: Replaced,
+        /** Pushes a waiting request or plan to you; null without pushes, or for a caller that shows it itself. */
+        val notifier: Notifier? = null,
     ) {
         val decided: List<Pair<Document, Access>> = snapshot.documents.map { it to gate.access(it) }
         val visible: List<Pair<Document, Access>> = decided.filter { it.second.visible }
@@ -681,7 +725,7 @@ class Gateway(
                         redacted,
                         part.text,
                     ).let { (request, key) ->
-                        notifier?.approvalWaiting(request, link(request.id, key))
+                        view.notifier?.approvalWaiting(request, link(request.id, key))
                         request
                     }
         return waiting(view, document, Access.NeedsApproval(tier, reasons, redacted), tier, request, reasons)
@@ -787,7 +831,7 @@ class Gateway(
                             wanted,
                             client.trust.name.lowercase(),
                         ).let { (request, key) ->
-                            notifier?.approvalWaiting(request, link(request.id, key))
+                            view.notifier?.approvalWaiting(request, link(request.id, key))
                             request
                         }
                 }
@@ -1028,7 +1072,7 @@ class Gateway(
                 )
             }
         // The same plan again: the owner heard of it when it was made.
-        if (!reused) notifier?.planProposed(plan, client.name)
+        if (!reused) view.notifier?.planProposed(plan, client.name)
         val answer =
             buildJsonObject {
                 put("plan", plan.id)

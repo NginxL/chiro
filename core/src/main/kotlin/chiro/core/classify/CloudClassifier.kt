@@ -1,5 +1,6 @@
 package chiro.core.classify
 
+import chiro.core.ai.AnthropicClients
 import chiro.core.ai.ModelCallFailed
 import chiro.core.config.Environment
 import chiro.core.journal.AuditLog
@@ -9,7 +10,6 @@ import chiro.core.knownsecrets.KnownSecrets
 import chiro.core.knownsecrets.KnownSecretsUnavailable
 import chiro.core.util.Ulid
 import com.anthropic.client.AnthropicClient
-import com.anthropic.client.okhttp.AnthropicOkHttpClient
 import com.anthropic.core.JsonValue
 import com.anthropic.errors.AnthropicIoException
 import com.anthropic.errors.AnthropicServiceException
@@ -92,26 +92,7 @@ class AnthropicModel(
     private val key: String? = null,
 ) : ClassifierModel,
     AutoCloseable {
-    private val lazyClient =
-        lazy {
-            if (baseUrl != null) {
-                // Another address gets only its own key, never Anthropic's.
-                AnthropicOkHttpClient
-                    .builder()
-                    .baseUrl(baseUrl)
-                    .apply { key?.let { apiKey(it) } }
-                    .build()
-            } else {
-                AnthropicOkHttpClient
-                    .builder()
-                    .fromEnv()
-                    .apply {
-                        // As chiro read them, a key from a file included.
-                        env["ANTHROPIC_API_KEY"]?.let { apiKey(it) }
-                        env["ANTHROPIC_AUTH_TOKEN"]?.let { authToken(it) }
-                    }.build()
-            }
-        }
+    private val lazyClient = lazy { AnthropicClients.of(env, baseUrl, key) }
     private val client: AnthropicClient by lazyClient
 
     override fun answer(

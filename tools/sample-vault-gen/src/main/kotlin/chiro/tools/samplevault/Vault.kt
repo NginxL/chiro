@@ -272,6 +272,15 @@ class VaultWriter(
             |    excerpt: true
             |    redact: ["${Persona.me.name}", "${Persona.lea.name}"]
             |    created: ${created.plusDays(4).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}
+            |  - id: ${deterministicUlid(created.plusDays(5).toInstant(), "client:chat")}
+            |    name: Claude (Chat)
+            |    kind: chat
+            |    trust: cloud
+            |    tier_limit: ask
+            |    write_mode: approve
+            |    provider: anthropic
+            |    model: claude-opus-5-5
+            |    created: ${created.plusDays(5).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}
             |
             """.trimMargin()
     }

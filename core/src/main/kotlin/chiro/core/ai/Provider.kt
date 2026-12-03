@@ -130,11 +130,18 @@ data class Provider(
     }
 }
 
-/** The `ai` part of `settings.json`: the providers you added. */
+/** The `ai` part of `settings.json`: the providers you added, and how long the Chat page keeps conversations. */
 @Serializable
 data class AiSettings(
     val providers: List<Provider> = emptyList(),
-)
+    /** Days a conversation of the Chat page is kept after it was last written to; 0 keeps it until you remove it. */
+    val chatRetentionDays: Int = CHAT_RETENTION_DAYS,
+) {
+    companion object {
+        const val CHAT_RETENTION_DAYS = 7
+        const val MAX_CHAT_RETENTION_DAYS = 365
+    }
+}
 
 /** Where [AiSettings] are kept: the `ai` part of `settings.json`; every other part stays as it is. */
 class AiSettingsStore(

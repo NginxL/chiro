@@ -1,5 +1,6 @@
 package chiro.server.web
 
+import chiro.core.chat.ChatAgent
 import chiro.core.classify.ClassifierView
 import chiro.core.classify.CloudClassifier
 import chiro.core.intake.Suggester
@@ -94,7 +95,7 @@ data class ClassifiedDoc(
 )
 
 /**
- * What a request sent, or what came back for a classifier call, from the copy chiro keeps, checked
+ * What a request sent, or what came back from a model chiro called itself, from the copy chiro keeps, checked
  * against the SHA-256 the log recorded: `verified`, `mismatch` (the text is given all the same, to
  * read with care) or `gone`. Plain text, whatever it holds.
  */
@@ -107,8 +108,8 @@ data class KeptText(
 )
 
 /**
- * A client's requests in the audit log, what one of them sent and, for a classifier call, what
- * came back: for the owner only. No MCP client, mirror or notes file gets any of it.
+ * A client's requests in the audit log, what one of them sent and, for a call to the classifier's
+ * or a chat's model, what came back: for the owner only. No MCP client, mirror or notes file gets any of it.
  */
 internal fun Route.activityRoutes(context: OwnerContext) {
     get("/clients/{id}/activity") {
@@ -140,6 +141,12 @@ internal fun Route.activityRoutes(context: OwnerContext) {
                         audit?.isKept(
                             group.firstOrNull { it.releasedSha256 != null } ?: first,
                         ),
+                        group.lastOrNull { it.responseSha256 != null }?.let { audit?.isReplyKept(it) },
+                    )
+                } else if (first.tool == ChatAgent.TOOL) {
+                    modelCallEntry(
+                        group,
+                        audit?.isKept(group.firstOrNull { it.releasedSha256 != null } ?: first),
                         group.lastOrNull { it.responseSha256 != null }?.let { audit?.isReplyKept(it) },
                     )
                 } else {
@@ -225,6 +232,33 @@ private fun entry(
     plan = r.plan,
     kept = kept,
 )
+
+/**
+ * A call to a chat's model as one entry: that the conversation's new part was sent, and what came
+ * back or why nothing did. Which documents it read is in the chat's other requests, the tool calls.
+ */
+private fun modelCallEntry(
+    group: List<AuditRecord>,
+    kept: Boolean?,
+    replyKept: Boolean?,
+): ActivityEntry {
+    val sent = group.firstOrNull { it.releasedSha256 != null }
+    val outcome = group.lastOrNull { it.decision == ChatAgent.ANSWERED || it.decision == ChatAgent.FAILED }
+    val first = sent ?: group.first()
+    return ActivityEntry(
+        ts = first.ts,
+        request = first.request,
+        tool = first.tool,
+        decision = outcome?.decision ?: first.decision,
+        error = outcome?.error,
+        model = first.model,
+        kept = if (sent != null) kept else null,
+        replyKept = replyKept,
+        stopReason = outcome?.stopReason,
+        inputTokens = outcome?.inputTokens,
+        outputTokens = outcome?.outputTokens,
+    )
+}
 
 /** A classifier call's records as one entry: what was sent, and what came back or why nothing did. */
 private fun classifyEntry(

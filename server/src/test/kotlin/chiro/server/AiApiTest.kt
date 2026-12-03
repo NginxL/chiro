@@ -74,7 +74,7 @@ class AiApiTest {
             assertEquals(null, builtIn.str("keyFrom"))
             assertEquals("No ANTHROPIC_API_KEY in the environment.", builtIn.str("unusable"))
             assertEquals(
-                listOf("Cloud classifier (Claude Haiku)"),
+                listOf("Cloud classifier (Claude Haiku)", "Claude (Chat)"),
                 builtIn["usedBy"]!!.jsonArray.map { it.jsonPrimitive.content },
             )
 
