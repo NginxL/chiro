@@ -1,5 +1,6 @@
 package chiro.core.chat
 
+import chiro.core.ai.AnthropicChat
 import chiro.core.ai.ChatMessage
 import chiro.core.ai.ChatModel
 import chiro.core.ai.ChatReply
@@ -22,14 +23,20 @@ import chiro.core.policy.Policies
 import chiro.core.policy.TierResolver
 import chiro.core.service.VaultService
 import chiro.core.vault.Location
+import com.sun.net.httpserver.HttpServer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import java.net.InetSocketAddress
 import java.nio.file.Path
+import java.time.Clock
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
@@ -663,6 +670,214 @@ class ChatAgentTest {
             ),
             last.copy(ts = ""),
         )
+    }
+
+    @Test
+    fun `what the provider said about a failed call is shown and logged, and the audit log keeps the status`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        val logged = mutableListOf<String>()
+        val agent = ChatAgent(gateway, { service.audit() }, warn = { logged += it })
+        val said = "messages.1.content.0: Invalid `signature` in `thinking` block."
+        val result =
+            agent.turn(
+                chat,
+                client,
+                Scripted({ throw ModelCallFailed("HTTP 400", 400, said = said) }),
+                emptyList(),
+                "Los.",
+            )
+
+        assertEquals(ChatItem.FAILED, result.status)
+        assertEquals("The model did not answer: HTTP 400. Its provider says: “$said”", result.items.last().text)
+        assertEquals(listOf("Chat: test-model did not answer Chat (Test) (HTTP 400): $said"), logged)
+        assertEquals("HTTP 400", records().last { it.by == client.by }.error)
+    }
+
+    @Test
+    fun `a question no answer followed is kept once when it is asked again`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        val failed = agent.turn(chat, client, Scripted({ throw ModelCallFailed("HTTP 529", 529) }), emptyList(), "Los.")
+        val question = ChatMessage(ChatMessage.USER, text = "Los.")
+        // The question stays: "try again" has to mean something to the model.
+        assertEquals(listOf(question), failed.messages)
+
+        // Asked again in the same words, the model reads it once, and the conversation keeps it once.
+        val model = Scripted(says("Da."))
+        val again = agent.turn(chat, client, model, failed.messages, "Los.")
+        assertEquals(TurnResult.DONE, again.status)
+        assertEquals(listOf(question), model.requests.single().messages)
+        assertEquals(listOf(ChatMessage.ASSISTANT), again.messages.map { it.role })
+        // The page shows the question each time it was asked.
+        assertEquals(ChatItem.USER, again.items.first().kind)
+        // What the call sent is kept, the question in it.
+        val sent = service.audit()!!.kept(records().last { it.by == client.by && it.decision == "released" })
+        assertTrue("[user]\nLos." in sent!!.text!!)
+
+        // Other words are a message of their own, after the one that got no answer.
+        val other = Scripted(says("Da."))
+        val retried = agent.turn(chat, client, other, failed.messages, "Nochmal bitte.")
+        assertEquals(
+            listOf("Los.", "Nochmal bitte."),
+            other.requests
+                .single()
+                .messages
+                .map { it.text },
+        )
+        assertEquals(listOf(ChatMessage.USER, ChatMessage.ASSISTANT), retried.messages.map { it.role })
+    }
+
+    /**
+     * A provider that thinks before it answers and, as Anthropic's API does, takes a thinking block
+     * back only with the instructions and the tools it was made under. After a question it looks
+     * into the archive, after a tool's answer it answers.
+     */
+    private class Thinker : AutoCloseable {
+        val requests = mutableListOf<JsonObject>()
+        private val made = mutableMapOf<String, String>()
+        private val server =
+            HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+                createContext("/") { exchange ->
+                    val body = Json.parseToJsonElement(exchange.requestBody.readAllBytes().decodeToString()).jsonObject
+                    requests += body
+                    val (status, answer) = answer(body)
+                    val bytes = answer.encodeToByteArray()
+                    exchange.responseHeaders.add(
+                        "Content-Type",
+                        if (status ==
+                            200
+                        ) {
+                            "text/event-stream"
+                        } else {
+                            "application/json"
+                        },
+                    )
+                    exchange.sendResponseHeaders(status, bytes.size.toLong())
+                    exchange.responseBody.use { it.write(bytes) }
+                }
+                start()
+            }
+        val address = "http://127.0.0.1:${server.address.port}"
+
+        fun tools(request: JsonObject): List<String> =
+            request["tools"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }
+
+        /** The content blocks of each message of [request] that holds blocks, by the message's place. */
+        fun blocks(request: JsonObject): Map<Int, List<JsonObject>> =
+            request["messages"]!!
+                .jsonArray
+                .withIndex()
+                .mapNotNull { (at, message) ->
+                    (message.jsonObject["content"] as? JsonArray)?.let { at to it.map { block -> block.jsonObject } }
+                }.toMap()
+
+        private fun type(block: JsonObject) = block["type"]!!.jsonPrimitive.content
+
+        private fun answer(request: JsonObject): Pair<Int, String> {
+            val under = request["system"].toString() + tools(request).sorted()
+            blocks(request).forEach { (at, blocks) ->
+                blocks.forEachIndexed { index, block ->
+                    if (type(block) == "thinking" && made[block["signature"]!!.jsonPrimitive.content] != under) {
+                        val said =
+                            "messages.$at.content.$index: Invalid `signature` in `thinking` block. " +
+                                "The block is bound to a different conversation."
+                        return 400 to
+                            """{"type":"error","error":{"type":"invalid_request_error","message":"$said"}}"""
+                    }
+                }
+            }
+            val signature = "sig-${made.size + 1}"
+            made[signature] = under
+            val answered =
+                blocks(request)
+                    .maxByOrNull { it.key }
+                    ?.value
+                    .orEmpty()
+                    .any { type(it) == "tool_result" }
+            val events =
+                listOf(
+                    """{"type":"message_start","message":{"id":"msg_$signature","type":"message","role":"assistant","model":"test-model","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":10,"output_tokens":1}}}""",
+                    """{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}""",
+                    """{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Mal sehen."}}""",
+                    """{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"$signature"}}""",
+                    """{"type":"content_block_stop","index":0}""",
+                ) +
+                    if (answered) {
+                        listOf(
+                            """{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}""",
+                            """{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Fertig."}}""",
+                            """{"type":"content_block_stop","index":1}""",
+                            """{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":5}}""",
+                            """{"type":"message_stop"}""",
+                        )
+                    } else {
+                        listOf(
+                            """{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_$signature","name":"vault_info","input":{}}}""",
+                            """{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}""",
+                            """{"type":"content_block_stop","index":1}""",
+                            """{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":5}}""",
+                            """{"type":"message_stop"}""",
+                        )
+                    }
+            return 200 to
+                events.joinToString("") {
+                    "event: ${Json.parseToJsonElement(it).jsonObject["type"]!!.jsonPrimitive.content}\ndata: $it\n\n"
+                }
+        }
+
+        override fun close() = server.stop(0)
+    }
+
+    @Test
+    fun `a follow-up is answered after the tools and the day changed`() {
+        val chat = chat()
+        val reads = chat.effective(Provider.BUILT_IN).copy(writeMode = WriteMode.NONE)
+        val proposes = chat.effective(Provider.BUILT_IN)
+        val evening = Clock.fixed(Instant.parse("2026-03-04T21:00:00Z"), ZoneOffset.UTC)
+        val morning = Clock.fixed(Instant.parse("2026-03-05T07:00:00Z"), ZoneOffset.UTC)
+        Thinker().use { provider ->
+            AnthropicChat("test-model", baseUrl = provider.address, key = "key-invented").use { model ->
+                val first =
+                    ChatAgent(gateway, { service.audit() }, evening, ZoneOffset.UTC)
+                        .turn(chat, reads, model, emptyList(), "Was liegt im Archiv?")
+                assertEquals(TurnResult.DONE, first.status, first.items.last().text)
+                assertEquals("Fertig.", first.items.last().text)
+
+                // The next morning the chat may propose plans too: other instructions, other tools.
+                val second =
+                    ChatAgent(gateway, { service.audit() }, morning, ZoneOffset.UTC)
+                        .turn(chat, proposes, model, first.messages, "Und was davon ist neu?")
+                assertEquals(TurnResult.DONE, second.status, second.items.last().text)
+                assertEquals("Fertig.", second.items.last().text)
+            }
+
+            val (one, two, three, four) = provider.requests
+            assertEquals(one["system"], two["system"])
+            assertTrue(one["system"] != three["system"])
+            assertFalse(Gateway.PLAN_CHANGES in provider.tools(one))
+            assertTrue(Gateway.PLAN_CHANGES in provider.tools(three))
+
+            fun types(request: JsonObject) =
+                provider.blocks(request).toSortedMap().values.map { blocks ->
+                    blocks.map { it["type"]!!.jsonPrimitive.content }
+                }
+            // While the first question is answered, its thinking goes back as it came.
+            assertEquals(listOf(listOf("thinking", "tool_use"), listOf("tool_result")), types(two))
+            // The follow-up sends the first question's turns without it,
+            assertEquals(listOf(listOf("tool_use"), listOf("tool_result"), listOf("text")), types(three))
+            // and the thinking of its own turn back.
+            assertEquals(
+                listOf(
+                    listOf("tool_use"),
+                    listOf("tool_result"),
+                    listOf("text"),
+                    listOf("thinking", "tool_use"),
+                    listOf("tool_result"),
+                ),
+                types(four),
+            )
+        }
     }
 
     @Test

@@ -73,9 +73,15 @@ internal object AnthropicClients {
 }
 
 /**
- * A chat with tools at the Anthropic API, answered as a stream. The model's own turns go back to it
- * exactly as they came ([ChatMessage.native]): a model that thinks before it answers must get its
- * thinking back unchanged while it works with tools.
+ * A chat with tools at the Anthropic API, answered as a stream. While a question is being answered,
+ * the model's own turns go back to it exactly as they came ([ChatMessage.native]): a model that
+ * thinks before it answers must get its thinking back unchanged while it works with tools.
+ *
+ * The turns of earlier questions go back without their thinking. The API ties a thinking block to
+ * the conversation as it stood when the model thought: the instructions, the tools and every
+ * message before it. Between two questions chiro may change any of them (a new day in the
+ * instructions, a tool a changed policy offers), and a block sent back after that is refused. The
+ * oldest blocks may be left out, so every question starts without the thinking of the ones before.
  */
 class AnthropicChat(
     private val model: String,
@@ -102,7 +108,11 @@ class AnthropicChat(
                     // call of a turn costs less; another address may not know the field.
                     if (baseUrl == null) cacheControl(CacheControlEphemeral.builder().build())
                     request.tools.forEach { addTool(tool(it)) }
-                    request.messages.forEach { addMessage(wire(it)) }
+                    // The question that is being answered is the last one: what comes after it is its turn.
+                    val asked = request.messages.indexOfLast { it.role == ChatMessage.USER }
+                    request.messages.forEachIndexed { index, message ->
+                        wire(message, thinking = index > asked)?.let { addMessage(it) }
+                    }
                 }.build()
         val accumulator = MessageAccumulator.create()
         try {
@@ -119,7 +129,16 @@ class AnthropicChat(
                 }
             }
         } catch (e: AnthropicServiceException) {
-            throw ModelCallFailed("HTTP ${e.statusCode()}", e.statusCode(), e)
+            throw ModelCallFailed(
+                "HTTP ${e.statusCode()}",
+                e.statusCode(),
+                e,
+                said =
+                    ModelCallFailed.said(
+                        runCatching { e.apiMessage().orElse(null) }.getOrNull(),
+                        listOf(key, env["ANTHROPIC_API_KEY"], env["ANTHROPIC_AUTH_TOKEN"]),
+                    ),
+            )
         } catch (e: AnthropicIoException) {
             throw ModelCallFailed("network error (${(e.cause ?: e)::class.simpleName})", cause = e)
         } catch (e: AnthropicException) {
@@ -203,8 +222,14 @@ class AnthropicChat(
                     }.build(),
             ).build()
 
-    /** [message] as the API takes it: the model's own turns as they came, when this kind of provider gave them. */
-    private fun wire(message: ChatMessage): MessageParam =
+    /**
+     * [message] as the API takes it: the model's own turns as they came, when this kind of provider
+     * gave them, with their [thinking] or without. Null for a turn that then has nothing to send.
+     */
+    private fun wire(
+        message: ChatMessage,
+        thinking: Boolean,
+    ): MessageParam? =
         when (message.role) {
             ChatMessage.TOOLS ->
                 MessageParam.ofUserOfContentBlockParams(
@@ -219,15 +244,21 @@ class AnthropicChat(
                         )
                     },
                 )
-            ChatMessage.ASSISTANT -> MessageParam.ofAssistantOfContentBlockParams(native(message) ?: rebuilt(message))
+            ChatMessage.ASSISTANT ->
+                (native(message, thinking) ?: rebuilt(message))
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { MessageParam.ofAssistantOfContentBlockParams(it) }
             else -> MessageParam.ofUser(message.text)
         }
 
-    private fun native(message: ChatMessage): List<ContentBlockParam>? {
+    private fun native(
+        message: ChatMessage,
+        thinking: Boolean,
+    ): List<ContentBlockParam>? {
         val native = message.native?.takeIf { message.nativeOf == Provider.TYPE_ANTHROPIC } ?: return null
         return runCatching {
             val blocks: List<ContentBlock> = MAPPER.readValue(native.toString(), BLOCKS)
-            blocks.map { it.toParam() }
+            blocks.filter { thinking || !(it.isThinking() || it.isRedactedThinking()) }.map { it.toParam() }
         }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 

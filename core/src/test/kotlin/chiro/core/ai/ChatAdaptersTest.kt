@@ -188,16 +188,43 @@ class ChatAdaptersTest {
     }
 
     @Test
-    fun `a failed call says a status and never the provider's message`() {
-        answers += 401 to """{"error":{"message":"invalid key sk-invented for prompt: Was zahle ich"}}"""
-        val failed =
-            assertFailsWith<ModelCallFailed> {
-                OpenAiChat(address, "sk-invented", "test-model").use {
-                    it.reply(ChatRequest("s", listOf(ChatMessage(ChatMessage.USER, "Was zahle ich?"))))
-                }
-            }
-        assertEquals("HTTP 401", failed.reason)
-        assertEquals(401, failed.status)
+    fun `a failed call says a status, and beside it what the provider said, without the key`() {
+        answers += 401 to """{"error":{"message":"invalid key sk-invented\nfor model test-model"}}"""
+        answers += 404 to """{"error":"model 'test-model' not found"}"""
+        answers += 502 to "<html><body>Bad gateway</body></html>"
+        OpenAiChat(address, "sk-invented", "test-model").use { chat ->
+            val request = ChatRequest("s", listOf(ChatMessage(ChatMessage.USER, "Was zahle ich?")))
+            val refused = assertFailsWith<ModelCallFailed> { chat.reply(request) }
+            // The reason is what the audit log keeps: the status alone.
+            assertEquals("HTTP 401", refused.reason)
+            assertEquals(401, refused.status)
+            assertEquals("invalid key (key) for model test-model", refused.said)
+            // A server that names its error as plain text.
+            assertEquals("model 'test-model' not found", assertFailsWith<ModelCallFailed> { chat.reply(request) }.said)
+            // A body that is no such JSON is not shown.
+            val gateway = assertFailsWith<ModelCallFailed> { chat.reply(request) }
+            assertEquals("HTTP 502", gateway.reason)
+            assertNull(gateway.said)
+        }
+    }
+
+    @Test
+    fun `what a provider said is shown on one line, short, and without anything that looks like a key`() {
+        assertNull(ModelCallFailed.said(null))
+        assertNull(ModelCallFailed.said(" \n "))
+        assertEquals(
+            "Incorrect API key provided: (key). Sent as (key)",
+            ModelCallFailed.said("Incorrect API key provided:\tsk-proj-****abcd.\r\nSent as Bearer geheim-erfunden"),
+        )
+        assertEquals(
+            "token (key) is not known",
+            ModelCallFailed.said("token erfunden-4711 is not known", listOf("erfunden-4711")),
+        )
+        // A short value is not looked for: it would mask ordinary words.
+        assertEquals("model abc not found", ModelCallFailed.said("model abc not found", listOf("abc", null)))
+        val long = ModelCallFailed.said("zu lang ".repeat(100))!!
+        assertEquals(ModelCallFailed.MOST_SAID + 1, long.length)
+        assertTrue(long.endsWith("…"))
     }
 
     @Test
@@ -368,10 +395,89 @@ class ChatAdaptersTest {
         )
     }
 
+    /** A turn as Anthropic's API gave it: [blocks] are its content. */
+    private fun own(
+        text: String,
+        calls: List<ToolCall>,
+        blocks: String,
+    ) = ChatMessage(
+        ChatMessage.ASSISTANT,
+        text = text,
+        calls = calls,
+        native = Json.parseToJsonElement(blocks),
+        nativeOf = Provider.TYPE_ANTHROPIC,
+    )
+
     @Test
-    fun `a failed Anthropic call says a status and never the provider's message`() {
+    fun `an Anthropic chat sends the turns of earlier questions without their thinking`() {
+        val answer =
+            anthropic(
+                """{"type":"message_start","message":{"id":"msg_4","type":"message","role":"assistant","model":"test-model","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":3,"output_tokens":1}}}""",
+                """{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":1}}""",
+                """{"type":"message_stop"}""",
+            )
+        answers += 200 to answer
+        val search = ToolCall("toolu_a", "search", JsonObject(mapOf("query" to JsonPrimitive("Strom"))))
+        val again = ToolCall("toolu_b", "search", JsonObject(mapOf("query" to JsonPrimitive("Gas"))))
+        val history =
+            listOf(
+                ChatMessage(ChatMessage.USER, "Was zahle ich für Strom?"),
+                own(
+                    "Ich suche.",
+                    listOf(search),
+                    """[{"type":"thinking","thinking":"Erst suchen.","signature":"sig-1"},
+                        {"type":"text","text":"Ich suche."},
+                        {"type":"tool_use","id":"toolu_a","name":"search","input":{"query":"Strom"}}]""",
+                ),
+                ChatMessage(ChatMessage.TOOLS, results = listOf(ToolResult("toolu_a", "{\"results\":[]}"))),
+                // A turn that held nothing but thinking: without it, there is nothing of it to send.
+                own("", emptyList(), """[{"type":"redacted_thinking","data":"data-invented"}]"""),
+                own(
+                    "12 Cent.",
+                    emptyList(),
+                    """[{"type":"thinking","thinking":"Fertig.","signature":"sig-2"},{"type":"text","text":"12 Cent."}]""",
+                ),
+                ChatMessage(ChatMessage.USER, "Und für Gas?"),
+                own(
+                    "",
+                    listOf(again),
+                    """[{"type":"thinking","thinking":"Wieder suchen.","signature":"sig-3"},
+                        {"type":"redacted_thinking","data":"data-invented"},
+                        {"type":"tool_use","id":"toolu_b","name":"search","input":{"query":"Gas"}}]""",
+                ),
+                ChatMessage(ChatMessage.TOOLS, results = listOf(ToolResult("toolu_b", "{\"results\":[]}"))),
+            )
+        AnthropicChat("test-model", baseUrl = address, key = "key-invented").use { it.reply(ChatRequest("s", history)) }
+
+        val messages =
+            seen
+                .single()
+                .body["messages"]!!
+                .jsonArray
+                .map { it.jsonObject }
+        assertEquals(
+            listOf("user", "assistant", "user", "assistant", "user", "assistant", "user"),
+            messages.map { it["role"]!!.jsonPrimitive.content },
+        )
+
+        fun blocks(index: Int) = messages[index]["content"]!!.jsonArray.map { it.jsonObject }
+
+        fun types(index: Int) = blocks(index).map { it["type"]!!.jsonPrimitive.content }
+        // The first question's turns keep their text and their tool calls.
+        assertEquals(listOf("text", "tool_use"), types(1))
+        assertEquals("toolu_a", blocks(1)[1]["id"]!!.jsonPrimitive.content)
+        assertEquals(listOf("text"), types(3))
+        // The turn of the question that is being answered goes back as it came.
+        assertEquals(listOf("thinking", "redacted_thinking", "tool_use"), types(5))
+        assertEquals("sig-3", blocks(5)[0]["signature"]!!.jsonPrimitive.content)
+        assertEquals("data-invented", blocks(5)[1]["data"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a failed Anthropic call says a status, and beside it what the provider said`() {
         answers +=
-            400 to """{"type":"error","error":{"type":"invalid_request_error","message":"prompt: Was zahle ich"}}"""
+            400 to
+            """{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `signature` in `thinking` block. Sent with key-invented."}}"""
         val failed =
             assertFailsWith<ModelCallFailed> {
                 AnthropicChat("test-model", baseUrl = address, key = "key-invented").use {
@@ -379,5 +485,7 @@ class ChatAdaptersTest {
                 }
             }
         assertEquals("HTTP 400", failed.reason)
+        assertEquals(400, failed.status)
+        assertEquals("messages.1.content.0: Invalid `signature` in `thinking` block. Sent with (key).", failed.said)
     }
 }
