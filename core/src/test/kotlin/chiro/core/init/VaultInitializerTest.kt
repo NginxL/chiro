@@ -43,7 +43,7 @@ class VaultInitializerTest {
         for (lang in listOf("de", "en")) {
             val root = parent.resolve(lang)
             val result = VaultInitializer(StarterScheme.bundled(lang)).init(root)
-            assertEquals(44, result.folders) // 10 areas + 34 categories, System included
+            assertEquals(42, result.folders) // 9 areas + 33 categories, System included
             val snapshot = VaultScanner(root).scan()
             assertEquals(emptyList(), snapshot.problems, "$lang: ${snapshot.problems}")
             assertEquals(4, snapshot.systemFiles.size)
@@ -64,7 +64,9 @@ class VaultInitializerTest {
         assertTrue(parent.resolve("de/40-49 Gesundheit/41 Krankenversicherung").exists())
         assertTrue(parent.resolve("en/40-49 Health/41 Health insurance").exists())
         assertTrue(parent.resolve("en/50-59 Home/51 Housing").exists())
-        assertTrue(parent.resolve("en/50-59 Home/54 TV licence").exists())
+        assertTrue(parent.resolve("en/50-59 Home/54 Broadcasting fee").exists())
+        assertTrue(parent.resolve("de/80-89 Freizeit/83 Hobbys & Vereine").exists())
+        assertFalse(parent.resolve("de/30-39 Geschäft").exists())
     }
 
     /** An English vault got the German tax rule, which never fired there: each language its own tags. */
@@ -138,7 +140,7 @@ class VaultInitializerTest {
         assertTrue(mirrors.startsWith("# Mirrors: folders chiro fills for a sync tool."), mirrors)
         assertEquals(
             "# What backups leave out, one pattern a line, in .gitignore syntax. " +
-                "Example: 30-39 Leisure/33 Hobbies/**/*.mp4\n",
+                "Example: 80-89 Leisure/83 Hobbies & clubs/**/*.mp4\n",
             ignore,
         )
         assertEquals(emptyList(), BackupExcludes.of(VaultScanner(root).scan()).patterns)
@@ -157,6 +159,37 @@ class VaultInitializerTest {
         edited = MirrorsFile.revoke(edited, "laptop", "2026-12-02T10:00:00Z")
         assertEquals(mirrors.lines().first(), edited.lines().first())
         assertEquals("redacted", MirrorRegistry.parse(edited).find("laptop")?.tierLimit)
+    }
+
+    /** A business's retention rules match its folders by number, in either language. */
+    @Test
+    fun `a vault with a business gets the retention of its records`() {
+        val answers = mapOf("use" to listOf("private", "employee", "business"), "staff" to true)
+        for (lang in listOf("de", "en")) {
+            val root = parent.resolve("business-$lang")
+            val result = VaultInitializer(StarterScheme.bundled(lang, answers)).init(root)
+            assertEquals(52, result.folders, lang) // 10 areas + 42 categories
+            val snapshot = VaultScanner(root).scan()
+            assertEquals(emptyList(), snapshot.problems, lang)
+            val file = root.resolve("00-09 System/01 Chiro/policies.yaml")
+            val yaml = Load(LoadSettings.builder().build()).loadFromString(file.readText())
+            assertEquals(emptyList(), SchemaCheck().check(SchemaCheck.Schema.POLICIES, yaml), lang)
+            val policies = Policies.load(file)
+            assertEquals(listOf(10, null, 9, 11, 7), policies.rules.map { it.holdYears }, lang)
+            val staff = snapshot.folderNotes.keys.single { it.startsWith("30-39 ") && it.contains("/39 ") }
+            assertEquals("sealed", snapshot.folderNotes.getValue(staff).tier, lang)
+            val invoices = snapshot.folderNotes.keys.single { it.startsWith("30-39 ") && it.contains("/32 ") }
+            assertTrue(
+                policies.rules[2].paths.any {
+                    chiro.core.policy
+                        .Glob(it)
+                        .matches("$invoices/32.01 2026/a.pdf")
+                },
+                lang,
+            )
+        }
+        assertTrue(parent.resolve("business-de/30-39 Geschäft/32 Ausgangsrechnungen").exists())
+        assertTrue(parent.resolve("business-en/30-39 Business/32 Sales invoices").exists())
     }
 
     @Test

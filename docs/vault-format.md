@@ -29,7 +29,10 @@ Folders follow [Johnny.Decimal](https://johnnydecimal.com): areas (`10-19 Name`)
 free and may be in any language (`02 Inbox` in an English vault). Documents live in ID folders;
 plain subfolders inside an ID folder belong to it. Renaming the text after a number is always
 safe. [starter-scheme.yaml](vault-format/starter-scheme.yaml) is the structure `chiro init`
-creates, in German and English.
+creates, in German and English. Its questions (what the vault is for, a business's form and
+staff, the country) choose which areas and categories a new vault gets, some of their names, and
+the starter rules, such as how long business records are held; the answers are kept nowhere. Each
+area keeps its number whatever else is chosen, so a business is always `30-39`.
 
 Files chiro files are named `YYYY-MM-DD Correspondent - Title.ext`, at most 100 characters
 before the extension, without the characters Windows or Obsidian links cannot take. A name you
