@@ -147,7 +147,7 @@ class ChatTurns(
                 .firstOrNull { it.id == id }
                 ?: throw ApiException(
                     io.ktor.http.HttpStatusCode.Conflict,
-                    "This chat is not set up (any more). Clients says which are.",
+                    "This chat is not set up (any more), so it answers no more. Clients says which chats are.",
                 )
         val provider =
             providers.find(chat.provider)
@@ -160,6 +160,22 @@ class ChatTurns(
         }
         return ReadyChat(chat, provider, chat.effective(provider))
     }
+
+    /**
+     * Why [conversation] takes no further message, as a sentence, or null when it does: its chat is
+     * gone or cannot answer, or has another provider or trust than the conversation began with.
+     */
+    fun closed(conversation: Conversation): String? =
+        try {
+            val ready = ready(conversation.client)
+            if (conversation.mayGoTo(ready.provider.id, ready.client.trust.wire)) null else moved(ready)
+        } catch (e: ApiException) {
+            e.message
+        }
+
+    private fun moved(ready: ReadyChat): String =
+        "${ready.chat.name} has another provider or trust than when this conversation began, and what it read then " +
+            "is not sent on. Start a new conversation."
 
     /** The turn running in [conversation], or null. */
     fun running(conversation: String): RunningTurn? = turns[conversation]?.takeUnless { it.done }
@@ -184,11 +200,7 @@ class ChatTurns(
         // What the gateway released into a conversation was released for one provider and one
         // trust: it is not sent on to another, least of all a local model's reading to a cloud one.
         if (!conversation.mayGoTo(ready.provider.id, ready.client.trust.wire)) {
-            throw ApiException(
-                io.ktor.http.HttpStatusCode.Conflict,
-                "${ready.chat.name} has another provider or trust than when this conversation began, and what it " +
-                    "read then is not sent on. Start a new conversation.",
-            )
+            throw ApiException(io.ktor.http.HttpStatusCode.Conflict, moved(ready))
         }
         val turn = RunningTurn(conversation.id)
         val before = turns.putIfAbsent(conversation.id, turn)

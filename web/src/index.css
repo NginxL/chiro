@@ -5877,3 +5877,340 @@ button.tile[aria-pressed='true'] .tile-icon {
 .https-help h2 {
   margin-top: 1.5rem;
 }
+
+/* --- Chat ---------------------------------------------------------------------------------- */
+
+/* The conversations: a row each, its title and under it whom it is with and when. */
+.chat-list {
+  list-style: none;
+  margin: 0 0 1.5rem;
+  padding: 0;
+  max-width: 56rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.chat-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-right: 0.35rem;
+  border-top: 1px solid var(--line);
+}
+
+.chat-row:first-child {
+  border-top: none;
+}
+
+.chat-row-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.6rem 0.8rem;
+  color: var(--text);
+}
+
+.chat-row-main:hover {
+  text-decoration: none;
+}
+
+.chat-row-main:hover .chat-row-title {
+  text-decoration: underline;
+}
+
+.chat-row-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-row-meta {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.chat-answering {
+  color: var(--accent);
+}
+
+.chat-keeping {
+  max-width: 56rem;
+}
+
+.chat-keeping p {
+  margin: 0 0 0.6rem;
+}
+
+.chat-keep {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+/* One conversation fills the screen's height: the field for the next question stands at its
+   bottom, above the tab bar on a phone, and the page under it ends there. */
+.content:has(.chat-thread) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+}
+
+.frame:has(.chat-thread) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.chat-thread {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 48rem;
+}
+
+/* The title keeps its action beside it on a phone too: the conversation starts right under them. */
+.chat-thread .page-header {
+  flex-wrap: nowrap;
+  margin-bottom: 0.75rem;
+}
+
+.chat-thread .page-title {
+  min-width: 0;
+}
+
+.chat-thread .page-actions {
+  flex-shrink: 0;
+}
+
+.chat-line .icon {
+  position: relative;
+  top: -0.05rem;
+}
+
+.chat-hint {
+  margin: 0 0 1rem;
+  max-width: 40rem;
+}
+
+.chat-turns {
+  flex: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.chat-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+/* What you asked: at the right, on the accent's tint. */
+.chat-question {
+  align-self: flex-end;
+  max-width: min(88%, 36rem);
+  margin: 0;
+  padding: 0.5rem 0.8rem;
+  background: var(--accent-soft);
+  border-radius: var(--radius-lg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-answer {
+  min-width: 0;
+}
+
+.chat-answer .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-answer .markdown p,
+.chat-answer .markdown ul,
+.chat-answer .markdown ol {
+  margin: 0 0 0.6rem;
+}
+
+.chat-answer .markdown h2,
+.chat-answer .markdown h3,
+.chat-answer .markdown h4 {
+  font-size: var(--fs-body);
+  margin: 0.9rem 0 0.3rem;
+}
+
+/* What the model asked chiro for, a line each. Only what waits for you stands out. */
+.chat-tools {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+.chat-tool {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-tool .icon,
+.chat-note .icon {
+  margin-top: 0.15rem;
+}
+
+.chat-tool.wait {
+  color: var(--text);
+}
+
+.chat-tool.wait .icon {
+  color: var(--ask);
+}
+
+.chat-tool.running,
+.chat-waiting {
+  animation: chat-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes chat-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-tool.running,
+  .chat-waiting {
+    animation: none;
+  }
+}
+
+.chat-waiting,
+.chat-note,
+.chat-usage {
+  margin: 0;
+  font-size: var(--fs-small);
+}
+
+.chat-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  color: var(--muted);
+}
+
+.chat-note.bad {
+  color: var(--danger);
+}
+
+.chat-usage {
+  margin-top: 1rem;
+}
+
+.chat-sources {
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
+}
+
+.chat-sources h2 {
+  margin: 0 0 0.25rem;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.chat-sources ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.chat-sources li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.chat-sources a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-thread > .notice {
+  margin-top: 1rem;
+}
+
+.chat-composer {
+  position: sticky;
+  bottom: var(--tabbar);
+  z-index: 10;
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 1rem;
+  padding: 0.6rem 0 0.75rem;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+
+.chat-composer .notice {
+  margin: 0;
+}
+
+.chat-composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.chat-composer textarea {
+  flex: 1;
+  font-family: inherit;
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  resize: none;
+  max-height: 200px;
+}
+
+.chat-composer-note {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+
+@media (max-width: 760px) {
+  .content:has(.chat-thread) {
+    padding-bottom: var(--tabbar);
+  }
+}
+
+/* A new chat on the Clients page: its name, then where its model runs. */
+.chat-add {
+  max-width: 55rem;
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: 1.5rem;
+}
+
+.chat-add h2,
+.chat-add p {
+  margin: 0;
+}

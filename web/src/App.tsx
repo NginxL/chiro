@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api, CHANGED, onSignedOut, setCsrf } from './api.ts'
 import Ai from './pages/Ai.tsx'
 import Backups from './pages/Backups.tsx'
+import Chats, { ChatThread } from './pages/Chat.tsx'
 import Clients from './pages/Clients.tsx'
 import Connect from './pages/Connect.tsx'
 import Doctor from './pages/Doctor.tsx'
@@ -55,6 +56,11 @@ const PAGES: Page[] = [
   { path: '/search', render: () => <Redirect to={`/vault${window.location.search}`} /> },
   { path: '/browse', render: () => <Redirect to={`/vault${window.location.search}`} /> },
   { path: '/documents/:id', render: (p) => <Document key={p.id} id={p.id} /> },
+  { path: '/chat', label: 'Chat', icon: 'chat', group: 'Archive', render: () => <Chats /> },
+  // One conversation; "new" is one that is made with its first question. Both are the same page, so
+  // the first question goes on when the address gets the new conversation's id.
+  { path: '/chat/new', render: () => <ChatThread id={null} /> },
+  { path: '/chat/:id', render: (p) => <ChatThread id={p.id} /> },
   { path: '/plans', label: 'Plans', icon: 'plans', group: 'Archive', count: 'plans', render: () => <Plans /> },
   {
     path: '/requests',

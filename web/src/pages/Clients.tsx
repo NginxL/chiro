@@ -1,11 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, message } from '../api.ts'
 import { formatDate, tierName } from '../format.ts'
 import { useFlight, useLoad } from '../hooks.ts'
 import { ServiceHow } from '../services.tsx'
 import { Activity } from '../activity.tsx'
 import { ClientConfigs } from '../clientconfig.tsx'
-import type { AiView, ClientView, ClientsAnswer, Done, LimitPreview, ProviderView } from '../types.ts'
+import { navigate, useLocation } from '../router.ts'
+import type { AiView, ClientView, ClientsAnswer, Done, LimitPreview, ProviderCheck, ProviderView } from '../types.ts'
 import { Icon } from '../icons.tsx'
 import { ActionBar, ConfirmButton, Empty, ErrorBox, Link, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
 
@@ -17,16 +18,27 @@ export default function Clients() {
   const [notice, setNotice] = useState<string | null>(null)
   const [token, setToken] = useState<{ name: string; token: string } | null>(null)
   const [open, setOpen] = useState<string | null>(null)
-  const [adding, setAdding] = useState(false)
+  // The Chat page sends here to add a chat (`?add=chat`).
+  const { query } = useLocation()
+  const [adding, setAdding] = useState<'client' | 'chat' | null>(query.get('add') === 'chat' ? 'chat' : null)
+  useEffect(() => {
+    if (query.get('add')) navigate('/clients', { replace: true })
+  }, [query])
 
   return (
     <>
       <PageHeader title="Clients" description="Each AI client has its own token and sees documents up to its limit, which only you change.">
         {!adding && (
-          <button type="button" className="primary" onClick={() => setAdding(true)}>
-            <Icon name="plus" size={16} />
-            Add a client
-          </button>
+          <>
+            <button type="button" onClick={() => setAdding('chat')}>
+              <Icon name="chat" size={16} />
+              Add a chat
+            </button>
+            <button type="button" className="primary" onClick={() => setAdding('client')}>
+              <Icon name="plus" size={16} />
+              Add a client
+            </button>
+          </>
         )}
       </PageHeader>
       {clients.data && !clients.data.redacts && (
@@ -57,14 +69,25 @@ export default function Clients() {
           </ActionBar>
         </section>
       )}
-      {adding && (
+      {adding === 'client' && (
         <AddClient
           onAdded={(name, t) => {
-            setAdding(false)
+            setAdding(null)
             setToken({ name, token: t })
             clients.reload()
           }}
-          onCancel={() => setAdding(false)}
+          onCancel={() => setAdding(null)}
+        />
+      )}
+      {adding === 'chat' && (
+        <AddChat
+          providers={ai.data?.providers ?? []}
+          onAdded={(c) => {
+            setAdding(null)
+            setNotice(`Added ${c.name}. It sees up to ${tierName(c.limit ?? '')} and proposes changes you approve; Manage changes both.`)
+            clients.reload()
+          }}
+          onCancel={() => setAdding(null)}
         />
       )}
       {clients.error && <ErrorBox error={clients.error} onRetry={clients.reload} />}
@@ -474,6 +497,132 @@ function AddClient({ onAdded, onCancel }: { onAdded: (name: string, token: strin
         </ActionBar>
       </form>
       {error && <ErrorBox error={error} />}
+    </section>
+  )
+}
+
+/** A chat for the Chat page: a name, and the model that answers, at one of the server's AI providers. */
+function AddChat({
+  providers,
+  onAdded,
+  onCancel,
+}: {
+  providers: ProviderView[]
+  onAdded: (chat: ClientView) => void
+  onCancel: () => void
+}) {
+  const [name, setName] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
+  const [model, setModel] = useState('')
+  const [models, setModels] = useState<{ of: string; ids: string[] } | null>(null)
+  const [said, setSaid] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, run] = useFlight()
+  // The first provider that can be called, until you pick one.
+  const provider = providers.find((p) => p.id === picked) ?? providers.find((p) => !p.unusable) ?? providers[0] ?? null
+  const local = provider?.trust === 'local'
+
+  // Asks the provider which models it has: its address answers and its key is taken; no document text is sent.
+  async function list() {
+    if (!provider) return
+    setError(null)
+    setSaid(null)
+    await run(async () => {
+      try {
+        const check = await api.post<ProviderCheck>(`/api/ai/providers/${provider.id}/check`, {})
+        if (check.ok) setModels({ of: provider.id, ids: check.models })
+        setSaid(check.ok ? `${check.message} Pick one in the field, or write its id.` : check.message)
+      } catch (e) {
+        setError(message(e))
+      }
+    })
+  }
+
+  return (
+    <section className="surface chat-add" aria-labelledby="chat-add-title">
+      <h2 id="chat-add-title">Add a chat</h2>
+      <p className="muted">
+        A chat is a model at one of your <Link to="/ai">AI providers</Link> that answers on the Chat page. It reads your archive
+        through the same gate as a client that connects, and is as local as its provider: at a cloud provider, Redacted and
+        Ask text reaches the model redacted. It changes nothing itself.
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!provider) return
+          setError(null)
+          void run(async () => {
+            try {
+              onAdded(await api.post<ClientView>('/api/clients/chats', { name, provider: provider.id, model: model.trim() }))
+            } catch (e) {
+              setError(message(e))
+            }
+          })
+        }}
+      >
+        <div className="form-grid hinted">
+          <label>
+            Name
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Archive chat" required maxLength={80} autoFocus />
+            <span className="setting-help">What the Chat page and the audit log call it.</span>
+          </label>
+          <label>
+            Provider
+            <select
+              value={provider?.id ?? ''}
+              onChange={(e) => {
+                setPicked(e.target.value)
+                setSaid(null)
+              }}
+            >
+              {providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.trust})
+                </option>
+              ))}
+            </select>
+            <span className={provider?.unusable ? 'setting-help warn' : 'setting-help'}>
+              {provider?.unusable
+                ? `${provider.unusable} The chat cannot answer until then.`
+                : local
+                  ? 'Trusted as local: the model gets text in clear, up to the chat’s limit.'
+                  : 'A cloud provider: what the model reads leaves this server, redacted where the tier asks for it.'}
+            </span>
+          </label>
+          <label>
+            Model
+            <input
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              list="chat-add-models"
+              spellCheck={false}
+              required
+              maxLength={120}
+            />
+            <datalist id="chat-add-models">
+              {(models?.of === provider?.id ? (models?.ids ?? []) : []).map((id) => (
+                <option key={id} value={id} />
+              ))}
+            </datalist>
+            <span className="setting-help">
+              Its id, as the provider lists it.{' '}
+              <button type="button" className="link" disabled={busy || !provider || !!provider.unusable} onClick={() => void list()}>
+                List its models
+              </button>
+            </span>
+          </label>
+        </div>
+        {said && <p className="muted small">{said}</p>}
+        {error && <ErrorBox error={error} />}
+        <ActionBar>
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="primary" type="submit" disabled={busy || !name.trim() || !model.trim() || !provider}>
+            Add the chat
+          </button>
+        </ActionBar>
+      </form>
     </section>
   )
 }
