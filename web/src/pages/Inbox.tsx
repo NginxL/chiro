@@ -7,7 +7,7 @@ import { SuggestInput, TagInput } from '../combobox.tsx'
 import { FolderPicker, type FolderHint } from '../folderpicker.tsx'
 import { QuarantineBanner } from '../quarantine.tsx'
 import { navigate, useLocation } from '../router.ts'
-import type { DocDetail, Done, FileAnswer, FolderNode, InboxAnswer, InboxDoc, PlanView, Vocabulary } from '../types.ts'
+import type { DocDetail, Done, FileAnswer, FolderNode, InboxAnswer, InboxDoc, PlanView, Suggestion, Vocabulary } from '../types.ts'
 import { ActionBar, ConfirmButton, Empty, ErrorBox, FolderName, Link, Loading, Menu, Notice, PageHeader, QuarantineBadge } from '../ui.tsx'
 import { Icon } from '../icons.tsx'
 import { PdfView } from '../pdfview.tsx'
@@ -574,10 +574,11 @@ function FileForm({
               </Notice>
             </div>
           )}
-          <label className="wide">
-            Title
-            <input value={title} onChange={(e) => setTitle(e.target.value)} required />
-          </label>
+          <div className="field wide">
+            <label htmlFor="file-title">Title</label>
+            <input id="file-title" value={title} onChange={(e) => setTitle(e.target.value)} required />
+            <FieldSource s={s} field="title" value={title} onUse={setTitle} />
+          </div>
           <label>
             Date
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
@@ -591,14 +592,21 @@ function FileForm({
               terms={vocabulary?.correspondents ?? []}
               hint={(t) => t.folder && <span className="term-hint">{t.folder.split('/').pop()}</span>}
             />
+            <FieldSource s={s} field="correspondent" value={correspondent} onUse={setCorrespondent} />
           </div>
           <div className="field">
             <label htmlFor="file-type">Type</label>
             <SuggestInput id="file-type" value={type} onChange={setType} terms={vocabulary?.types ?? []} placeholder="invoice" />
+            <FieldSource s={s} field="type" value={type} onUse={setType} />
           </div>
           <div className="field wide">
             <label htmlFor="file-tags">Tags</label>
             <TagInput id="file-tags" tags={tags} onChange={setTags} terms={vocabulary?.tags ?? []} placeholder="finance/bank" />
+            {s?.classifier && s.classifier.tags.length > 0 && (
+              <p className="field-source">
+                {`The classifier added ${s.classifier.tags.join(', ')}${s.tags.length > s.classifier.tags.length ? '; the others are the rules’' : ''}.`}
+              </p>
+            )}
           </div>
           {error && (
             <div className="wide">
@@ -682,5 +690,51 @@ function Capture({ onDone, onError }: { onDone: (message: string, id?: string | 
         onChange={(e) => void upload(e.target.files)}
       />
     </>
+  )
+}
+
+/**
+ * Where a suggested field came from, once the cloud classifier answered it: “From the classifier;
+ * the rules said contract”, or the rules’ value kept beside the classifier’s, with a button that
+ * takes the other one. Nothing for a suggestion the rules made alone.
+ */
+function FieldSource({
+  s,
+  field,
+  value,
+  onUse,
+}: {
+  s?: Suggestion | null
+  field: 'type' | 'title' | 'correspondent'
+  value: string
+  onUse: (value: string) => void
+}) {
+  const said = s?.classifier?.[field]
+  if (!s || !said) return null
+  const use = (other: string) =>
+    value.trim() !== other && (
+      <>
+        {' '}
+        <button type="button" className="link" onClick={() => onUse(other)}>
+          Use “{other}”
+        </button>
+      </>
+    )
+  if (s[field] === said) {
+    const rules = s.rules?.[field]
+    return (
+      <p className="field-source">
+        From the classifier{rules ? `; the rules said “${rules}”.` : '.'}
+        {rules && use(rules)}
+      </p>
+    )
+  }
+  return (
+    <p className="field-source">
+      {field === 'type'
+        ? `The rules’: the classifier’s “${said}” would get a looser tier or a shorter hold from your policies.`
+        : `The rules’; the classifier said “${said}”.`}
+      {use(said)}
+    </p>
   )
 }

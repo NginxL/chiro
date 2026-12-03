@@ -349,6 +349,18 @@ export type Suggestion = {
   type?: string | null
   tags: string[]
   by?: string | null
+  /** What the cloud classifier answered beside the folder, taken or not; its tags are those it added. */
+  classifier?: SuggestedValues | null
+  /** The rules' values where the classifier's took their place. */
+  rules?: SuggestedValues | null
+}
+
+/** A suggestion's type, title, correspondent and tags as one side gave them. */
+export type SuggestedValues = {
+  type?: string | null
+  title?: string | null
+  correspondent?: string | null
+  tags: string[]
 }
 
 export type InboxDoc = {
@@ -605,6 +617,13 @@ export type ClassifiedDoc = {
   newName?: string | null
   agreed: boolean
   taken?: boolean | null
+  /** What the model answered beside the folder, as it passed chiro's checks. */
+  type?: string | null
+  tags: string[]
+  answeredTitle?: string | null
+  correspondent?: string | null
+  /** Fields whose value chiro dropped: not in the lists offered, or holding a placeholder. */
+  dropped: string[]
 }
 
 /** What a request sent, or what came back for a classifier call, checked against the SHA-256 in the audit log. */

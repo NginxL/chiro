@@ -29,7 +29,21 @@ data class FilingSuggestion(
     val alternatives: List<String> = emptyList(),
     /** Who chose [folder] when not the rules: the cloud classifier's `client:<id>`. */
     val by: String? = null,
+    /** What the cloud classifier answered beside the folder, taken or not; [SuggestedFields.tags]: those it added. */
+    val classifier: SuggestedFields? = null,
+    /** The rules' own values where the classifier's took their place. */
+    val rules: SuggestedFields? = null,
 )
+
+/** A suggestion's type, title, correspondent and tags as one side gave them. */
+data class SuggestedFields(
+    val type: String? = null,
+    val title: String? = null,
+    val correspondent: String? = null,
+    val tags: List<String> = emptyList(),
+) {
+    val isEmpty: Boolean get() = type == null && title == null && correspondent == null && tags.isEmpty()
+}
 
 /** A filed document the suggester learns from: the ID folder it went to and what is known about it. */
 data class Example(
@@ -478,6 +492,9 @@ class Suggester(
                     "certificate",
                 "(?-i:\\bTOTAL\\b)[\\s:]*(?:[A-Z]{3}|[£\$€])?\\s*\\d" to "receipt",
             ).map { (pattern, type) -> Regex(pattern, RegexOption.IGNORE_CASE) to type }
+
+        /** [name] without the legal form it ends in, as a letterhead's sender is kept: "Musterbank AG" → "Musterbank". */
+        fun withoutLegalForm(name: String): String = name.trim().replace(LEGAL_FORM, "").trim()
 
         /** The document type the head of [text] names, by [TYPE_RULES]. */
         fun typeOf(text: String): String? =

@@ -128,7 +128,8 @@ class Inbox(
         val classifier = classifier ?: return emptyMap()
         if (cases.isEmpty()) return emptyMap()
         val step = ClassifierStep(classifier, Policies.of(snapshot), snapshot.folderNotes)
-        return step.review(step.view(Suggester.folders(snapshot), examples(snapshot)), cases, suggester)
+        val view = step.view(Suggester.folders(snapshot), examples(snapshot), documents = snapshot.documents)
+        return step.review(view, cases, suggester)
     }
 
     /** The filed documents' names per ID folder, except those whose tier denies cloud clients. */
@@ -317,6 +318,18 @@ class Inbox(
                 s.type?.let { put("type", JsonPrimitive(it)) }
                 if (s.tags.isNotEmpty()) put("tags", JsonArray(s.tags.map { JsonPrimitive(it) }))
                 s.by?.let { put("by", JsonPrimitive(it)) }
+                // Where the fields came from: the classifier's answer, and the rules' values it replaced.
+                for ((side, fields) in listOf(CLASSIFIER to s.classifier, RULES to s.rules)) {
+                    fields ?: continue
+                    fields.type?.let { put("${side}_type", JsonPrimitive(it)) }
+                    fields.title?.let { put("${side}_title", JsonPrimitive(it)) }
+                    fields.correspondent?.let { put("${side}_correspondent", JsonPrimitive(it)) }
+                    if (fields.tags.isNotEmpty()) put("${side}_tags", JsonArray(fields.tags.map { JsonPrimitive(it) }))
+                }
             }.mapKeys { NotesMeta.SUGGESTED + it.key }
+
+        /** The prefixes of a suggestion's keys for what the classifier said and the rules' values it replaced. */
+        const val CLASSIFIER = "classifier"
+        const val RULES = "rules"
     }
 }

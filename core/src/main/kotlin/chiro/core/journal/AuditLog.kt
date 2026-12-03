@@ -101,6 +101,17 @@ data class ClassifyAnswer(
     /** For `new`: the category's code and the new ID's name. */
     val category: String? = null,
     val name: String? = null,
+    /**
+     * The document's type and tags, from the lists the call offered, and its title and
+     * correspondent, as they passed chiro's checks; absent in records from before the classifier
+     * answered them, and for what it did not answer.
+     */
+    val type: String? = null,
+    val tags: List<String>? = null,
+    val title: String? = null,
+    val correspondent: String? = null,
+    /** The fields that held a value chiro dropped (`type`, `tags`, `title`, `correspondent`); the kept reply shows it. */
+    val dropped: List<String>? = null,
 )
 
 /**

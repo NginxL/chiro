@@ -29,7 +29,26 @@ data class Rule(
     val paths: List<String> = emptyList(),
     val tier: String? = null,
     val holdYears: Int? = null,
-)
+) {
+    /**
+     * Whether a document with these [tags], [type] and [correspondent] at [path] meets the rule:
+     * every condition it sets, each by any of its values. A null [path] meets any path condition,
+     * for a document whose place is not settled yet. A rule without conditions matches nothing.
+     */
+    fun matches(
+        tags: List<String>,
+        type: String?,
+        correspondent: String?,
+        path: String?,
+    ): Boolean {
+        if (this.tags.isEmpty() && types.isEmpty() && correspondents.isEmpty() && paths.isEmpty()) return false
+        if (this.tags.isNotEmpty() && tags.none { tag -> this.tags.any { Glob(it).matches(tag) } }) return false
+        if (types.isNotEmpty() && type !in types) return false
+        if (correspondents.isNotEmpty() && correspondent !in correspondents) return false
+        if (path != null && paths.isNotEmpty() && paths.none { Glob(it).matches(path) }) return false
+        return true
+    }
+}
 
 /**
  * What a client is shown of a document that waits for approval (`ask_search_metadata`):
@@ -126,6 +145,31 @@ data class Policies(
         a: String,
         b: String,
     ): String = if (rank(a) >= rank(b)) a else b
+
+    /**
+     * What the rules give a document with these [tags], [type] and [correspondent], wherever it is
+     * filed: every path condition counts as met, so a folder chosen later cannot make it less.
+     */
+    fun ruleEffect(
+        tags: List<String>,
+        type: String?,
+        correspondent: String?,
+    ): RuleEffect {
+        val matched = rules.filter { it.matches(tags, type, correspondent, path = null) }
+        return RuleEffect(
+            tierRank = matched.mapNotNull { it.tier }.maxOfOrNull { rank(it) } ?: -1,
+            holdYears = matched.mapNotNull { it.holdYears }.maxOrNull() ?: -1,
+        )
+    }
+
+    /** The strictest tier the matching rules set, by rank (-1 for none), and their longest hold (-1 for none). */
+    data class RuleEffect(
+        val tierRank: Int,
+        val holdYears: Int,
+    ) {
+        /** A tier at least as strict and a hold at least as long as [other]'s. */
+        fun atLeast(other: RuleEffect): Boolean = tierRank >= other.tierRank && holdYears >= other.holdYears
+    }
 
     /** The server-only tier: never released, never mirrored. */
     val serverOnly: String get() = tiers.last().id

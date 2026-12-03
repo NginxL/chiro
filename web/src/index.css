@@ -6214,3 +6214,11 @@ button.tile[aria-pressed='true'] .tile-icon {
 .chat-add p {
   margin: 0;
 }
+
+/* Where a suggested field came from, under it in the inbox's form. */
+.field-source {
+  margin: 0.25rem 0 0;
+  font-size: var(--fs-small);
+  line-height: 1.45;
+  color: var(--muted);
+}

@@ -1,6 +1,7 @@
 package chiro.core.classify
 
 import chiro.core.intake.FilingSuggestion
+import chiro.core.intake.SuggestedFields
 import chiro.core.intake.Suggester
 import chiro.core.policy.Policies
 import chiro.core.policy.TierResolver
@@ -15,6 +16,11 @@ import chiro.core.vault.NotesMeta
  * one known to lie in a sealed category; then lets the [classifier] review the rest on the
  * classifier view and turns its answers into suggestions. A sealed answer gets its ID picked
  * here, by the [Suggester] inside that folder; nothing about the folder's contents goes out.
+ *
+ * Beside the folder, the classifier may add: its tags join the rules', its title takes the
+ * rules' place, and its type and correspondent do where the rules in `policies.yaml` give the
+ * document no looser tier and no shorter hold for it, wherever it is filed. Otherwise the rules'
+ * stay, and the classifier's is kept beside them for the owner to choose.
  */
 class ClassifierStep(
     val classifier: CloudClassifier,
@@ -39,12 +45,39 @@ class ClassifierStep(
     fun sealed(folder: String): Boolean =
         policies != null && resolver != null && policies.deniesCloud(resolver.folderTier(folder))
 
-    /** The classifier view of [folders], with [examples] outside sealed folders. */
+    /**
+     * The classifier view of [folders], with [examples] outside sealed folders, and the types, tags
+     * and correspondents of those [documents] whose tier lets cloud clients see anything.
+     */
     fun view(
         folders: Collection<String>,
         examples: Map<String, List<String>>,
         everyName: Boolean = false,
-    ): ClassifierView = ClassifierView(folders, if (everyName) ({ false }) else ::sealed, examples)
+        documents: Collection<Document> = emptyList(),
+    ): ClassifierView =
+        ClassifierView(
+            folders,
+            if (everyName) ({ false }) else ::sealed,
+            examples,
+            vocabulary = vocabulary(documents, everyName),
+        )
+
+    /**
+     * What the classifier answers a type, tags and correspondent from: the filed [documents], less
+     * every one whose tier denies cloud clients everything. A tag used only in Sealed is never sent.
+     */
+    fun vocabulary(
+        documents: Collection<Document>,
+        everyName: Boolean = false,
+    ): Vocabulary =
+        Vocabulary.of(
+            documents.filter { d -> d.location.zone == Location.Zone.VAULT && (everyName || !deniesCloud(d)) },
+        )
+
+    private fun deniesCloud(document: Document): Boolean {
+        val policies = policies ?: return false
+        return resolver?.resolve(document)?.effective?.let { policies.deniesCloud(it) } == true
+    }
 
     /**
      * Whether [case] must stay on the server: the rules point to a sealed folder (or a rule seals
@@ -88,6 +121,7 @@ class ClassifierStep(
                     category = c.within?.takeIf { Location.of(it).category != null },
                     text = c.text,
                     doc = c.doc,
+                    type = c.suggestion.type,
                 )
             }
         val answers = classifier.review(view, items)
@@ -117,8 +151,74 @@ class ClassifierStep(
                             suggester.newId(answer.category, answer.name)?.let { s.copy(folder = it, newFolder = true) }
                         }
                 }
-            if (updated != null && updated.folder != s.folder) changed[key] = updated.copy(by = classifier.client.by)
+            val placed =
+                if (updated != null &&
+                    updated.folder != s.folder
+                ) {
+                    updated.copy(by = classifier.client.by)
+                } else {
+                    s
+                }
+            val merged = merge(placed, answer.fields, view.vocabulary.correspondents)
+            if (merged != s) changed[key] = merged
         }
         return changed
     }
+
+    /**
+     * [s] with the classifier's [fields]. Its tags join the rules', and its title takes the rules'
+     * place. Its type and correspondent take the rules' place only together with what the rules in
+     * `policies.yaml` give the document: no looser tier and no shorter hold than with the rules'
+     * values and all the tags, wherever it is filed; else the rules' stay. A correspondent the vault
+     * knows ([known]) stays against one it does not. What the classifier said, and the rules' values it
+     * replaced, go along for the inbox to show.
+     */
+    internal fun merge(
+        s: FilingSuggestion,
+        fields: CloudClassifier.Fields,
+        known: Collection<String>,
+    ): FilingSuggestion {
+        if (fields == CloudClassifier.Fields.NONE) return s
+        val added = fields.tags.filter { it !in s.tags }
+        val tags = s.tags + added
+        val title = fields.title ?: s.title
+        val knowsRules = s.correspondent != null && known.any { it.equals(s.correspondent, ignoreCase = true) }
+        val knowsClassifier =
+            fields.correspondent != null && known.any { it.equals(fields.correspondent, ignoreCase = true) }
+        val type = fields.type ?: s.type
+        val correspondent =
+            if (knowsRules &&
+                !knowsClassifier
+            ) {
+                s.correspondent
+            } else {
+                fields.correspondent ?: s.correspondent
+            }
+        val rules = effect(tags, s.type, s.correspondent)
+        val (kept, keptCorrespondent) =
+            listOf(type to correspondent, type to s.correspondent, s.type to correspondent)
+                .firstOrNull { (t, c) -> effect(tags, t, c).atLeast(rules) }
+                ?: (s.type to s.correspondent)
+        return s.copy(
+            title = title,
+            type = kept,
+            correspondent = keptCorrespondent,
+            tags = tags,
+            classifier =
+                SuggestedFields(fields.type, fields.title, fields.correspondent, added).takeUnless { it.isEmpty },
+            rules =
+                SuggestedFields(
+                    type = s.type.takeIf { it != kept },
+                    title = s.title.takeIf { it != title },
+                    correspondent = s.correspondent.takeIf { it != keptCorrespondent },
+                ).takeUnless { it.isEmpty },
+        )
+    }
+
+    /** What the rules give a document with this metadata; nothing without policies.yaml. */
+    private fun effect(
+        tags: List<String>,
+        type: String?,
+        correspondent: String?,
+    ): Policies.RuleEffect = policies?.ruleEffect(tags, type, correspondent) ?: Policies.RuleEffect(-1, -1)
 }
