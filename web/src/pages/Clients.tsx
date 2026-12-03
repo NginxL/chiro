@@ -148,6 +148,7 @@ function ClientCard({
               {c.trust === 'local' ? 'Local client' : 'Cloud client'} · sees up to <TierBadge tier={c.limit} />
               {c.tierLimit && c.tierLimit !== c.limit && <> (its entry says {tierName(c.tierLimit)}, capped)</>} ·{' '}
               {c.writeMode === 'none' ? 'changes nothing' : 'proposes changes you approve'}
+              {c.addToInbox && <> · adds to the inbox</>}
               {c.created && <> · added {formatDate(c.created)}</>}
             </div>
           )}
@@ -183,6 +184,17 @@ function ClientCard({
                 <option value="approve">Proposes changes; you approve each</option>
               </select>
               <span className="setting-help">Its proposals wait in Plans.</span>
+            </label>
+            <label>
+              May add to the inbox
+              <select
+                value={c.addToInbox ? 'yes' : 'no'}
+                onChange={(e) => void act(`/api/clients/${c.id}/inbox`, { on: e.target.value === 'yes' })}
+              >
+                <option value="no">No</option>
+                <option value="yes">Yes, up to 20 documents a day</option>
+              </select>
+              <span className="setting-help">Texts and files it sends wait in the inbox; you file them.</span>
             </label>
           </div>
           {preview && (

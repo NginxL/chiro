@@ -215,6 +215,30 @@ function what(e: ActivityEntry): ReactNode {
       )
     case 'get_plan':
       return <>Checked on a plan it proposed</>
+    case 'add_to_inbox': {
+      const title = text('title')
+      const name = text('name')
+      if (e.decision === 'added') {
+        return (
+          <>
+            Added a text to the inbox: <DocLink e={e} />
+          </>
+        )
+      }
+      if (title) return <>Asked to add a text to the inbox: <Quoted text={title} /></>
+      return <>Asked for a link to send {name ? <Quoted text={name} /> : 'a file'} to the inbox</>
+    }
+    case 'inbox_upload': {
+      const name = text('name')
+      if (e.decision === 'added') {
+        return (
+          <>
+            Sent a file to the inbox: <DocLink e={e} />
+          </>
+        )
+      }
+      return <>Sent {name ? <Quoted text={name} /> : 'a file'} to an upload link</>
+    }
     case 'tools/list':
       return <>Asked which tools chiro has</>
     case 'initialize':
@@ -252,6 +276,12 @@ function decisionWords(e: ActivityEntry): { words: string; tone?: 'bad' | 'wait'
       return { words: 'Denied: you said no', tone: 'bad' }
     case 'proposed':
       return { words: 'It waits in Plans for you' }
+    case 'added':
+      return { words: 'It waits in the inbox for you to file it' }
+    case 'link':
+      return { words: 'Given a one-time upload link' }
+    case 'refused':
+      return { words: `Refused: ${failure(e.error)}`, tone: 'bad' }
     case 'hidden':
       return { words: `Not shown: ${tier ? `${tier} is beyond its limit` : 'beyond its limit'}`, tone: 'bad' }
     case 'failed':
@@ -291,6 +321,20 @@ function failure(error?: string | null): string {
     'not given': 'those values were never given to it',
     'reveal cap': 'it asked for too many values in clear',
     'no approvals': 'approvals are off',
+    'inbox off': 'it may not add to the inbox',
+    'daily cap': 'it reached its limit of documents a day',
+    'link used': 'the link was used already',
+    'link expired': 'the link had expired',
+    'client revoked': 'the client was revoked',
+    duplicate: 'chiro has this file already',
+    type: 'chiro does not take this kind of file',
+    'too large': 'the file was too large',
+    empty: 'the file was empty',
+    name: 'the file name was not usable',
+    title: 'the title was empty or too long',
+    placeholder: 'the text held placeholders',
+    'not taken': 'chiro does not take this file',
+    'no address': 'chiro does not know its own address (CHIRO_PUBLIC_URL)',
   }
   return words[error] ?? error
 }

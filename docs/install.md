@@ -278,7 +278,8 @@ In **Clients**, add a client: it gets a token once, and a tier limit (Open by de
 which documents it sees. The Setup page's client step writes the configuration for Claude Desktop
 and Claude Code. Clients read. One you allow to propose plans (on its card in **Clients**) can
 suggest changes, which become a plan you review and apply; a client never applies one itself, and
-sees only the tools it may use.
+sees only the tools it may use. One you let add to the inbox can drop a text or a file there,
+which you file like any other.
 
 ## 10. Updating
 

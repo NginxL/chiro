@@ -12,6 +12,7 @@ clients:
     trust: local
     tier_limit: redacted
     write_mode: approve
+    add_to_inbox: true
     token_sha256: 4772d4f6a515b7888a486bbf1d7fe266267e06c2f8d51ebfd0e418157d13003b
     created: 2026-12-13T19:02:00+01:00
   - id: 01M9TVFXE0MQ7TSVE7TGHZHX62

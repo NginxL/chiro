@@ -97,11 +97,13 @@ class Gateway(
      * lists or returns carries a `link` to its page in the web app.
      */
     private val publicUrl: String? = null,
+    /** Adding documents to the inbox; without it, no client is offered `add_to_inbox`. */
+    private val inbox: ClientInbox? = null,
 ) {
     private val base = publicUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
 
     /** Every tool chiro has; [toolsFor] is what one client is offered. */
-    val tools: List<ToolSpec> get() = TOOLS + REVEAL_SPEC + PlanTools.SPECS
+    val tools: List<ToolSpec> get() = TOOLS + REVEAL_SPEC + PlanTools.SPECS + INBOX_SPEC
 
     /**
      * The read tools; `reveal` for a client that may ask for values in clear; the plan
@@ -109,7 +111,11 @@ class Gateway(
      */
     fun toolsFor(client: ApiClient): List<ToolSpec> =
         TOOLS + listOfNotNull(REVEAL_SPEC.takeIf { mayReveal(client) }) +
-            (if (PlanTools.writes(client)) PlanTools.SPECS else emptyList())
+            (if (PlanTools.writes(client)) PlanTools.SPECS else emptyList()) +
+            listOfNotNull(INBOX_SPEC.takeIf { mayAddToInbox(client) })
+
+    /** Whether [client] is offered `add_to_inbox`: its switch is on, and this server takes documents from clients. */
+    private fun mayAddToInbox(client: ApiClient): Boolean = inbox != null && client.addToInbox
 
     /**
      * Whether [client] could ever reveal a value: chiro redacts and asks for approvals, and a tier
@@ -129,17 +135,21 @@ class Gateway(
     /** One placeholder window per credential: a new token starts new placeholders. */
     private fun window(client: ApiClient): Placeholders? = redaction?.windows?.of("${client.id}:${client.tokenSha256}")
 
-    /** Runs [tool] with [args] for [client]. */
+    /**
+     * Runs [tool] with [args] for [client]. [address] is where this request reached chiro, for the
+     * links an answer gives when `CHIRO_PUBLIC_URL` is not set.
+     */
     fun call(
         client: ApiClient,
         tool: String,
         args: JsonObject,
+        address: String? = null,
     ): ToolOutput {
         val request = Ulid.next(clock.instant())
         val replaced = Replaced()
         val outcome =
             try {
-                run(client, tool, args, replaced)
+                run(client, tool, args, replaced, address)
             } catch (e: BadArguments) {
                 Outcome(ToolOutput(e.message!!, isError = true), FAILED, error = "invalid arguments")
             } catch (e: Exception) {
@@ -234,6 +244,7 @@ class Gateway(
         tool: String,
         args: JsonObject,
         replaced: Replaced,
+        address: String? = null,
     ): Outcome {
         tools.firstOrNull { it.name == tool }?.let { unknownArguments(it, args) }
         val snapshot = service.snapshot ?: return unavailable()
@@ -256,6 +267,7 @@ class Gateway(
             PLAN_CHANGES -> planChanges(view, args)
             GET_PLAN -> planStatus(view, args)
             VAULT_INFO -> vaultInfo(view)
+            ADD_TO_INBOX -> addToInbox(client, args, address)
             else -> Outcome(ToolOutput("Unknown tool: $tool", isError = true), FAILED, error = "unknown tool")
         }
     }
@@ -418,7 +430,7 @@ class Gateway(
     /**
      * The archive as far as this client sees it: how many documents it may see and how many
      * of them wait for an approval, the folders it may browse, its documents per tier, their types,
-     * languages and dates, the tier it sees up to and whether it may propose changes, and the
+     * languages and dates, the tier it sees up to, whether it may propose changes or add documents, and the
      * versions. Counted over what the gate lets it see, as browse counts; never the inbox, the
      * trash, sizes or anything above its limit, which
      * would tell it that there is more. Its `note` says that absence is not evidence.
@@ -471,6 +483,8 @@ class Gateway(
                     put("sees_up_to", view.gate.limit)
                     put("trust", client.trust.name.lowercase())
                     put("may_propose_changes", PlanTools.writes(client))
+                    // add_to_inbox, named without the inbox, of which vault_info says nothing.
+                    put("may_add_documents", mayAddToInbox(client))
                 }
                 put("chiro", chiro.core.BuildInfo.version)
                 put("vault_format", chiro.core.service.VaultFacts.FORMAT)
@@ -845,6 +859,109 @@ class Gateway(
     ): String = (base ?: "") + "/approvals/$id" + (key?.let { "?key=$it" } ?: "")
 
     /**
+     * `add_to_inbox`: a text into the inbox now, or a one-time link to send a file to. What it adds
+     * waits there for the owner; the client files nothing.
+     */
+    private fun addToInbox(
+        client: ApiClient,
+        args: JsonObject,
+        address: String?,
+    ): Outcome {
+        val inbox = inbox
+        if (inbox == null || !client.addToInbox) {
+            return Outcome(ToolOutput(ClientInbox.OFF_MESSAGE, isError = true), REFUSED, error = "inbox off")
+        }
+        val title = args.string("title")
+        val text = args.string("text")
+        val name = args.string("name")
+        val size =
+            when (val value = args["size"]) {
+                null, JsonNull -> null
+                is JsonPrimitive ->
+                    value.content.toLongOrNull()
+                        ?: throw BadArguments("size must be a whole number of bytes")
+                else -> throw BadArguments("size must be a whole number of bytes")
+            }
+        val textForm = title != null || text != null
+        if (textForm == (name != null || size != null)) {
+            throw BadArguments("give title and text to add a text, or name (and size) to send a file; not both")
+        }
+        // Of a text, the log keeps its title, size and hash: the text itself is in the archive, or was refused.
+        val logged =
+            if (textForm) {
+                buildJsonObject {
+                    title?.let { put("title", it.take(ClientInbox.MAX_TITLE)) }
+                    text?.let {
+                        put("text_length", it.length)
+                        put("text_sha256", Tokens.sha256(it))
+                    }
+                }
+            } else {
+                null
+            }
+        return try {
+            if (textForm) {
+                if (title.isNullOrBlank() ||
+                    text.isNullOrBlank()
+                ) {
+                    throw BadArguments("a text needs both title and text")
+                }
+                val added = inbox.addText(client, title, text)
+                Outcome(
+                    ToolOutput(inboxAnswer(added.id, title.trim(), inbox.left(client))),
+                    ADDED,
+                    doc = added.id,
+                    args = logged,
+                )
+            } else {
+                val where =
+                    base ?: address?.trimEnd('/')
+                        ?: return Outcome(
+                            ToolOutput(NO_ADDRESS_MESSAGE, isError = true),
+                            FAILED,
+                            error = "no address",
+                        )
+                val given = inbox.link(client, name!!, size)
+                val url = "$where/upload/${given.token}"
+                val answer =
+                    buildJsonObject {
+                        put("upload_url", url)
+                        put("method", "PUT")
+                        put("command", "curl --fail-with-body -T ${shellQuoted(given.name)} ${shellQuoted(url)}")
+                        put("name", given.name)
+                        put("expires", given.expires.toString())
+                        put("message", LINK_MESSAGE.format(inbox.linkLife.toMinutes()))
+                    }
+                Outcome(ToolOutput(JSON.encodeToString(JsonObject.serializer(), answer)), LINK)
+            }
+        } catch (e: ClientInbox.Refused) {
+            Outcome(ToolOutput(e.message!!, isError = true), REFUSED, error = e.reason, args = logged)
+        }
+    }
+
+    /**
+     * What a client is told of a document it added: its id and its own words. Not where chiro
+     * suggests filing it, nor the name chiro gave it, which can name folders and correspondents
+     * beyond the client's limit.
+     */
+    private fun inboxAnswer(
+        id: String?,
+        title: String,
+        left: Int,
+    ): String =
+        JSON.encodeToString(
+            JsonObject.serializer(),
+            buildJsonObject {
+                id?.let { put("id", it) }
+                put("title", title)
+                put("status", "inbox")
+                put("message", "In the inbox. $ADDED_MESSAGE")
+                put("left_today", left.coerceAtLeast(0))
+                if (id != null) base?.let { put("link", "$it/documents/$id") }
+            },
+        )
+
+    /**
      * A plan the client proposes: checked here for what only the gateway knows (what
      * the client can see, whether it can read a note in full), then by the plan engine for
      * policy. It waits for you; the client learns its id, never chiro's rendering of it.
@@ -1151,7 +1268,7 @@ class Gateway(
                 doc = outcome.doc,
                 tier = outcome.tier,
                 releasedSha256 = if (released) Tokens.sha256(outcome.output.text) else null,
-                args = capped(args),
+                args = outcome.args ?: capped(args),
                 docs = outcome.docs,
                 results = outcome.docs?.size,
                 pages = outcome.pages,
@@ -1176,6 +1293,8 @@ class Gateway(
         /** An approved release that went out redacted: its answer is kept like a redacted one. */
         val redacted: Boolean = false,
         val plan: String? = null,
+        /** What the log keeps of the arguments, when not the arguments as given. */
+        val args: JsonObject? = null,
     )
 
     private class BadArguments(
@@ -1192,7 +1311,17 @@ class Gateway(
         const val GET_PLAN = "get_plan"
         const val VAULT_INFO = "vault_info"
         const val REVEAL = "reveal"
+        const val ADD_TO_INBOX = "add_to_inbox"
         const val PROPOSED = "proposed"
+
+        /** A document a client added to the inbox. */
+        const val ADDED = ClientInbox.ADDED
+
+        /** An upload link given to a client. */
+        const val LINK = "link"
+
+        /** Nothing taken: the client's switch is off, its daily cap is reached, or chiro does not take the file. */
+        const val REFUSED = "refused"
 
         const val RELEASED = "released"
         const val REDACTED = "redacted"
@@ -1292,6 +1421,16 @@ class Gateway(
                 "log has the reason."
         internal const val UNLOGGED_MESSAGE =
             "chiro could not write its audit log, so it answers nothing. Tell the user: chiro's log has the reason."
+        internal const val ADDED_MESSAGE =
+            "It waits there for the user, who files it; you cannot file it yourself."
+        internal const val LINK_MESSAGE =
+            "Send the file with the command, from a machine that has it and reaches chiro: replace the file's " +
+                "path if it is not in the current folder, and keep the URL as it is. The link takes one file " +
+                "and works for %d minutes; the answer says where it went. chiro takes PDFs, images and " +
+                ".txt or .md files of up to 200 MiB."
+        internal const val NO_ADDRESS_MESSAGE =
+            "chiro does not know the address it is reached at (CHIRO_PUBLIC_URL), so it cannot give an upload " +
+                "link. Add the text instead, or ask the user to upload the file in chiro's web app."
         internal const val REVEAL_CAP_MESSAGE =
             "This client has asked to see values in clear %d times in the last hour; chiro asks the user no more " +
                 "until the hour has passed."
@@ -1332,6 +1471,9 @@ class Gateway(
                 Filed.added(document.meta)?.let { put("added", JsonPrimitive(it.toString())) }
                 Filed.at(document.meta)?.let { put("filed", JsonPrimitive(it.toString())) }
             }
+
+        /** [value] in single quotes for a POSIX shell. */
+        private fun shellQuoted(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
         /** The arguments as given, unless they are too long to keep forever: then their size and hash. */
         private fun capped(args: JsonObject): JsonObject {
@@ -1456,6 +1598,31 @@ class Gateway(
                 },
             )
 
+        /** Offered to a client whose `add_to_inbox` is on ([toolsFor]). */
+        val INBOX_SPEC =
+            ToolSpec(
+                ADD_TO_INBOX,
+                "Add to the inbox",
+                "Add a document to the user's chiro inbox, where they review and file it; you cannot file it. Two " +
+                    "forms. Text: title and text (Markdown, up to about 1 MB), for content you already have, such " +
+                    "as a summary, notes or an email's text; it becomes a Markdown document. File: name (with its " +
+                    "extension) and, if you know it, size in bytes; chiro answers with a one-time upload URL and " +
+                    "the command that sends the file. Use the file form only if you can run a command on a machine " +
+                    "that holds the file and reaches chiro, as Claude Code or a script can; otherwise add the text. " +
+                    "chiro takes PDFs, images (PNG, JPEG, HEIC, WebP, TIFF, GIF) and .txt or .md files of up to " +
+                    "200 MiB, never one it has already, and at most ${ClientInbox.PER_DAY} documents a day from you.",
+                schema(
+                    emptyList(),
+                    mapOf(
+                        "title" to
+                            ("string" to "Text form: the document's title, e.g. \"Summary of the rental contract\""),
+                        "text" to ("string" to "Text form: the content, in Markdown"),
+                        "name" to ("string" to "File form: the file's name with its extension, e.g. \"invoice.pdf\""),
+                        "size" to ("integer" to "File form: the file's size in bytes, if you know it"),
+                    ),
+                ),
+            )
+
         val TOOLS =
             listOf(
                 ToolSpec(
@@ -1511,9 +1678,9 @@ class Gateway(
                     "About the archive",
                     "What you may see of the archive, in numbers: documents and how many wait for approval, " +
                         "folders, documents per tier, document types (for search's type filter), languages, the " +
-                        "oldest and newest date, the tier you see up to, and whether you may propose changes. Call " +
-                        "it first. It never counts what you may not see: that is absent from every answer, which " +
-                        "does not mean it is not there.",
+                        "oldest and newest date, the tier you see up to, and whether you may propose changes or " +
+                        "add documents. Call it first. It never counts what you may not see: that is absent from " +
+                        "every answer, which does not mean it is not there.",
                     schema(emptyList(), emptyMap()),
                 ),
                 ToolSpec(

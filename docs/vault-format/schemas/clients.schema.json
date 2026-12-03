@@ -18,6 +18,7 @@
           "trust": { "enum": ["local", "cloud"] },
           "tier_limit": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
           "write_mode": { "enum": ["none", "approve", "auto"] },
+          "add_to_inbox": { "type": "boolean", "description": "Whether the client may add documents to the inbox (texts, and files through one-time upload links). Off when missing." },
           "token_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "model": { "type": "string", "minLength": 1 },
           "active": { "type": "boolean" },

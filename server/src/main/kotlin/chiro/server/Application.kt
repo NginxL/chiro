@@ -9,10 +9,12 @@ import chiro.core.backup.Mounts
 import chiro.core.classify.ClassifierSource
 import chiro.core.config.DataDir
 import chiro.core.config.Environment
+import chiro.core.gateway.ClientInbox
 import chiro.core.gateway.Gateway
 import chiro.core.init.NotAVault
 import chiro.core.init.VaultFolder
 import chiro.core.init.VaultInitializer
+import chiro.core.intake.Capture
 import chiro.core.knownsecrets.KnownSecretsSource
 import chiro.core.knownsecrets.KnownSecretsUnavailable
 import chiro.core.mirror.MirrorRegistry
@@ -42,9 +44,11 @@ import chiro.server.web.PasskeySessions
 import chiro.server.web.SessionInfo
 import chiro.server.web.SetupGate
 import chiro.server.web.SetupInfo
+import chiro.server.web.UPLOAD_PATH
 import chiro.server.web.Workers
 import chiro.server.web.ownerApi
 import chiro.server.web.sentence
+import chiro.server.web.uploadLinkRoutes
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -475,6 +479,12 @@ fun Application.chiroModule(
                 }
             // Approvals: a page here, a push through ntfy when CHIRO_NTFY_URL is set.
             val approvals = Approvals.of(vault.vault)
+            val imports = ImportSessions(importsRoot, importFolder)
+            // Documents clients add to the inbox, for those allowed to: as the web app's capture takes them.
+            val inbox =
+                ClientInbox(vault, Capture(vault, imports.root) { cloud.get()?.current() }, notifier).also { i ->
+                    monitor.subscribe(ApplicationStopped) { i.close() }
+                }
             mcpGateway(
                 vault,
                 Gateway(
@@ -483,8 +493,10 @@ fun Application.chiroModule(
                     approvals = approvals,
                     notifier = notifier,
                     publicUrl = publicUrl,
+                    inbox = inbox,
                 ),
             )
+            uploadLinkRoutes(inbox)
             // The owner's sign-in: passkeys, for the web app and the approval page alike.
             val passkeys = Passkeys.of(vault.vault, data = data)
             val ownerAuth = PasskeySessions(passkeys, publicUrl)
@@ -532,7 +544,7 @@ fun Application.chiroModule(
                     classifier = { cloud.get()?.current() },
                     ocrTools = ocrTools,
                     jobs = jobs,
-                    imports = ImportSessions(importsRoot, importFolder),
+                    imports = imports,
                     setup = setup,
                     notifier = notifier,
                     backups = backups,
@@ -584,7 +596,9 @@ fun Application.chiroModule(
             useResources = true
             filesPath = "static"
             defaultPage = "index.html"
-            ignoreFiles { it.startsWith("api/") || it.startsWith("approvals/") || it == "mcp" }
+            ignoreFiles {
+                it.startsWith("api/") || it.startsWith("approvals/") || it == "mcp" || it.startsWith("upload/")
+            }
         }
     }
 }
@@ -602,7 +616,7 @@ private suspend fun unexpected(
 ) {
     LoggerFactory
         .getLogger("chiro.server")
-        .error("{} {} failed", call.request.httpMethod.value, call.request.path(), e)
+        .error("{} {} failed", call.request.httpMethod.value, loggedPath(call), e)
     if (call.response.isCommitted) return
     if (call.request.path().startsWith("/api/")) {
         call.respond(HttpStatusCode.InternalServerError, ApiError(UNEXPECTED))
@@ -610,6 +624,10 @@ private suspend fun unexpected(
         call.respondText(UNEXPECTED, status = HttpStatusCode.InternalServerError)
     }
 }
+
+/** [call]'s path as the log may show it: an upload link's path is its key, and stays out. */
+private fun loggedPath(call: ApplicationCall): String =
+    call.request.path().let { if (it.startsWith(UPLOAD_PATH)) "$UPLOAD_PATH…" else it }
 
 /**
  * One line per request, without its query: a search term or a pairing code stays out of `docker
@@ -625,7 +643,7 @@ private val RequestLog =
             if (call.request.path() == "/health") return@on
             val status = call.response.status()
             val ms = call.attributes.getOrNull(started)?.let { (System.nanoTime() - it) / 1_000_000 } ?: 0
-            val line = "$status: ${call.request.httpMethod.value} - ${call.request.path()} in $ms ms"
+            val line = "$status: ${call.request.httpMethod.value} - ${loggedPath(call)} in $ms ms"
             if (status != null && status.value < 400) log.debug(line) else log.info(line)
         }
     }
