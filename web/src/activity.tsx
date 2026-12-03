@@ -2,13 +2,14 @@ import { useState, type ReactNode } from 'react'
 import { api, message } from './api.ts'
 import { count, formatDate, relative, tierName } from './format.ts'
 import { useLoad } from './hooks.ts'
-import type { ActivityEntry, ClassifiedDoc, SentText } from './types.ts'
+import type { ActivityEntry, ClassifiedDoc, KeptText } from './types.ts'
 import { ErrorBox, FolderName, Link, Loading, TierBadge } from './ui.tsx'
 
 /**
  * A client's requests in the audit log, in plain words: grouped by day, one entry per
  * request. For the cloud classifier, what each call sent, the documents it was about, what came
- * back and whether you took it. What a request sent unfolds as plain text, checked against the log.
+ * back and whether you took it. What a request sent, and what came back as the model wrote it,
+ * unfold as plain text, checked against the log.
  */
 export function Activity({ id }: { id: string }) {
   const activity = useLoad(() => api.get<ActivityEntry[]>(`/api/clients/${id}/activity?limit=40`), [id])
@@ -31,8 +32,10 @@ export function Activity({ id }: { id: string }) {
                 </time>
                 <div className="activity-what">
                   {e.tool === 'classify' ? <Classified e={e} /> : <Request e={e} />}
-                  {e.kept === true && <Sent client={id} request={e.request} />}
+                  {e.kept === true && <Kept client={id} request={e.request} part="sent" />}
                   {e.kept === false && <p className="activity-note">What it sent is no longer kept.</p>}
+                  {e.replyKept === true && <Kept client={id} request={e.request} part="reply" />}
+                  {e.replyKept === false && <p className="activity-note">What came back is no longer kept.</p>}
                 </div>
               </li>
             ))}
@@ -47,6 +50,7 @@ export function Activity({ id }: { id: string }) {
 function Classified({ e }: { e: ActivityEntry }) {
   const nothingSent = e.decision === 'failed' && e.error === 'known secrets unreadable'
   const answered = e.documents?.filter((d) => d.kind).length ?? 0
+  const used = usage(e)
   return (
     <>
       <p>{nothingSent ? `Sent nothing about ${count(e.files ?? 0, 'file')}` : sentWhat(e)}</p>
@@ -59,6 +63,7 @@ function Classified({ e }: { e: ActivityEntry }) {
         </p>
       )}
       {e.decision === 'released' && <p className="activity-outcome">What came back is not in the log.</p>}
+      {used && <p className="activity-note">{used}</p>}
       {e.documents && e.documents.length > 0 && (
         <ul className="activity-docs">
           {e.documents.map((d) => (
@@ -81,6 +86,26 @@ function sentWhat(e: ActivityEntry): string {
   if (e.examples) parts.push(count(e.examples, 'example file name'))
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0]
   return `Sent to ${e.model ?? 'its model'}: ${list}`
+}
+
+/** "1204 tokens in, 96 out; stop reason end_turn": what the call used, as the API said it. */
+function usage(e: ActivityEntry): ReactNode {
+  const tokens =
+    e.inputTokens !== undefined && e.inputTokens !== null && e.outputTokens !== undefined && e.outputTokens !== null
+      ? `${count(e.inputTokens, 'token')} in, ${e.outputTokens} out`
+      : null
+  if (!tokens && !e.stopReason) return null
+  return (
+    <>
+      {tokens}
+      {tokens && e.stopReason && '; '}
+      {e.stopReason && (
+        <>
+          stop reason <code>{e.stopReason}</code>
+        </>
+      )}
+    </>
+  )
 }
 
 /** What the model suggested for a document, and whether it lies there now. */
@@ -309,6 +334,8 @@ function failure(error?: string | null): string {
   const words: Record<string, string> = {
     'no answer (refused)': 'the model declined to answer',
     'an answer without a list of answers': 'the answer had no suggestions in it',
+    'an answer that is not JSON': 'the answer was not the JSON chiro asked for',
+    'an answer cut off at the token limit': 'the answer was cut off at its length limit',
     'known secrets unreadable': 'the known-secrets list could not be read, so nothing left',
     'not found': 'no such document',
     'not analysed': 'its personal data was not found yet, so nothing could be redacted',
@@ -339,27 +366,31 @@ function failure(error?: string | null): string {
   return words[error] ?? error
 }
 
-/** What a request sent, fetched when you unfold it; plain text, never markup (it may hold anything). */
-function Sent({ client, request }: { client: string; request: string }) {
-  const [sent, setSent] = useState<SentText | null>(null)
+/**
+ * What a request sent, or what came back for a classifier call, fetched when you unfold it. Plain
+ * text, never markup or Markdown: either may hold anything, a model's reply text injected into it too.
+ */
+function Kept({ client, request, part }: { client: string; request: string; part: 'sent' | 'reply' }) {
+  const [kept, setKept] = useState<KeptText | null>(null)
   const [error, setError] = useState<string | null>(null)
   return (
     <details
       className="activity-sent"
       onToggle={(event) => {
-        if (!(event.currentTarget as HTMLDetailsElement).open || sent) return
-        api.get<SentText>(`/api/clients/${client}/activity/${request}/sent`).then(setSent, (e: unknown) => setError(message(e)))
+        if (!(event.currentTarget as HTMLDetailsElement).open || kept) return
+        api.get<KeptText>(`/api/clients/${client}/activity/${request}/${part}`).then(setKept, (e: unknown) => setError(message(e)))
       }}
     >
-      <summary>What exactly was sent</summary>
+      <summary>{part === 'sent' ? 'What exactly was sent' : 'What exactly came back'}</summary>
       {error && <ErrorBox error={error} />}
-      {!sent && !error && <Loading />}
-      {sent?.check === 'verified' && <p className="activity-taken">Verified: it matches the SHA-256 in the audit log.</p>}
-      {sent?.check === 'mismatch' && (
+      {!kept && !error && <Loading />}
+      {kept?.check === 'verified' && <p className="activity-taken">Verified: it matches the SHA-256 in the audit log.</p>}
+      {kept?.check === 'mismatch' && (
         <p className="activity-outcome bad">Does not match the SHA-256 in the audit log: this is not the text that was logged.</p>
       )}
-      {sent?.check === 'gone' && <p className="activity-note">No longer kept.</p>}
-      {sent?.text !== undefined && sent?.text !== null && <pre className="sent-text">{sent.text}</pre>}
+      {kept?.check === 'gone' && <p className="activity-note">No longer kept.</p>}
+      {kept?.text === '' && <p className="activity-note">Empty: there was no text in it.</p>}
+      {kept?.text && <pre className="sent-text">{kept.text}</pre>}
     </details>
   )
 }

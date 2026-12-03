@@ -218,7 +218,9 @@ Filing suggestions can be reviewed by Claude Haiku.
 It is off until you turn it on in the web app (Clients, its entry), and it needs
 `ANTHROPIC_API_KEY` in chiro's environment; chiro never asks for the key. Put your own names into the
 known-secrets list (below) first. `chiro import --no-cloud` and `chiro inbox --intake --no-cloud`
-keep one run local. Every call is in `01 Chiro/audit/`.
+keep one run local. Every call is in `01 Chiro/audit/`. What a call sent and what came back, word
+for word, stay in `.chiro/sent/` for 30 days (`keep_sent` in its entry in `clients.yaml`; 0 keeps
+nothing), and unfold under its activity in Clients, checked against the SHA-256 in the log.
 
 ### Known secrets
 

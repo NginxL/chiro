@@ -15,7 +15,6 @@ import com.anthropic.errors.AnthropicServiceException
 import com.anthropic.models.messages.JsonOutputFormat
 import com.anthropic.models.messages.MessageCreateParams
 import com.anthropic.models.messages.OutputConfig
-import com.anthropic.models.messages.StopReason
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -35,13 +34,39 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.security.MessageDigest
 
-/** A model that answers a prompt with JSON matching [schema], or null when it cannot. */
+/** A model that answers a prompt, asked for JSON matching [schema]. */
 fun interface ClassifierModel {
+    /** What came back, exactly as the model wrote it; throws when nothing came back. */
     fun answer(
         system: String,
         user: String,
         schema: JsonObject,
-    ): JsonObject?
+    ): ModelReply
+}
+
+/**
+ * What one call brought back: [text] exactly as the model wrote it, whatever it holds, why the
+ * model stopped, and the tokens the call used, where the API says so.
+ */
+data class ModelReply(
+    val text: String,
+    val stopReason: String? = null,
+    val inputTokens: Long? = null,
+    val outputTokens: Long? = null,
+) {
+    /** [text] as a JSON object; null when it is none, as when the model was cut off. */
+    fun json(): JsonObject? = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+
+    companion object {
+        /** The stop reason of a model that declined to answer. */
+        const val REFUSAL = "refusal"
+
+        /** The stop reason of an answer cut off at the call's token limit. */
+        const val MAX_TOKENS = "max_tokens"
+
+        /** A finished reply holding [json], as a model that keeps to the schema gives it. */
+        fun of(json: JsonObject): ModelReply = ModelReply(json.toString(), "end_turn")
+    }
 }
 
 /**
@@ -71,7 +96,7 @@ class AnthropicModel(
         system: String,
         user: String,
         schema: JsonObject,
-    ): JsonObject? {
+    ): ModelReply {
         val format =
             JsonOutputFormat
                 .builder()
@@ -99,9 +124,13 @@ class AnthropicModel(
                         .build(),
                 ).build()
         val message = client.messages().create(params)
-        if (message.stopReason().orElse(null) == StopReason.REFUSAL) return null
-        val text = message.content().mapNotNull { block -> block.text().orElse(null)?.text() }.joinToString("")
-        return runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+        val usage = message.usage()
+        return ModelReply(
+            text = message.content().mapNotNull { block -> block.text().orElse(null)?.text() }.joinToString(""),
+            stopReason = message.stopReason().orElse(null)?.asString(),
+            inputTokens = usage.inputTokens(),
+            outputTokens = usage.outputTokens(),
+        )
     }
 
     override fun close() {
@@ -184,7 +213,8 @@ class CloudClassifier(
     /**
      * One call per [batch] files; a file without a usable answer is left out of the result. A call
      * that fails is audited as `failed` after its `released` record, since what it sent may have
-     * reached the API, and reported to [onFailure].
+     * reached the API, and reported to [onFailure]. What came back is hashed into the `answered` or
+     * `failed` record and, like what was sent, kept for `keep_sent` days.
      */
     fun review(
         view: ClassifierView,
@@ -237,24 +267,19 @@ class CloudClassifier(
                     docs = docs(chunk),
                 ),
             )
+            val reply =
+                try {
+                    model.answer(system, user, schema)
+                } catch (e: Exception) {
+                    failed(request, chunk.size, reason(e), null)
+                    continue
+                }
             val list =
                 try {
-                    val reply = model.answer(system, user, schema) ?: throw NoAnswer("no answer (refused)")
-                    reply["answers"] as? JsonArray ?: throw NoAnswer("an answer without a list of answers")
-                } catch (e: Exception) {
-                    val why = reason(e)
-                    audit?.append(
-                        AuditRecord(
-                            by = client.by,
-                            request = request,
-                            tool = TOOL,
-                            decision = FAILED,
-                            model = client.model,
-                            files = chunk.size,
-                            error = why,
-                        ),
-                    )
-                    onFailure("no answer for ${chunk.size} file(s): $why")
+                    answersIn(reply)
+                } catch (e: NoAnswer) {
+                    // A reply that came but could not be used is kept too: it shows best what went wrong.
+                    failed(request, chunk.size, reason(e), reply)
                     continue
                 }
             val came = mutableListOf<ClassifyAnswer>()
@@ -266,7 +291,7 @@ class CloudClassifier(
                 answers[item.key] = answer
                 came += record(n, item, answer, view)
             }
-            // What came back, per document: the owner sees it beside what was sent.
+            // What came back, per document and as the model wrote it: the owner sees it beside what was sent.
             audit?.append(
                 AuditRecord(
                     by = client.by,
@@ -276,10 +301,67 @@ class CloudClassifier(
                     model = client.model,
                     files = chunk.size,
                     answers = came,
+                    responseSha256 = keepReply(request, reply),
+                    stopReason = reply.stopReason,
+                    inputTokens = reply.inputTokens,
+                    outputTokens = reply.outputTokens,
                 ),
             )
         }
         return answers
+    }
+
+    /** Audits a call that brought no answers, with the [reply] that came, if one did, and reports it. */
+    private fun failed(
+        request: String,
+        files: Int,
+        why: String,
+        reply: ModelReply?,
+    ) {
+        audit?.append(
+            AuditRecord(
+                by = client.by,
+                request = request,
+                tool = TOOL,
+                decision = FAILED,
+                model = client.model,
+                files = files,
+                error = why,
+                responseSha256 = reply?.let { keepReply(request, it) },
+                stopReason = reply?.stopReason,
+                inputTokens = reply?.inputTokens,
+                outputTokens = reply?.outputTokens,
+            ),
+        )
+        onFailure("no answer for $files file(s): $why")
+    }
+
+    /** The list of answers in [reply], or why there is none. */
+    private fun answersIn(reply: ModelReply): JsonArray {
+        if (reply.stopReason == ModelReply.REFUSAL) throw NoAnswer("no answer (refused)")
+        val json =
+            reply.json() ?: throw NoAnswer(
+                if (reply.stopReason ==
+                    ModelReply.MAX_TOKENS
+                ) {
+                    "an answer cut off at the token limit"
+                } else {
+                    "an answer that is not JSON"
+                },
+            )
+        return json["answers"] as? JsonArray ?: throw NoAnswer("an answer without a list of answers")
+    }
+
+    /**
+     * Keeps [reply] beside what [request] sent, in `.chiro/sent/`, for as long as `keep_sent`
+     * says, before the record names it. Returns its SHA-256 for the record, kept or not.
+     */
+    private fun keepReply(
+        request: String,
+        reply: ModelReply,
+    ): String {
+        if (client.keepSent > 0) audit?.keepReply(request, reply.text)
+        return sha256(reply.text)
     }
 
     /** [answer] as the log keeps it: the codes of the classifier view, as the model said them. */

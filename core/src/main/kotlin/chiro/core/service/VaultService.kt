@@ -219,7 +219,7 @@ class VaultService(
             // Pictures of files that are gone or changed.
             val thumbs = Thumbnails.prune(cacheDir.resolve("thumbs"), scanned.hashes.values.toSet())
             if (thumbs > 0) logger.log(System.Logger.Level.INFO, "removed $thumbs cached picture(s) no document needs")
-            // What the cloud classifier's calls sent, kept for `keep_sent` days.
+            // What the cloud classifier's calls sent and got back, kept for `keep_sent` days.
             val days = ClassifierClient.of(scanned)?.keepSent ?: AuditLog.KEEP_SENT_DAYS
             val sent = AuditLog.pruneSent(cacheDir.resolve(AuditLog.SENT), days, clock.instant())
             if (sent >
@@ -227,7 +227,7 @@ class VaultService(
             ) {
                 logger.log(
                     System.Logger.Level.INFO,
-                    "removed $sent text(s) the classifier sent over $days days ago",
+                    "removed $sent text(s) the classifier sent or got back over $days days ago",
                 )
             }
             runCatching { fullScanFile.writeText(clock.instant().toString()) }

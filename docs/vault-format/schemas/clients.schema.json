@@ -24,7 +24,7 @@
           "active": { "type": "boolean" },
           "excerpt": { "type": "boolean" },
           "redact": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-          "keep_sent": { "type": "integer", "minimum": 0, "description": "Days .chiro/sent/ keeps what each cloud classifier call sent; 0 keeps nothing." },
+          "keep_sent": { "type": "integer", "minimum": 0, "description": "Days .chiro/sent/ keeps what each cloud classifier call sent and what came back; 0 keeps nothing." },
           "created": { "type": "string", "format": "date-time" },
           "revoked": { "type": "string", "format": "date-time" }
         },
