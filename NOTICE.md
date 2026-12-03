@@ -68,3 +68,12 @@ its model folder; chiro asks Ollama to pull its embedding model. Their own terms
 Some other GLiNER models (for example `urchade/gliner_multi`, v1) are licensed for non-commercial
 use only (CC BY-NC 4.0). If you change `pii/conf/gliner.yaml` to another model, check its licence.
 `CHIRO_EMBED_MODEL` picks another embedding model in Ollama, under that model's terms.
+
+## Johnny.Decimal
+
+chiro files documents in the [Johnny.Decimal](https://johnnydecimal.com) system. Its author licenses
+the system for anyone to use for any purpose, commercial use included
+([licence](https://johnnydecimal.com/licence)). chiro implements it in its own code and words: its
+starter folder structure is chiro's own, not taken from Johnny.Decimal's published systems.
+Johnny.Decimal is a trademark of Coruscade Pty Ltd. chiro is not affiliated with Johnny.Decimal or
+endorsed by it.

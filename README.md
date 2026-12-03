@@ -153,3 +153,7 @@ Copyright © 2026 verbindolai. chiro is free software under the [GNU Affero Gene
 others, you must offer them its source. Contributions are accepted under a contributor licence
 agreement, see [CONTRIBUTING.md](CONTRIBUTING.md). Third-party components and their licences are
 listed in [NOTICE.md](NOTICE.md).
+
+Johnny.Decimal is a trademark of Coruscade Pty Ltd. chiro is an independent project that works with
+the [Johnny.Decimal](https://johnnydecimal.com) system. It is not affiliated with Johnny.Decimal or
+endorsed by it.
