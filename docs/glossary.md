@@ -11,6 +11,9 @@ a new text, take its words from this table. Names in code (types, functions, com
 | The running server | **chiro**, **this chiro** | instance |
 | The person who runs it | **owner**; **the user** in texts for AI clients | admin, the archive's owner |
 | Something that connects to chiro's MCP gateway | **AI client** at first mention, then **client** | gateway client, API client |
+| An API with models that chiro calls itself | **AI provider** at first mention, then **provider** | backend, vendor, model server |
+| A model at a provider that the owner asks in the web app | **chat** (the client and the page); its questions and answers are a **conversation** | assistant, bot, session, thread |
+| Whether a provider's models run on the owner's machines | its **trust**: **local** or **cloud** | on-prem, remote |
 | How far a client or a mirror sees | **tier limit** (noun); "sees up to Ask" (sentence) | served up to |
 | The rule book in `policies.yaml` | **policies** (the file and the page); **rule** for one entry under `rules:` | rules, for the whole |
 | A proposed set of changes | **plan**; it is **reviewed**, then **applied** or **rejected** | approved, accepted |

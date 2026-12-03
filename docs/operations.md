@@ -249,7 +249,10 @@ and a trust:
 
 - **Address.** For an OpenAI-compatible API, up to and including its version:
   `https://openrouter.ai/api/v1`, or `http://ollama:11434/v1` for the `ollama` companion. chiro only
-  ever calls the addresses you enter here, and follows no redirect from them.
+  ever calls the addresses you enter here, and follows no redirect from them. The companion holds
+  only the model for search until you pull another into it
+  (`docker compose exec ollama ollama pull <model>`), and its memory (`CHIRO_OLLAMA_MEMORY`, 2 GB)
+  is sized for that one: a model you ask needs more.
 - **Key.** Never entered in the web app: provider `<id>` reads `CHIRO_AI_<ID>_KEY` from chiro's
   environment (`.env`, then `docker compose up -d`), or its `_FILE`. The page shows whether it is
   set, never the key. A server that asks for no key gets none.
@@ -273,7 +276,8 @@ yours, a document in quarantine stays out, and a change is a plan you approve. A
 token: nothing connects with it. It is as local as its provider, and never more.
 
 - **Asking.** Add a chat under Clients (a name, one of your AI providers, a model), then ask on
-  the Chat page, on a phone too. An answer shows what the model asked chiro for and, under it, the
+  the Chat page, on a phone too. The model has to support tool calls: chiro's tools are its only
+  way to the archive. An answer shows what the model asked chiro for and, under it, the
   documents chiro gave it the text of: from the gate's own record, not from the model's words. An
   answer can be stopped; what had come in by then stays.
 - **Deciding in the conversation.** When the model asks for a document that needs your approval,

@@ -195,12 +195,13 @@ it came in without a place, and counts how often chiro would put it back (reads 
 chiro import /path/to/old /path/to/vault --eval
 ```
 
-Optionally, Claude Haiku reviews these suggestions, on the classifier view only:
+Optionally a model reviews these suggestions (Claude Haiku at Anthropic's API, unless its entry
+in Clients names another provider and model), on the classifier view only:
 the folder tree without what is sealed, example file names, and per file its name
 and about 300 characters of redacted text; a file the rules place in a sealed folder never
 goes out. It is off until you set `active: true` in its entry in `clients.yaml` and give the
-server an `ANTHROPIC_API_KEY` ([operations.md](operations.md)). `--no-cloud` keeps one
-run local; `--eval` then also shows what the classifier adds.
+server its provider's key, `ANTHROPIC_API_KEY` for Anthropic ([operations.md](operations.md)).
+`--no-cloud` keeps one run local; `--eval` then also shows what the classifier adds.
 
 Each file gets the canonical name (`YYYY-MM-DD Correspondent - Title.pdf`), from the date and
 title in its old name, else from its text, which for a scan or a photo is its OCR (see OCR

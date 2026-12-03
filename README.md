@@ -23,7 +23,8 @@ one gate that limits what it sees and turns every change it wants into a plan yo
   [vault format](docs/vault-format.md) is documented, with JSON Schemas.
 - **An inbox that files.** Scans, uploads, phone photos and files dropped into a synced folder land
   in the inbox, get OCR'd (German and English), and come with a suggestion of where they belong,
-  learned from what you filed before. Optionally Claude reviews the suggestions, on redacted text.
+  learned from what you filed before. Optionally a model reviews the suggestions, on redacted
+  text: Claude, or one at a provider you choose.
 - **Search** by words and, with [Ollama](https://ollama.com), by meaning.
 - **A web app** for one owner, signed in with passkeys, installable on a phone.
 - **An AI gateway (MCP)** for Claude Desktop, Claude Code or a local agent. Each client has a tier
@@ -31,6 +32,10 @@ one gate that limits what it sees and turns every change it wants into a plan yo
   Ask ones only after you approve on your phone, and Sealed ones never. Clients only read; what
   they want to change becomes a plan. One you allow can drop a text or a file into the inbox for
   you to file.
+- **A chat in the web app.** Ask a model about your archive: Claude at Anthropic's API, any
+  OpenAI-compatible provider, or a model on your own machines. It is a client like the others: it
+  searches and reads through the same gate, within its tier limit, and what it asks to read or
+  wants to change you decide right in the conversation.
 - **Plans for every change.** Filing, renaming, OCR, a client's or a device's edits: each change is
   a plan you review, applied all or nothing, journalled and undoable.
 - **Backups and mirrors.** Nightly [restic](https://restic.net) backups to a disk, a server or a
@@ -73,9 +78,11 @@ client up for it. The gate sits between the vault and everything else: every req
 client and its token, is checked against that client's tier limit and the folder's tier, and is
 written to an audit log in the vault. Cloud AI clients never see more than their tier allows, and
 Redacted text is checked by two detectors (your own list of known secrets, and Presidio with
-GLiNER in a separate service) before it goes out. Changes from clients and devices never apply
-themselves. The web app has no passwords, only passkeys, and the setup link that makes the first
-one works once. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+GLiNER in a separate service) before it goes out. The models chiro calls itself, the classifier
+and a chat, are clients behind the same gate, and their keys come only from the server's
+environment. Changes from clients and devices never apply themselves. The web app has no
+passwords, only passkeys, and the setup link that makes the first one works once. To report a
+vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Quick start
 
@@ -99,7 +106,8 @@ redaction for cloud clients and pushes to your phone are companions you switch o
 
 - [Installing chiro](docs/install.md): Docker Compose, https, the first setup, backups, the
   optional services.
-- [Running chiro](docs/operations.md): passkeys, AI clients, approvals, OCR, restores, mirrors.
+- [Running chiro](docs/operations.md): passkeys, AI clients, AI providers and chats, approvals,
+  OCR, restores, mirrors.
 - [Configuration](docs/configuration.md): every setting and where chiro keeps its files.
 - [The chiro command](docs/cli.md): the admin CLI, OCR, hidden text, importing an existing folder.
 - [The vault format](docs/vault-format.md): folders, notes files, tiers, and the
