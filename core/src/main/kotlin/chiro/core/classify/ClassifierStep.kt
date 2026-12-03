@@ -19,8 +19,8 @@ import chiro.core.vault.NotesMeta
  *
  * Beside the folder, the classifier may add: its tags join the rules', its title takes the
  * rules' place, and its type and correspondent do where the rules in `policies.yaml` give the
- * document no looser tier and no shorter hold for it, wherever it is filed. Otherwise the rules'
- * stay, and the classifier's is kept beside them for the owner to choose.
+ * document no looser tier and no shorter hold for it, in any folder it may be filed in. Otherwise
+ * the rules' stay, and the classifier's is kept beside them for the owner to choose.
  */
 class ClassifierStep(
     val classifier: CloudClassifier,
@@ -167,11 +167,11 @@ class ClassifierStep(
 
     /**
      * [s] with the classifier's [fields]. Its tags join the rules', and its title takes the rules'
-     * place. Its type and correspondent take the rules' place only together with what the rules in
-     * `policies.yaml` give the document: no looser tier and no shorter hold than with the rules'
-     * values and all the tags, wherever it is filed; else the rules' stay. A correspondent the vault
-     * knows ([known]) stays against one it does not. What the classifier said, and the rules' values it
-     * replaced, go along for the inbox to show.
+     * place. Its type and correspondent take the rules' place only where the rules in
+     * `policies.yaml` give the document no looser tier and no shorter hold with them than with the
+     * rules' values and all the tags, in any folder it may be filed in; else the rules' stay. A
+     * correspondent the vault knows ([known]) stays against one it does not. What the classifier
+     * said, and the rules' values it replaced, go along for the inbox to show.
      */
     internal fun merge(
         s: FilingSuggestion,
@@ -194,10 +194,9 @@ class ClassifierStep(
             } else {
                 fields.correspondent ?: s.correspondent
             }
-        val rules = effect(tags, s.type, s.correspondent)
         val (kept, keptCorrespondent) =
             listOf(type to correspondent, type to s.correspondent, s.type to correspondent)
-                .firstOrNull { (t, c) -> effect(tags, t, c).atLeast(rules) }
+                .firstOrNull { (t, c) -> policies?.givesAtLeast(tags, t, c, s.type, s.correspondent) ?: true }
                 ?: (s.type to s.correspondent)
         return s.copy(
             title = title,
@@ -214,11 +213,4 @@ class ClassifierStep(
                 ).takeUnless { it.isEmpty },
         )
     }
-
-    /** What the rules give a document with this metadata; nothing without policies.yaml. */
-    private fun effect(
-        tags: List<String>,
-        type: String?,
-        correspondent: String?,
-    ): Policies.RuleEffect = policies?.ruleEffect(tags, type, correspondent) ?: Policies.RuleEffect(-1, -1)
 }
