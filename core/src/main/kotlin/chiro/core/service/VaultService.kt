@@ -928,7 +928,20 @@ class VaultService(
     private fun scan(full: Boolean = false): VaultSnapshot {
         scanMark = noticed.get()
         scans++
-        return VaultScanner(vault, verifyHashes = true, cache = fingerprints, trustCache = !full, notes = notes).scan()
+        val scanned =
+            VaultScanner(
+                vault,
+                verifyHashes = true,
+                cache = fingerprints,
+                trustCache = !full,
+                notes = notes,
+            ).scan()
+        // [locked] looked before the scan. Files that came into an empty folder since are in the
+        // scan, and nothing of it may be written there: no fingerprints, no state, no index. Asked
+        // again after it, a file that comes later was not scanned, as if it came after this sync.
+        NotAVault.of(vault)?.let { throw it }
+        fingerprints.save(scanned.hashes.keys)
+        return scanned
     }
 
     /** `search_model`, read on every sync so a change applies without a restart; the server only. */
