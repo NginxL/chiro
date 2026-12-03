@@ -5,12 +5,14 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.exists
 import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VaultScannerTest {
@@ -83,14 +85,22 @@ class VaultScannerTest {
         file("10-19 Finanzen/11 Konto/11.01 Girokonto/bill.pdf", content)
         file("10-19 Finanzen/11 Konto/11.01 Girokonto/bill.pdf.md", notes("bill.pdf", content))
         val fingerprints = root.resolve(".chiro/fingerprints.json")
+
+        fun scan() =
+            FingerprintCache(fingerprints).let { cache ->
+                VaultScanner(root, cache = cache).scan().also { cache.save(it.hashes.keys) }
+            }
+        // The scan only reads the cache; whoever scans saves it, once it may write.
         VaultScanner(root, cache = FingerprintCache(fingerprints)).scan()
+        assertFalse(fingerprints.exists())
+        scan()
         val written = fingerprints.getLastModifiedTime()
         Files.setLastModifiedTime(fingerprints, FileTime.fromMillis(written.toMillis() - 60_000))
         val before = fingerprints.getLastModifiedTime()
-        VaultScanner(root, cache = FingerprintCache(fingerprints)).scan()
+        scan()
         assertEquals(before, fingerprints.getLastModifiedTime(), "nothing changed, nothing written")
         file("10-19 Finanzen/11 Konto/11.01 Girokonto/other.pdf", "%PDF-1.4 other")
-        VaultScanner(root, cache = FingerprintCache(fingerprints)).scan()
+        scan()
         assertTrue(fingerprints.getLastModifiedTime() > before)
     }
 

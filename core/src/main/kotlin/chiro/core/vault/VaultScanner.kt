@@ -71,7 +71,10 @@ data class OrphanNotes(
 class VaultScanner(
     private val root: Path,
     private val verifyHashes: Boolean = true,
-    /** Where hashes are remembered between scans; null keeps nothing. */
+    /**
+     * Where hashes are remembered between scans; null keeps nothing. The scan only reads it: the
+     * caller saves it ([FingerprintCache.save] with the snapshot's hashes) once it may write.
+     */
     private val cache: FingerprintCache? = null,
     /** Reuse a cached hash when size and modification time are unchanged; false re-hashes every file. */
     private val trustCache: Boolean = true,
@@ -223,7 +226,6 @@ class VaultScanner(
 
         reportOrphans(orphans, unpaired, hashes)
         reportDuplicates(documents, hashes)
-        cache?.save(hashes.keys)
         notes?.retain(attributes.keys.filterTo(HashSet()) { it.endsWith(".md") })
         return VaultSnapshot(
             root,

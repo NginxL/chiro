@@ -7,6 +7,8 @@ import chiro.core.vault.VaultScanner
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.CyclicBarrier
+import kotlin.concurrent.thread
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
@@ -15,6 +17,7 @@ import kotlin.io.path.getLastModifiedTime
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeText
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -151,6 +154,41 @@ class VaultFolderTest {
         val before = tree(folder)
         assertFailsWith<NotAVault> { service.sync() }
         assertEquals(before, tree(folder))
+    }
+
+    /**
+     * The server's first sync runs on a thread of its own while files may come into the empty
+     * folder. Whenever they come, during the sync too, it writes nothing of them: no fingerprints,
+     * no state, no index. A race, so it runs many times, the file coming at another moment each time.
+     */
+    @Test
+    fun `a sync that runs while files come into an empty folder writes nothing of them`() {
+        val random = Random(1)
+        repeat(40) { run ->
+            val folder = parent.resolve("race-$run").createDirectories()
+            val service = VaultService(folder).also { it.sync() }
+            val before = tree(folder)
+            val start = CyclicBarrier(2)
+            var failure: Throwable? = null
+            val sync =
+                thread {
+                    start.await()
+                    try {
+                        service.sync()
+                    } catch (_: NotAVault) {
+                        // The file came before the sync looked: refused, as it should be.
+                    } catch (e: Throwable) {
+                        failure = e
+                    }
+                }
+            start.await()
+            val at = System.nanoTime() + random.nextLong(500_000)
+            while (System.nanoTime() < at) Thread.onSpinWait()
+            folder.resolve("letter.txt").writeText("Dear Sir or Madam")
+            sync.join()
+            failure?.let { throw it }
+            assertEquals(before, tree(folder) - "letter.txt", "run $run")
+        }
     }
 
     @Test
