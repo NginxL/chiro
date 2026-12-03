@@ -24,6 +24,7 @@ import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
@@ -104,8 +105,9 @@ private val LUCENE_VECTORS: Logger = Logger.getLogger("org.apache.lucene.interna
 class Init : CliktCommand(name = "init") {
     override fun help(context: Context) =
         "Create a new, empty vault from the starter structure.\n\n" +
-            "The vault gets the starter structure's areas, categories and ID folders with their folder notes, " +
-            "and chiro's policies, clients and mirrors files in 00-09."
+            "The vault gets the starter structure's areas and categories with their folder notes, and chiro's " +
+            "policies, clients and mirrors files in 00-09. --use, --form, --staff and --country choose its " +
+            "folders, as the setup page asks; --dry-run shows them and creates nothing."
 
     private val vault by argument(
         "VAULT",
@@ -119,8 +121,17 @@ class Init : CliktCommand(name = "init") {
         "--from",
         help = "Take areas, categories and ID folders from an existing Johnny.Decimal folder (folders only)",
     ).path(mustExist = true, canBeFile = false)
+    private val dryRun by option("--dry-run", help = "Show the folders and rules; create nothing").flag()
+    private val starter by StarterAnswers()
 
     override fun run() {
+        if (from != null && starter.answers.isNotEmpty()) {
+            throw CliktError(
+                "--use, --form, --staff and --country choose the starter structure's folders; with --from they " +
+                    "come from that folder.",
+                statusCode = 2,
+            )
+        }
         when (VaultFolder.of(vault)) {
             VaultFolder.BLANK -> {}
             VaultFolder.VAULT -> throw CliktError(
@@ -135,9 +146,19 @@ class Init : CliktCommand(name = "init") {
                     statusCode = 2,
                 )
         }
+        val scheme =
+            try {
+                StarterScheme.bundled(lang ?: Cli.defaultLang(), starter.answers)
+            } catch (e: IllegalArgumentException) {
+                throw CliktError(e.message, statusCode = 2)
+            }
+        if (dryRun) {
+            show(scheme)
+            return
+        }
         val result =
             try {
-                VaultInitializer(StarterScheme.bundled(lang ?: Cli.defaultLang())).let { init ->
+                VaultInitializer(scheme).let { init ->
                     from?.let { init.initFrom(vault, it) }
                         ?: init.init(vault)
                 }
@@ -148,10 +169,41 @@ class Init : CliktCommand(name = "init") {
             "Created a vault in $vault: ${result.folders} folders with their folder notes, and chiro's policies, " +
                 "clients and mirrors files.",
         )
+        if (from == null) {
+            echo("Its starter structure is the one for ${StarterAnswers.describe(scheme)}.")
+        }
         echo("Next: start the server with this folder as its vault, then run")
         echo("    chiro passkeys enroll $vault --name <this device>")
         echo("for the link that signs your browser in.")
     }
+
+    /** The folders and rules [scheme] would create, without creating them. */
+    private fun show(scheme: StarterScheme) {
+        if (from != null) {
+            echo("Would create a vault in $vault with the folders of $from, the System area and these rules.")
+        } else {
+            val categories = scheme.areas.sumOf { it.categories.size }
+            echo(
+                "Would create a vault in $vault for ${StarterAnswers.describe(scheme)}: " +
+                    "${plural(scheme.areas.size, "area")}, ${plural(categories, "category", "categories")}.",
+            )
+            for (area in scheme.areas) {
+                echo(area.folder.dir + tier(area.folder.tier))
+                for (category in area.categories) {
+                    // chiro's own folder is Sealed in every new vault.
+                    val sealed = area.folder.number == "00-09" && category.number == "01"
+                    echo("  ${category.dir}${tier(if (sealed) "sealed" else category.tier)}")
+                }
+            }
+        }
+        if (scheme.rules.isNotEmpty()) echo("Rules in policies.yaml:")
+        for (rule in scheme.rules) {
+            val kept = rule.holdYears?.let { ", kept for ${plural(it, "year")}" } ?: ""
+            echo("  ${rule.name}${tier(rule.tier)}$kept")
+        }
+    }
+
+    private fun tier(tier: String?) = tier?.let { " (${it.replaceFirstChar(Char::uppercase)})" } ?: ""
 }
 
 class DoctorCommand : CliktCommand(name = "doctor") {

@@ -8,6 +8,7 @@ passkey and the vault in the browser.
 
 ```bash
 chiro init /path/to/new-vault --lang de     # empty vault from the starter structure
+chiro init /path/to/new-vault --use private,business --form vat --country at --dry-run   # its folders for these answers
 chiro doctor sample-vault                    # check against the vault format; exit 1 on problems
 chiro tiers sample-vault --tier ask --why    # effective tiers and where they come from
 chiro reindex sample-vault                   # rebuild the search index in .chiro/ (a cache)
@@ -34,6 +35,13 @@ trace. The exit code is 0 when the command did its work, 1 when the check found 
 change was refused or failed, and 2 for wrong usage (an unknown option, a missing argument, an
 id that matches nothing). A new vault's folder names follow the system's language: German on a
 German system, English everywhere else; `--lang` picks one.
+
+`chiro init` asks nothing, but takes the answers the setup page asks for as options: `--use` says
+what the vault is for (`private`, `employee`, `kids`, `study`, `business`, comma-separated; default
+`private,employee`), `--form` what kind of business (`small` without VAT, `vat`, `company`), `--staff`
+that it has employees, and `--country` (`de`, `at`, `ch`, `other`; default `de`) names a few folders
+and sets how long business records are kept. `--dry-run` lists the folders and rules they give and
+creates nothing. chiro keeps the answers nowhere.
 
 Every command that takes a `VAULT` refuses a folder that holds files but no vault (exit 2), except
 `chiro doctor`, which checks it and writes nothing. `chiro init` makes a vault in an empty folder;
