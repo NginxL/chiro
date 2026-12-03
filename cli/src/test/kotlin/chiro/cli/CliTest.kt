@@ -251,6 +251,63 @@ class CliTest {
     }
 
     @Test
+    fun `init takes the setup's answers, and says which it used`() {
+        val vault = temp.resolve("business")
+        val args = listOf("--use", "private,business", "--form", "vat", "--staff", "--country", "at")
+        val made = chiro().test(listOf("init", vault.toString(), "--lang", "en") + args)
+        assertEquals(0, made.statusCode, made.output)
+        assertContains(made.stdout, "the one for --use private,business --form vat --staff --country at.")
+        assertTrue(vault.resolve("30-39 Business/39 Staff").isDirectory())
+        assertTrue(vault.resolve("50-59 Home/54 ORF fee").isDirectory())
+        assertFalse(vault.resolve("20-29 Work").exists())
+        val policies = vault.resolve("00-09 System/01 Chiro/policies.yaml").readText()
+        assertContains(policies, "Business records, 7 years from year end")
+        assertContains(policies, "hold_years: 8")
+        assertEquals(0, chiro().test(listOf("doctor", vault.toString(), "--no-pdfs")).statusCode)
+
+        // Without answers it is private papers and a job, and it says so.
+        val plain = chiro().test(listOf("init", temp.resolve("plain").toString(), "--lang", "de"))
+        assertContains(plain.stdout, "the one for --use private,employee --country de.")
+    }
+
+    @Test
+    fun `init --dry-run shows the folders and rules and creates nothing`() {
+        val vault = temp.resolve("dry")
+        val dry =
+            chiro().test(listOf("init", vault.toString(), "--dry-run", "--lang", "de", "--use", "private, kids"))
+        assertEquals(0, dry.statusCode, dry.output)
+        assertContains(dry.stdout, "Would create a vault in $vault for --use private,kids --country de: 8 areas")
+        assertContains(dry.stdout, "\n  67 Familienleistungen\n")
+        assertContains(dry.stdout, "\n  01 Chiro (Sealed)\n")
+        assertContains(dry.stdout, "Rules in policies.yaml:\n  Steuerunterlagen, 10 Jahre (Ask), kept for 10 years\n")
+        assertFalse("20-29" in dry.stdout)
+        assertFalse(vault.exists())
+    }
+
+    @Test
+    fun `init refuses answers the starter structure does not take`() {
+        val vault = temp.resolve("wrong").toString()
+        val pets = chiro().test(listOf("init", vault, "--use", "private,pets"))
+        assertEquals(2, pets.statusCode)
+        assertContains(pets.output, "pets")
+        assertEquals(2, run(chiro(), listOf("init", vault, "--country", "fr")))
+        val from = temp.resolve("old").also { it.resolve("10-19 Finanzen/11 Bank").createDirectories() }
+        val both = chiro().test(listOf("init", vault, "--from", from.toString(), "--use", "business"))
+        assertEquals(2, both.statusCode)
+        assertContains(both.output, "with --from")
+        assertFalse(temp.resolve("wrong").exists())
+
+        // The options name the answers the scheme takes.
+        val questions =
+            chiro.core.init.StarterScheme
+                .bundled("en")
+                .questions
+                .associate { it.id to it.options }
+        assertEquals(questions["form"], StarterAnswers.FORMS.toList())
+        assertEquals(questions["country"], StarterAnswers.COUNTRIES.toList())
+    }
+
+    @Test
     fun `doctor points at ID folders pinned at the default tier below an Open category`() {
         val vault = copyOfSampleVault("pinned")
         val id = "50-59 Zuhause/55 Geräte & Garantien/55.01 Waschmaschine Klarwasch WM 8000"
