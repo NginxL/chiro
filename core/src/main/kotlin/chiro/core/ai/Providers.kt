@@ -2,14 +2,17 @@ package chiro.core.ai
 
 import chiro.core.classify.AnthropicModel
 import chiro.core.classify.ClassifierModel
+import chiro.core.classify.ModelReply
 import chiro.core.config.Environment
+import kotlinx.serialization.json.JsonObject
+import java.time.YearMonth
 
 /**
  * A call to a provider that brought nothing back. [reason] is short and safe to log and to show:
  * an HTTP status or the kind of network error, never the provider's own message, which may quote
  * what was sent.
  */
-class ModelCallFailed(
+open class ModelCallFailed(
     val reason: String,
     /** The HTTP status, when the provider answered with one. */
     val status: Int? = null,
@@ -36,11 +39,42 @@ data class ProviderKey(
 class Providers(
     private val settings: () -> AiSettings = { AiSettings() },
     private val env: () -> Environment = { Environment.current },
+    /** Where the tokens of every call are counted; without it nothing is counted and no budget holds. */
+    private val usage: AiUsage? = null,
 ) {
-    /** Every provider, the built-in one first. A setting that takes its id is ignored. */
-    fun all(): List<Provider> = listOf(Provider.BUILT_IN) + settings().providers.filterNot { it.builtIn }
+    /**
+     * Every provider, the built-in one first. A setting with its id gives it a monthly budget and
+     * prices and nothing else: what it is stays as chiro has it.
+     */
+    fun all(): List<Provider> {
+        val set = settings().providers
+        val own = set.firstOrNull { it.builtIn }
+        val builtIn =
+            Provider.BUILT_IN.copy(
+                budgetTokens = own?.budgetTokens,
+                inputPrice = own?.inputPrice,
+                outputPrice = own?.outputPrice,
+            )
+        return listOf(builtIn) + set.filterNot { it.builtIn }
+    }
 
     fun find(id: String): Provider? = all().firstOrNull { it.id == id }
+
+    /** [provider]'s month so far: the tokens chiro's calls to it used, against its budget if it has one. */
+    fun spent(provider: Provider): Spent {
+        val month = usage?.month() ?: YearMonth.now()
+        return Spent(provider, usage?.of(provider.id, month) ?: MonthUsage(), month.plusMonths(1).atDay(1))
+    }
+
+    /** [provider]'s month when its budget is used up, so no call to it starts; null while calls may start. */
+    fun exhausted(provider: Provider): Spent? =
+        if (provider.budgetTokens ==
+            null
+        ) {
+            null
+        } else {
+            spent(provider).takeIf { it.exhausted }
+        }
 
     /** Where [provider]'s key comes from. */
     fun key(provider: Provider): ProviderKey {
@@ -53,8 +87,14 @@ class Providers(
         )
     }
 
-    /** Why [provider] cannot be called now, as a sentence; null when it can. */
-    fun unusable(provider: Provider): String? {
+    /**
+     * Why no call to [provider] starts now, as the rest of a sentence; null when one can. Its key
+     * is missing or cannot be read, or its monthly budget is used up.
+     */
+    fun unusable(provider: Provider): String? = keyless(provider) ?: exhausted(provider)?.reason()
+
+    /** Why [provider] has no key to call it with, as the rest of a sentence; null when it has one or needs none. */
+    fun keyless(provider: Provider): String? {
         val key = key(provider)
         return when {
             key.problem != null -> key.problem
@@ -64,46 +104,107 @@ class Providers(
         }
     }
 
-    /** [model] at [provider], asked for JSON by a schema. Closing it frees its connections. */
+    /**
+     * [model] at [provider], asked for JSON by a schema. Closing it frees its connections. Every
+     * call counts toward the provider's month, and none starts once its budget is used up.
+     */
     fun classifierModel(
         provider: Provider,
         model: String,
     ): ClassifierModel {
         val e = env()
-        return when (provider.type) {
-            Provider.TYPE_ANTHROPIC ->
-                if (provider.builtIn) {
-                    AnthropicModel(model, e)
-                } else {
-                    AnthropicModel(model, e, baseUrl = provider.address, key = secret(provider, e))
-                }
-            else -> OpenAiModel(provider.address!!, secret(provider, e), model)
-        }
+        val inner =
+            when (provider.type) {
+                Provider.TYPE_ANTHROPIC ->
+                    if (provider.builtIn) {
+                        AnthropicModel(model, e)
+                    } else {
+                        AnthropicModel(model, e, baseUrl = provider.address, key = secret(provider, e))
+                    }
+                else -> OpenAiModel(provider.address!!, secret(provider, e), model)
+            }
+        return MeteredClassifier(inner, provider.id)
     }
 
-    /** [model] at [provider] for a chat with tools, answered as a stream. Closing it frees its connections. */
+    /**
+     * [model] at [provider] for a chat with tools, answered as a stream. Closing it frees its
+     * connections. Every call counts toward the provider's month, and none starts once its budget
+     * is used up.
+     */
     fun chatModel(
         provider: Provider,
         model: String,
     ): ChatModel {
         val e = env()
-        return when (provider.type) {
-            Provider.TYPE_ANTHROPIC ->
-                if (provider.builtIn) {
-                    AnthropicChat(model, e)
-                } else {
-                    AnthropicChat(model, e, baseUrl = provider.address, key = secret(provider, e))
-                }
-            else -> OpenAiChat(provider.address!!, secret(provider, e), model)
+        val inner =
+            when (provider.type) {
+                Provider.TYPE_ANTHROPIC ->
+                    if (provider.builtIn) {
+                        AnthropicChat(model, e)
+                    } else {
+                        AnthropicChat(model, e, baseUrl = provider.address, key = secret(provider, e))
+                    }
+                else -> OpenAiChat(provider.address!!, secret(provider, e), model)
+            }
+        return MeteredChat(inner, provider.id)
+    }
+
+    /** The provider [id] as it is set now, when its budget is used up: a budget raised meanwhile counts at once. */
+    private fun spentUp(id: String): Spent? = find(id)?.let { exhausted(it) }
+
+    private fun count(
+        id: String,
+        inputTokens: Long?,
+        outputTokens: Long?,
+    ) {
+        // A count that cannot be written must not lose the answer that was paid for.
+        runCatching { usage?.add(id, inputTokens, outputTokens) }
+    }
+
+    private inner class MeteredClassifier(
+        private val inner: ClassifierModel,
+        private val provider: String,
+    ) : ClassifierModel,
+        AutoCloseable {
+        override fun answer(
+            system: String,
+            user: String,
+            schema: JsonObject,
+        ): ModelReply {
+            spentUp(provider)?.let { throw BudgetReached(it) }
+            return inner.answer(system, user, schema).also { count(provider, it.inputTokens, it.outputTokens) }
         }
+
+        override fun close() {
+            (inner as? AutoCloseable)?.close()
+        }
+    }
+
+    private inner class MeteredChat(
+        private val inner: ChatModel,
+        private val provider: String,
+    ) : ChatModel {
+        override fun refusal(): String? = spentUp(provider)?.message()
+
+        override fun reply(
+            request: ChatRequest,
+            onText: (String) -> Unit,
+            stopped: () -> Boolean,
+        ): ChatReply {
+            spentUp(provider)?.let { throw BudgetReached(it) }
+            return inner.reply(request, onText, stopped).also { count(provider, it.inputTokens, it.outputTokens) }
+        }
+
+        override fun close() = inner.close()
     }
 
     /**
      * The models [provider] offers, asked from it now: a check that its address answers and its
-     * key is taken, which sends no document text. Throws [ModelCallFailed] with the reason.
+     * key is taken, which sends no document text and uses no tokens, so a used-up budget does not
+     * stop it. Throws [ModelCallFailed] with the reason.
      */
     fun models(provider: Provider): List<String> {
-        unusable(provider)?.let { throw ModelCallFailed(it) }
+        keyless(provider)?.let { throw ModelCallFailed(it) }
         val e = env()
         return when (provider.type) {
             Provider.TYPE_ANTHROPIC ->

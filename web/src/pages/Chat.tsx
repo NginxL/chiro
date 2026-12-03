@@ -6,6 +6,7 @@ import { useFlight, useLoad, useMedia } from '../hooks.ts'
 import { Icon, type IconName } from '../icons.tsx'
 import { Markdown } from '../markdown.tsx'
 import { navigate } from '../router.ts'
+import { estimate } from '../usage.ts'
 import type { ChatClientView, ChatEvent, ChatItemView, ChatView, ConversationRef, ConversationView, Done } from '../types.ts'
 import { ActionBar, ConfirmButton, ConfirmDialog, Empty, ErrorBox, Link, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
 
@@ -105,7 +106,7 @@ export default function Chats() {
         .map((c) => (
           <Notice kind="warn" key={c.id}>
             <span>
-              <strong>{c.name} cannot answer now.</strong> {c.problem} <Link to="/ai">AI providers</Link> says what is missing.
+              <strong>{c.name} cannot answer now.</strong> {c.problem} <WhereToFix chat={c} />
             </span>
           </Notice>
         ))}
@@ -119,6 +120,13 @@ export default function Chats() {
                 <span className="chat-row-meta">
                   {c.running && <span className="chat-answering">Answering… · </span>}
                   {c.clientName} · {relative(c.updated)}
+                  {(c.inputTokens ?? 0) + (c.outputTokens ?? 0) > 0 && (
+                    <>
+                      {' '}
+                      · {tokenCount(c.inputTokens ?? 0)} in, {tokenCount(c.outputTokens ?? 0)} out
+                      {typeof c.cost === 'number' && <> · {estimate(c.cost)}</>}
+                    </>
+                  )}
                 </span>
               </Link>
               <button
@@ -413,7 +421,7 @@ export function ChatThread({ id }: { id: string | null }) {
       {!conversation && closed && (
         <Notice kind="warn">
           <span>
-            <strong>{fresh?.name} cannot answer now.</strong> {closed} <Link to="/ai">AI providers</Link> says what is missing.
+            <strong>{fresh?.name} cannot answer now.</strong> {closed} {fresh && <WhereToFix chat={fresh} />}
           </span>
         </Notice>
       )}
@@ -431,15 +439,28 @@ export function ChatThread({ id }: { id: string | null }) {
         <p className="chat-usage muted">
           {tokenCount(conversation.inputTokens)} tokens in, {tokenCount(conversation.outputTokens)} out, in{' '}
           {count(conversation.calls, 'model call')}
+          {typeof conversation.cost === 'number' && (
+            <span title="From the prices you entered for its provider. What the provider bills may differ.">
+              {' '}
+              · {estimate(conversation.cost)}
+            </span>
+          )}
         </p>
       )}
       {closed && conversation && (
         <Notice kind="warn">
           <span>{closed}</span>
           <ActionBar>
-            <button type="button" onClick={() => navigate('/chat/new')}>
-              New chat
-            </button>
+            {conversation.chat?.budget ? (
+              // Next month, or with a higher budget, this conversation goes on: a new one would not help.
+              <button type="button" onClick={() => navigate('/ai')}>
+                AI providers
+              </button>
+            ) : (
+              <button type="button" onClick={() => navigate('/chat/new')}>
+                New chat
+              </button>
+            )}
           </ActionBar>
         </Notice>
       )}
@@ -458,6 +479,16 @@ export function ChatThread({ id }: { id: string | null }) {
         />
       )}
     </div>
+  )
+}
+
+/** Where what keeps a chat from answering is put right: a used-up budget names the page itself. */
+function WhereToFix({ chat }: { chat: ChatClientView }) {
+  if (chat.budget) return <Link to="/ai">Open AI providers</Link>
+  return (
+    <>
+      <Link to="/ai">AI providers</Link> says what is missing.
+    </>
   )
 }
 

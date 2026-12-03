@@ -134,9 +134,13 @@ class ChatTurns(
             chat to
                 when {
                     provider == null -> "its provider \"${chat.provider}\" is not set up"
-                    else -> providers.unusable(provider)
+                    else -> providers.keyless(provider) ?: providers.exhausted(provider)?.message()
                 }
         }
+
+    /** Whether [chat] cannot answer because its provider's monthly budget is used up, and nothing else is missing. */
+    fun spentUp(chat: ChatClient): Boolean =
+        providers.find(chat.provider)?.let { providers.keyless(it) == null && providers.exhausted(it) != null } ?: false
 
     /** The chat [id] ready to answer, or an [ApiException] that says why it cannot. */
     fun ready(id: String): ReadyChat {
@@ -155,9 +159,11 @@ class ChatTurns(
                     io.ktor.http.HttpStatusCode.Conflict,
                     "${chat.name} cannot answer: its provider \"${chat.provider}\" is not set up (AI providers).",
                 )
-        providers.unusable(provider)?.let {
+        providers.keyless(provider)?.let {
             throw ApiException(io.ktor.http.HttpStatusCode.Conflict, "${chat.name} cannot answer: $it.")
         }
+        // No new call starts once the month's budget is used up: said before a question is taken.
+        providers.exhausted(provider)?.let { throw ApiException(io.ktor.http.HttpStatusCode.Conflict, it.message()) }
         return ReadyChat(chat, provider, chat.effective(provider))
     }
 

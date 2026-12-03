@@ -238,6 +238,19 @@ and a trust:
   set, never the key. A server that asks for no key gets none.
 - **Trust.** `cloud`, unless you say `local` for a model on your own machines. chiro cannot check
   which it is; it warns when a local provider's address does not look like your own network.
+- **Monthly budget.** Optional, in tokens: what goes in and what comes out, of every call chiro
+  makes to the provider, the classifier's and the chats' together, in a calendar month of the
+  server's time zone. Once it is used up, no new call starts: a chat says so and on which day it
+  starts again, and the classifier leaves the rules' suggestions and says so once. A call that has
+  begun is not cut off, so a month can end a little above its budget. Raise the budget or take it
+  out, and calls go on at once. The page shows the month's tokens against the budget.
+- **Prices.** Optional, in US dollars for a million tokens going in and a million coming out, as
+  providers list them. chiro has no price list of its own: with yours it shows an estimate beside
+  the tokens ("≈ $0.02"). An estimate never stops a call, and what the provider bills may differ.
+
+Anthropic's API takes a budget and prices too, and nothing else. The counts are what a provider
+says each call used; a server that names no count adds none. They lie in `/data/ai-usage.json`,
+for the last twelve months.
 
 "Check it answers" asks the provider for its list of models. That sends the key and nothing else.
 
@@ -270,6 +283,9 @@ token: nothing connects with it. It is as local as its provider, and never more.
   them), and you can remove them sooner. What a conversation read was released for one provider
   and one trust: when its chat gets another provider, or its provider another trust, that
   conversation ends and a new one begins.
+- **What it used.** A conversation shows the tokens its calls used, and an estimate when its
+  provider has prices. A provider whose monthly budget is used up takes no new question until the
+  next month, or until you raise the budget; what was asked before stays readable.
 - **Trust.** A chat is as local as its provider. Set a provider back to `cloud` and its chats are
   cloud clients at once; make it `local` and chiro asks first, because its chats then get in clear
   what a cloud model gets redacted.

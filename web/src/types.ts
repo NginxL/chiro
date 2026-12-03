@@ -465,6 +465,21 @@ export type ProviderView = {
   usedBy: string[]
   /** Those of `usedBy` that are chats: they are as local as this provider. */
   chats: string[]
+  /** The tokens, in and out together, chiro's calls to it may use in a calendar month; none for no limit. */
+  budgetTokens?: number | null
+  /** What a million tokens cost, going in and coming out, as you entered it: for the estimate only. */
+  inputPrice?: number | null
+  outputPrice?: number | null
+  /** What chiro's calls to it used in this calendar month. */
+  inputTokens: number
+  outputTokens: number
+  calls: number
+  /** The month's tokens at its prices, as an estimate; none without prices. */
+  cost?: number | null
+  /** The first day of the next month, when the count starts again. */
+  resets: string
+  /** Why no call starts now: its budget is used up. */
+  exhausted?: string | null
 }
 
 export type AiView = { providers: ProviderView[]; editable: boolean }
@@ -486,6 +501,8 @@ export type ChatClientView = {
   proposes: boolean
   /** Why it cannot answer now, as a sentence. */
   problem?: string | null
+  /** That reason is its provider's monthly budget, which is used up. */
+  budget?: boolean
 }
 
 export type ConversationRef = {
@@ -496,6 +513,10 @@ export type ConversationRef = {
   created: string
   updated: string
   running?: boolean
+  /** The tokens its model calls used, and what they come to at its provider's prices, if it has any. */
+  inputTokens?: number
+  outputTokens?: number
+  cost?: number | null
 }
 
 export type ChatView = {
@@ -536,6 +557,8 @@ export type ConversationView = {
   inputTokens: number
   outputTokens: number
   calls: number
+  /** What its tokens come to at its provider's prices, as an estimate; none without prices. */
+  cost?: number | null
   running: boolean
   /** Its chat as it is now; none once that was removed. */
   chat?: ChatClientView | null

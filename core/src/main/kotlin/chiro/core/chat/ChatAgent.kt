@@ -112,6 +112,8 @@ class ChatAgent(
         var unsent = sent(system.takeIf { history.isEmpty() }, tools.takeIf { history.isEmpty() }, added)
         repeat(maxCalls) {
             if (stopped()) return ended(ChatItem.STOPPED, STOPPED_NOTE)
+            // A provider whose monthly budget is used up gets no call: nothing leaves, nothing is recorded as sent.
+            model.refusal()?.let { return ended(ChatItem.FAILED, it) }
             val request = Ulid.next(clock.instant())
             val log = audit() ?: return ended(ChatItem.FAILED, UNLOGGED_NOTE)
             try {
