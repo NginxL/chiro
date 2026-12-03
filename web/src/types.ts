@@ -471,6 +471,12 @@ export type ActivityEntry = {
   documents?: ClassifiedDoc[] | null
   /** Whether what it sent can be read: false once pruned; absent when nothing is kept for such a request. */
   kept?: boolean | null
+  /** A classifier call: whether what came back can be read: false once pruned; absent when the log names no reply. */
+  replyKept?: boolean | null
+  /** A classifier call that got a reply: why the model stopped, and the tokens the call used. */
+  stopReason?: string | null
+  inputTokens?: number | null
+  outputTokens?: number | null
 }
 
 /** A document a classifier call was about: what came back for it, and where it is now. */
@@ -487,8 +493,8 @@ export type ClassifiedDoc = {
   taken?: boolean | null
 }
 
-/** What a request sent, checked against the SHA-256 in the audit log. */
-export type SentText = {
+/** What a request sent, or what came back for a classifier call, checked against the SHA-256 in the audit log. */
+export type KeptText = {
   request: string
   check: 'verified' | 'mismatch' | 'gone'
   text?: string | null

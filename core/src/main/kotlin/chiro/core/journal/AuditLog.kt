@@ -72,6 +72,15 @@ data class AuditRecord(
     val bytes: Long? = null,
     /** For `classify`, decision `answered`: what came back, per document. */
     val answers: List<ClassifyAnswer>? = null,
+    /**
+     * For `classify`, decision `answered`, or `failed` when a reply came: the SHA-256 of the
+     * model's reply exactly as it came back, which `.chiro/sent/` keeps a while beside what was sent.
+     */
+    @SerialName("response_sha256") val responseSha256: String? = null,
+    /** For the same: why the model stopped (`end_turn`, `max_tokens`, `refusal`), and the tokens the call used. */
+    @SerialName("stop_reason") val stopReason: String? = null,
+    @SerialName("input_tokens") val inputTokens: Long? = null,
+    @SerialName("output_tokens") val outputTokens: Long? = null,
 )
 
 /**
@@ -95,8 +104,8 @@ data class ClassifyAnswer(
 
 /**
  * The audit log: append-only JSON Lines in `01 Chiro/audit/`, one file per UTC month. [sent] is
- * where the cloud classifier's calls keep what they sent for a while (`.chiro/sent/`);
- * without it, nothing is kept there.
+ * where the cloud classifier's calls keep what they sent and what came back for a while
+ * (`.chiro/sent/`); without it, nothing is kept there.
  */
 class AuditLog(
     private val dir: Path,
@@ -154,11 +163,28 @@ class AuditLog(
     fun keep(
         request: String,
         text: String,
+    ): Path? = keepIn(request, "$request.txt", text)
+
+    /**
+     * Keeps the model's reply to [request] exactly as it came back, beside what it sent, in
+     * `.chiro/sent/<request>.reply.txt`: kept and pruned as that is. Its SHA-256 is the
+     * `answered` or `failed` record's `response_sha256`. Written before the record.
+     */
+    @Synchronized
+    fun keepReply(
+        request: String,
+        text: String,
+    ): Path? = keepIn(request, "$request$REPLY", text)
+
+    private fun keepIn(
+        request: String,
+        name: String,
+        text: String,
     ): Path? {
         val dir = sent ?: return null
         require(Ulid.PATTERN.matches(request)) { "not a request id: $request" }
         CacheDir.ensure(dir.parent)
-        val file = dir.createDirectories().resolve("$request.txt")
+        val file = dir.createDirectories().resolve(name)
         Files.write(file, text.toByteArray(Charsets.UTF_8))
         return file
     }
@@ -195,6 +221,26 @@ class AuditLog(
 
     /** A cloud classifier call that sent something: its text was kept, at least for a while. */
     private fun keepsCopy(record: AuditRecord): Boolean = record.tool == CLASSIFY && record.releasedSha256 != null
+
+    /**
+     * What came back for [record], an `answered` or `failed` record, checked against its
+     * `response_sha256`. Null when no reply is recorded (none came, or the record is older than
+     * keeping them); [Kept.text] null when the reply is no longer kept.
+     */
+    fun reply(record: AuditRecord): Kept? {
+        val expected = record.responseSha256 ?: return null
+        val file = replyOf(record) ?: return Kept(null)
+        val bytes = Files.readAllBytes(file)
+        return Kept(String(bytes, Charsets.UTF_8), sha256(bytes) == expected)
+    }
+
+    /** Whether the reply [record] names lies on disk, without reading it; null when it names none. */
+    fun isReplyKept(record: AuditRecord): Boolean? = record.responseSha256?.let { replyOf(record) != null }
+
+    private fun replyOf(record: AuditRecord): Path? {
+        val request = record.request.takeIf { Ulid.PATTERN.matches(it) } ?: return null
+        return sent?.resolve("$request$REPLY")?.takeIf { it.exists() }
+    }
 
     /** A kept text and whether its SHA-256 is the one the log recorded; [text] null once pruned. */
     data class Kept(
@@ -236,14 +282,17 @@ class AuditLog(
         /** The folder in `.chiro/` that keeps what the classifier's calls sent. */
         const val SENT = "sent"
 
+        /** What a reply's file in `.chiro/sent/` ends in, after its request's id. */
+        const val REPLY = ".reply.txt"
+
         /** How many days `.chiro/sent/` keeps a text unless `clients.yaml` says otherwise. */
         const val KEEP_SENT_DAYS = 30
 
         private const val CLASSIFY = "classify"
 
         /**
-         * Removes texts in [dir] (`.chiro/sent/`) older than [days] days by when they were
-         * written; 0 removes them all. Returns how many went.
+         * Removes texts in [dir] (`.chiro/sent/`), what was sent and what came back alike, older
+         * than [days] days by when they were written; 0 removes them all. Returns how many went.
          */
         fun pruneSent(
             dir: Path,
