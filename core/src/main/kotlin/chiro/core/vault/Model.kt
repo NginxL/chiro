@@ -128,6 +128,13 @@ data class NotesMeta(
                 "tags",
                 "tier",
                 "by",
+                "classifier_type",
+                "classifier_title",
+                "classifier_correspondent",
+                "classifier_tags",
+                "rules_type",
+                "rules_title",
+                "rules_correspondent",
             ).map { SUGGESTED + it }
 
         const val TRASHED_AT = "trashed_at"

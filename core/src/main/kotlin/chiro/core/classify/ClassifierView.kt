@@ -1,5 +1,7 @@
 package chiro.core.classify
 
+import chiro.core.intake.Suggester
+import chiro.core.vault.Document
 import chiro.core.vault.Location
 
 /**
@@ -15,6 +17,8 @@ class ClassifierView(
     /** ID folder → file names it holds, best first; those beyond [perId] are not shown. */
     examples: Map<String, List<String>>,
     private val perId: Int = PER_ID,
+    /** The lists the classifier answers a document's type, tags and correspondent from; empty lists ask for none. */
+    val vocabulary: Vocabulary = Vocabulary.NONE,
 ) {
     private val areas: List<String>
     private val categories: List<String>
@@ -99,5 +103,71 @@ class ClassifierView(
 
         /** "10-19 X/12 Y" → "12"; "10-19 X/12 Y/12.03 Z" → "12.03". */
         fun code(path: String): String = path.substringAfterLast('/').substringBefore(' ')
+    }
+}
+
+/**
+ * The closed lists the classifier answers from besides folders: document types, tags and
+ * correspondents, each taken only from documents it may know of, outside Sealed. What the
+ * [Redactor] would change is neither sent nor accepted; the classifier drops it before a call.
+ */
+data class Vocabulary(
+    /** The types chiro's rules know, then the vault's own, most used first. */
+    val types: List<String>,
+    /** The vault's tags, most used first, at most [MAX_TAGS]. */
+    val tags: List<String>,
+    /** The vault's correspondents, most used first, at most [MAX_CORRESPONDENTS]. */
+    val correspondents: List<String>,
+) {
+    /** Only what [redact] leaves as it is: a tag or name holding personal data is not sent at all. */
+    fun unchangedBy(redact: (String) -> String): Vocabulary =
+        Vocabulary(
+            types.filter { redact(it) == it },
+            tags.filter { redact(it) == it },
+            correspondents.filter { redact(it) == it },
+        )
+
+    companion object {
+        val NONE = Vocabulary(emptyList(), emptyList(), emptyList())
+
+        /** Tags offered, the most used: about 1,000 tokens of prompt. */
+        const val MAX_TAGS = 200
+
+        /** Correspondents offered, the most used. */
+        const val MAX_CORRESPONDENTS = 200
+
+        /** Types offered beyond the known ones. */
+        const val MAX_TYPES = 100
+
+        /** Types that say nothing about a document. */
+        private val NO_TYPE = setOf("unknown")
+
+        /** The types the rules' keywords name: always offered, whatever the vault holds. */
+        val KNOWN_TYPES: List<String> = Suggester.TYPE_RULES.map { it.second }.distinct()
+
+        /**
+         * The lists from [documents], which must be only those the classifier may know of: the
+         * caller leaves out every document whose tier denies cloud clients.
+         */
+        fun of(documents: Collection<Document>): Vocabulary {
+            fun byUse(values: List<String>): List<String> =
+                values
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                    .map { it.key }
+            val vaultTypes =
+                byUse(
+                    documents.mapNotNull { it.meta.type },
+                ).filter { it !in KNOWN_TYPES && it !in NO_TYPE }
+            return Vocabulary(
+                types = KNOWN_TYPES + vaultTypes.take(MAX_TYPES),
+                tags = byUse(documents.flatMap { it.meta.tags }).take(MAX_TAGS),
+                correspondents = byUse(documents.mapNotNull { it.meta.correspondent }).take(MAX_CORRESPONDENTS),
+            )
+        }
     }
 }

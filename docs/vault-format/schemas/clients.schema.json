@@ -23,7 +23,7 @@
           "model": { "type": "string", "minLength": 1 },
           "provider": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 32, "description": "For the cloud classifier and a chat: the id of the server's AI provider that runs its model; Anthropic's API (anthropic) when missing. A provider's address is the server's setting and its key the server's environment: neither is ever in this file." },
           "active": { "type": "boolean" },
-          "excerpt": { "type": "boolean" },
+          "excerpt": { "type": "boolean", "description": "For the cloud classifier: send about 300 characters of each document's text, redacted, and ask for its title and correspondent too. On when missing." },
           "redact": { "type": "array", "items": { "type": "string", "minLength": 1 } },
           "keep_sent": { "type": "integer", "minimum": 0, "description": "Days .chiro/sent/ keeps what each call to the cloud classifier's or a chat's model sent and what came back; 0 keeps nothing." },
           "created": { "type": "string", "format": "date-time" },

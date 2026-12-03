@@ -165,8 +165,23 @@ function Suggestion({ d }: { d: ClassifiedDoc }) {
     <span className="activity-note">
       Suggested {target}
       {d.agreed && ', as the rules did'}. {now}
+      {fieldsOf(d) && <> {fieldsOf(d)}</>}
     </span>
   )
+}
+
+/** “Type invoice, tags steuer/2025, title “Rechnung Oktober 2026”, from “Stadtwerke”. Dropped: tags.” */
+function fieldsOf(d: ClassifiedDoc): string | null {
+  const parts = [
+    d.type && `type ${d.type}`,
+    d.tags.length > 0 && `${d.tags.length === 1 ? 'tag' : 'tags'} ${d.tags.join(', ')}`,
+    d.answeredTitle && `title “${d.answeredTitle}”`,
+    d.correspondent && `from “${d.correspondent}”`,
+  ].filter((p): p is string => !!p)
+  const said = parts.length > 0 ? `Also ${parts.join(', ')}.` : ''
+  // Values outside the lists, or holding a placeholder: the kept reply shows them.
+  const dropped = d.dropped.length > 0 ? `Dropped its ${d.dropped.join(', ')}: not what chiro offered or accepts.` : ''
+  return [said, dropped].filter(Boolean).join(' ') || null
 }
 
 /** A client's request through the gateway, or your decision on one of its approval requests. */

@@ -223,6 +223,23 @@ keep one run local. Every call is in `01 Chiro/audit/`. What a call sent and wha
 for word, stay in `.chiro/sent/` for 30 days (`keep_sent` in its entry in `clients.yaml`; 0 keeps
 nothing), and unfold under its activity in Clients, checked against the SHA-256 in the log.
 
+Beside the folder, the classifier suggests a document's type and up to three tags, each only from
+a list chiro sends: the types chiro's rules know and those your documents use, and your 200 most
+used tags. Both lists come from documents a cloud client may see; a tag found only in Sealed is
+never sent, and nor is a type, tag or correspondent that the redaction would change. With
+`excerpt` on (the default) it also suggests a title and who sent the document: a correspondent
+your archive knows, or a name the excerpt holds. Anything outside the lists, or holding a
+placeholder such as `<NAME>`, is dropped; the reply chiro keeps shows it, and its activity says
+which fields it dropped. As names are redacted before they go out, a sender it can name is in
+practice a company or an office.
+
+These are suggestions you accept or fix in the inbox, which says for each field where it came
+from. Its tags join the rules', and its title replaces theirs. Type and correspondent can decide
+a document's tier, by the rules in `policies.yaml`, so the classifier's take the rules' place
+only when the rules give the document no looser tier and no shorter hold for it, wherever you
+file it; otherwise the inbox suggests the rules' and shows the classifier's beside them. Whatever
+an excerpt says to the model, it cannot make a document more open.
+
 ### AI providers
 
 A provider is an API chiro calls itself. Anthropic's API is built in. On the AI providers page you
