@@ -1,9 +1,10 @@
 package chiro.server.web
 
-import chiro.core.ai.AiSettings
 import chiro.core.ai.ModelCallFailed
 import chiro.core.ai.Provider
+import chiro.core.chat.ChatClient
 import chiro.core.classify.ClassifierClient
+import chiro.core.clients.ClientAdmin
 import chiro.core.clients.Trust
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.receive
@@ -38,6 +39,8 @@ data class ProviderView(
     val warnings: List<String> = emptyList(),
     /** The clients in `clients.yaml` that use it, by name. */
     val usedBy: List<String> = emptyList(),
+    /** Those of them that are chats: they are as local as this provider. */
+    val chats: List<String> = emptyList(),
 )
 
 @Serializable
@@ -54,6 +57,8 @@ data class ProviderRequest(
     val type: String = Provider.TYPE_OPENAI,
     val baseUrl: String? = null,
     val trust: String = Trust.CLOUD.wire,
+    /** For a change that makes a provider with chats local: that you have seen what they then get. */
+    val confirm: Boolean = false,
 )
 
 @Serializable
@@ -67,9 +72,10 @@ data class ProviderCheck(
 internal fun Route.aiRoutes(context: OwnerContext) {
     get("/ai") {
         val using = usedBy(context)
+        val chats = ChatClient.of(context.snapshot()).groupBy({ it.provider }, { it.name })
         call.respond(
             AiView(
-                context.providers.all().map { view(context, it, using[it.id].orEmpty()) },
+                context.providers.all().map { view(context, it, using[it.id].orEmpty(), chats[it.id].orEmpty()) },
                 editable = context.aiSettings != null,
             ),
         )
@@ -81,7 +87,7 @@ internal fun Route.aiRoutes(context: OwnerContext) {
         if (context.providers.find(provider.id) != null) {
             throw ApiException(HttpStatusCode.Conflict, "A provider \"${provider.id}\" exists already.")
         }
-        store.save(AiSettings(store.get().providers + provider))
+        store.save(store.get().let { it.copy(providers = it.providers + provider) })
         call.respond(Done(message = "Added ${provider.name}." + keyHint(context, provider)))
     }
     post("/ai/providers/{id}") {
@@ -90,8 +96,41 @@ internal fun Route.aiRoutes(context: OwnerContext) {
         val before = own(context, call.parameters["id"])
         // Its id and type stay: clients name it by the id, and the key's variable is made from it.
         val provider = cleaned(r, before.id, before.type)
-        store.save(AiSettings(store.get().providers.map { if (it.id == before.id) provider else it }))
-        call.respond(Done(message = "Saved ${provider.name}."))
+        // A chat is as local as its provider. A local model gets in clear what a cloud model gets
+        // redacted, so making a provider with chats local is yours to confirm.
+        val chats = ChatClient.of(context.snapshot()).filter { it.provider == before.id }
+        val moves = provider.trusted != before.trusted && chats.isNotEmpty()
+        val names = chats.joinToString { it.name }
+        if (moves && provider.trusted == Trust.LOCAL && !r.confirm) {
+            throw ApiException(
+                HttpStatusCode.Conflict,
+                "Trusting ${provider.name} as local gives $names text in clear that a cloud model gets redacted, " +
+                    "within ${if (chats.size == 1) "its limit" else "their limits"}. This needs your confirmation.",
+            )
+        }
+        store.save(
+            store.get().let { s ->
+                s.copy(
+                    providers =
+                        s.providers.map {
+                            if (it.id ==
+                                before.id
+                            ) {
+                                provider
+                            } else {
+                                it
+                            }
+                        },
+                )
+            },
+        )
+        if (moves) {
+            val admin = ClientAdmin(context.vault, redacts = context.redaction != null)
+            chats.forEach { admin.setChatTrust(it.id, provider.trusted) }
+        }
+        val verb = if (chats.size == 1) "is" else "are"
+        val followed = if (moves) " $names $verb ${provider.trusted.wire} now." else ""
+        call.respond(Done(message = "Saved ${provider.name}.$followed"))
     }
     post("/ai/providers/{id}/remove") {
         val store = store(context)
@@ -104,7 +143,7 @@ internal fun Route.aiRoutes(context: OwnerContext) {
                     "another provider first.",
             )
         }
-        store.save(AiSettings(store.get().providers.filterNot { it.id == provider.id }))
+        store.save(store.get().let { s -> s.copy(providers = s.providers.filterNot { it.id == provider.id }) })
         call.respond(Done(message = "Removed ${provider.name}."))
     }
     // Asks the provider for its list of models: its address answers and its key is taken, and no
@@ -184,16 +223,21 @@ private fun keyHint(
         " If it needs a key, set ${provider.keyVariables.first()} in chiro's environment and restart chiro."
     }
 
-/** The names of the clients in `clients.yaml` that use each provider. */
+/** The names of the clients in `clients.yaml` that use each provider: the classifier and the chats. */
 private fun usedBy(context: OwnerContext): Map<String, List<String>> {
-    val classifier = runCatching { ClassifierClient.of(context.snapshot()) }.getOrNull() ?: return emptyMap()
-    return mapOf(classifier.provider to listOf(classifier.name))
+    val snapshot = context.snapshot()
+    val classifier = runCatching { ClassifierClient.of(snapshot) }.getOrNull()
+    val users =
+        listOfNotNull(classifier?.let { it.provider to it.name }) +
+            ChatClient.of(snapshot).map { it.provider to it.name }
+    return users.groupBy({ it.first }, { it.second })
 }
 
 private fun view(
     context: OwnerContext,
     provider: Provider,
     usedBy: List<String>,
+    chats: List<String> = emptyList(),
 ): ProviderView {
     val key = context.providers.key(provider)
     val local = provider.looksLocal()
@@ -216,5 +260,6 @@ private fun view(
                     .takeIf { provider.address?.startsWith("http://") == true && !local },
             ),
         usedBy = usedBy,
+        chats = chats,
     )
 }

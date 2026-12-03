@@ -133,7 +133,9 @@ function ClientCard({
     }
   }
 
-  const live = c.connects
+  // A chat of the Chat page never connects, yet passes the same gate: its limit and what it may change are set here too.
+  const chat = c.kind === 'chat'
+  const live = c.connects || (chat && !c.revoked)
   return (
     <article className={`panel client ${live ? '' : 'inactive'}`}>
       <header className="plan-head">
@@ -151,7 +153,14 @@ function ClientCard({
           ) : (
             <div className="muted">
               <Icon name={c.trust === 'local' ? 'computer' : 'cloud'} size={15} />{' '}
-              {c.trust === 'local' ? 'Local client' : 'Cloud client'} · sees up to <TierBadge tier={c.limit} />
+              {chat ? (c.trust === 'local' ? 'Local model' : 'Cloud model') : c.trust === 'local' ? 'Local client' : 'Cloud client'}
+              {chat && c.model && (
+                <>
+                  {' '}
+                  · {c.model} at {c.providerName ?? c.provider}
+                </>
+              )}{' '}
+              · sees up to <TierBadge tier={c.limit} />
               {c.tierLimit && c.tierLimit !== c.limit && <> (its entry says {tierName(c.tierLimit)}, capped)</>} ·{' '}
               {c.writeMode === 'none' ? 'changes nothing' : 'proposes changes you approve'}
               {c.addToInbox && <> · adds to the inbox</>}
@@ -165,6 +174,19 @@ function ClientCard({
       </header>
       {open && live && (
         <div className="client-body">
+          {chat && (
+            <p className="muted">
+              A chat of the Chat page: chiro asks its model for you. The model searches and reads through the same gate as
+              a client that connects, within the limit below, and every call is in the audit log.
+            </p>
+          )}
+          {chat && c.providerProblem && (
+            <Notice kind="warn">
+              <span>
+                {c.providerProblem} It cannot answer until then. <Link to="/ai">AI providers</Link> says what is missing.
+              </span>
+            </Notice>
+          )}
           <div className="form-grid">
             <label>
               Sees up to
@@ -177,7 +199,11 @@ function ClientCard({
                 ))}
               </select>
               <span className="setting-help">
-                {c.trust === 'local' ? 'The highest tier it gets.' : 'A cloud client gets Redacted and Ask text redacted.'}
+                {c.trust === 'local'
+                  ? 'The highest tier it gets.'
+                  : chat
+                    ? 'A cloud model gets Redacted and Ask text redacted.'
+                    : 'A cloud client gets Redacted and Ask text redacted.'}
               </span>
             </label>
             <label>
@@ -191,18 +217,29 @@ function ClientCard({
               </select>
               <span className="setting-help">Its proposals wait in Plans.</span>
             </label>
-            <label>
-              May add to the inbox
-              <select
-                value={c.addToInbox ? 'yes' : 'no'}
-                onChange={(e) => void act(`/api/clients/${c.id}/inbox`, { on: e.target.value === 'yes' })}
-              >
-                <option value="no">No</option>
-                <option value="yes">Yes, up to 20 documents a day</option>
-              </select>
-              <span className="setting-help">Texts and files it sends wait in the inbox; you file them.</span>
-            </label>
+            {!chat && (
+              <label>
+                May add to the inbox
+                <select
+                  value={c.addToInbox ? 'yes' : 'no'}
+                  onChange={(e) => void act(`/api/clients/${c.id}/inbox`, { on: e.target.value === 'yes' })}
+                >
+                  <option value="no">No</option>
+                  <option value="yes">Yes, up to 20 documents a day</option>
+                </select>
+                <span className="setting-help">Texts and files it sends wait in the inbox; you file them.</span>
+              </label>
+            )}
           </div>
+          {chat && (
+            <ModelChoice
+              c={c}
+              providers={providers}
+              busy={busy}
+              help="A chat is as local as its provider: at a cloud provider, Redacted and Ask text reaches the model redacted."
+              onSave={(body) => act(`/api/clients/${c.id}/model`, body)}
+            />
+          )}
           {preview && (
             <Notice kind={preview.raises ? 'warn' : 'info'}>
               <span>
@@ -245,14 +282,25 @@ function ClientCard({
           {error && <ErrorBox error={error} />}
           <ActionBar
             start={
-              <ConfirmButton
-                label="Revoke its token"
-                title={`Revoke the token of ${c.name}?`}
-                confirm="Revoke now"
-                onConfirm={() => act(`/api/clients/${c.id}/revoke`, {})}
-              >
-                <p>It stops working with its next request. To use it again, add it as a new client.</p>
-              </ConfirmButton>
+              chat ? (
+                <ConfirmButton
+                  label="Remove this chat"
+                  title={`Remove ${c.name}?`}
+                  confirm="Remove now"
+                  onConfirm={() => act(`/api/clients/${c.id}/revoke`, {})}
+                >
+                  <p>It answers no more. Its conversations stay readable until they are removed or their time is up.</p>
+                </ConfirmButton>
+              ) : (
+                <ConfirmButton
+                  label="Revoke its token"
+                  title={`Revoke the token of ${c.name}?`}
+                  confirm="Revoke now"
+                  onConfirm={() => act(`/api/clients/${c.id}/revoke`, {})}
+                >
+                  <p>It stops working with its next request. To use it again, add it as a new client.</p>
+                </ConfirmButton>
+              )
             }
           />
           <Activity id={c.id} />
@@ -280,7 +328,13 @@ function ClientCard({
               <p className="muted">
                 {c.active ? 'On' : 'Off'} · {c.model} at {c.providerName ?? c.provider}
               </p>
-              <ClassifierModel c={c} providers={providers} busy={busy} onSave={(body) => act(`/api/clients/${c.id}/model`, body)} />
+              <ModelChoice
+                c={c}
+                providers={providers}
+                busy={busy}
+                help="What the classifier sends is redacted for every one of them."
+                onSave={(body) => act(`/api/clients/${c.id}/model`, body)}
+              />
               <ActionBar>
                 {c.active ? (
                   <button type="button" disabled={busy} onClick={() => void act(`/api/clients/${c.id}/active`, { active: false })}>
@@ -309,16 +363,19 @@ function ClientCard({
   )
 }
 
-/** The classifier's model and the provider that runs it. What it sends stays the same. */
-function ClassifierModel({
+/** The model of the classifier or of a chat, and the provider that runs it. */
+function ModelChoice({
   c,
   providers,
   busy,
+  help,
   onSave,
 }: {
   c: ClientView
   providers: ProviderView[]
   busy: boolean
+  /** What choosing another provider means for what is sent. */
+  help: string
   onSave: (body: { provider: string; model: string }) => Promise<void>
 }) {
   const [provider, setProvider] = useState(c.provider ?? 'anthropic')
@@ -345,7 +402,7 @@ function ClassifierModel({
             ))}
           </select>
           <span className="setting-help">
-            One of your <Link to="/ai">AI providers</Link>. What the classifier sends is redacted for every one of them.
+            One of your <Link to="/ai">AI providers</Link>. {help}
           </span>
         </label>
         <label>

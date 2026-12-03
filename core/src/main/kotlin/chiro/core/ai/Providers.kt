@@ -81,6 +81,23 @@ class Providers(
         }
     }
 
+    /** [model] at [provider] for a chat with tools, answered as a stream. Closing it frees its connections. */
+    fun chatModel(
+        provider: Provider,
+        model: String,
+    ): ChatModel {
+        val e = env()
+        return when (provider.type) {
+            Provider.TYPE_ANTHROPIC ->
+                if (provider.builtIn) {
+                    AnthropicChat(model, e)
+                } else {
+                    AnthropicChat(model, e, baseUrl = provider.address, key = secret(provider, e))
+                }
+            else -> OpenAiChat(provider.address!!, secret(provider, e), model)
+        }
+    }
+
     /**
      * The models [provider] offers, asked from it now: a check that its address answers and its
      * key is taken, which sends no document text. Throws [ModelCallFailed] with the reason.

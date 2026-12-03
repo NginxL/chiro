@@ -9,6 +9,8 @@ import chiro.core.approval.Notifier
 import chiro.core.backup.BackupControl
 import chiro.core.backup.BackupSettingsStore
 import chiro.core.backup.Mounts
+import chiro.core.chat.ChatAgent
+import chiro.core.chat.Conversations
 import chiro.core.classify.ClassifierSource
 import chiro.core.config.DataDir
 import chiro.core.config.Environment
@@ -37,6 +39,7 @@ import chiro.core.service.VaultWatcher
 import chiro.server.mcp.mcpGateway
 import chiro.server.web.ApiError
 import chiro.server.web.ApiException
+import chiro.server.web.ChatTurns
 import chiro.server.web.DoctorRuns
 import chiro.server.web.FOREIGN_VAULT
 import chiro.server.web.ImportSessions
@@ -499,8 +502,8 @@ fun Application.chiroModule(
                 ClientInbox(vault, Capture(vault, imports.root) { cloud.get()?.current() }, notifier).also { i ->
                     monitor.subscribe(ApplicationStopped) { i.close() }
                 }
-            mcpGateway(
-                vault,
+            // One gateway for every client: the ones that connect over MCP, and the Chat page's own.
+            val gateway =
                 Gateway(
                     vault,
                     redaction = redaction,
@@ -508,8 +511,18 @@ fun Application.chiroModule(
                     notifier = notifier,
                     publicUrl = publicUrl,
                     inbox = inbox,
-                ),
-            )
+                )
+            mcpGateway(vault, gateway)
+            // The Chat page: its conversations lie in the data folder, outside the vault, and go
+            // some days after their last message.
+            val chat =
+                ChatTurns(
+                    vault,
+                    providers,
+                    Conversations(Conversations.locate(vault.vault, data)),
+                    ChatAgent(gateway, { vault.audit() }),
+                    retention = { aiSettings?.get()?.chatRetentionDays ?: AiSettings.CHAT_RETENTION_DAYS },
+                ).also { c -> monitor.subscribe(ApplicationStopped) { c.close() } }
             uploadLinkRoutes(inbox)
             // The owner's sign-in: passkeys, for the web app and the approval page alike.
             val passkeys = Passkeys.of(vault.vault, data = data)
@@ -567,6 +580,7 @@ fun Application.chiroModule(
                     doctor = doctor,
                     providers = providers,
                     aiSettings = aiSettings,
+                    chat = chat,
                 ),
             )
         } else {

@@ -8,7 +8,8 @@ import { ErrorBox, FolderName, Link, Loading, TierBadge } from './ui.tsx'
 /**
  * A client's requests in the audit log, in plain words: grouped by day, one entry per
  * request. For the cloud classifier, what each call sent, the documents it was about, what came
- * back and whether you took it. What a request sent, and what came back as the model wrote it,
+ * back and whether you took it; for a chat, each call to its model among the searches and reads
+ * it made. What a request sent, and what came back as the model wrote it,
  * unfold as plain text, checked against the log.
  */
 export function Activity({ id }: { id: string }) {
@@ -31,7 +32,7 @@ export function Activity({ id }: { id: string }) {
                   {clock(e.ts)}
                 </time>
                 <div className="activity-what">
-                  {e.tool === 'classify' ? <Classified e={e} /> : <Request e={e} />}
+                  {e.tool === 'classify' ? <Classified e={e} /> : e.tool === 'chat' ? <ModelCall e={e} /> : <Request e={e} />}
                   {e.kept === true && <Kept client={id} request={e.request} part="sent" />}
                   {e.kept === false && <p className="activity-note">What it sent is no longer kept.</p>}
                   {e.replyKept === true && <Kept client={id} request={e.request} part="reply" />}
@@ -43,6 +44,31 @@ export function Activity({ id }: { id: string }) {
         </section>
       ))}
     </details>
+  )
+}
+
+/**
+ * A call to a chat's model: the part of the conversation it had not seen yet went out, and an
+ * answer or a request for tools came back. What it read is in the requests around it.
+ */
+function ModelCall({ e }: { e: ActivityEntry }) {
+  const used = usage(e)
+  return (
+    <>
+      <p>
+        Asked its model{e.model && <> <code>{e.model}</code></>}: sent what was new in the conversation
+      </p>
+      {e.decision === 'failed' && (
+        <p className="activity-outcome bad">
+          {e.error === 'stopped' ? 'You stopped it before the answer was complete' : `Failed: ${failure(e.error)}`}
+        </p>
+      )}
+      {e.decision === 'answered' && (
+        <p className="activity-outcome">{e.stopReason === 'tool_use' ? 'It asked to search or read' : 'It answered'}</p>
+      )}
+      {e.decision === 'released' && <p className="activity-outcome">What came back is not in the log.</p>}
+      {used && <p className="activity-note">{used}</p>}
+    </>
   )
 }
 
@@ -367,7 +393,7 @@ function failure(error?: string | null): string {
 }
 
 /**
- * What a request sent, or what came back for a classifier call, fetched when you unfold it. Plain
+ * What a request sent, or what came back from a model chiro called, fetched when you unfold it. Plain
  * text, never markup or Markdown: either may hold anything, a model's reply text injected into it too.
  */
 function Kept({ client, request, part }: { client: string; request: string; part: 'sent' | 'reply' }) {

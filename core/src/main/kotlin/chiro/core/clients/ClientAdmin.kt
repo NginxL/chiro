@@ -1,5 +1,6 @@
 package chiro.core.clients
 
+import chiro.core.chat.ChatClient
 import chiro.core.classify.ClassifierClient
 import chiro.core.journal.JournalEvent
 import chiro.core.policy.Policies
@@ -71,7 +72,88 @@ class ClientAdmin(
         return CreatedClient(created!!, token)
     }
 
-    /** Marks a client revoked: its token stops working with the next request. */
+    /**
+     * A new chat: [model] at [provider], one of the server's AI providers, as a client of [trust].
+     * It may see up to [limit] (capped by what chiro can serve its trust) and proposes plans you
+     * approve; both are yours to change.
+     */
+    fun addChat(
+        name: String,
+        provider: String,
+        model: String,
+        trust: Trust = Trust.CLOUD,
+        limit: String? = null,
+    ): ChatClient {
+        require(name.isNotBlank()) { "a chat needs a name" }
+        require(model.isNotBlank()) { "a chat needs a model" }
+        var created: ApiClient? = null
+        service.changeSystemFile(ClientRegistry.FILE) { text, snapshot ->
+            val policies = Policies.of(snapshot) ?: throw IllegalStateException("the vault has no policies.yaml")
+            // The tier before the server-only one, unless another is named: what a chat is for.
+            val wanted =
+                limit?.takeIf { policies.isKnown(it) && it != policies.serverOnly } ?: defaultChatLimit(policies)
+            val client =
+                ApiClient(
+                    id = Ulid.next(clock.instant()),
+                    name = name.trim(),
+                    trust = trust,
+                    tierLimit = wanted,
+                    writeMode = WriteMode.APPROVE,
+                    created = now(),
+                    kind = ChatClient.KIND,
+                )
+            created = client
+            val extra = listOf("provider" to provider, "model" to ClientsFile.yaml(model.trim()))
+            ClientsFile.add(text ?: ClientsFile.EMPTY, client, extra) to listOf(event(client, "added"))
+        }
+        return ChatClient(created!!, provider, model.trim())
+    }
+
+    /**
+     * Gives the chat [id] another [model], at [provider], one of the server's AI providers, and
+     * that provider's [trust]: a chat is as local as where its model runs.
+     */
+    fun setChatModel(
+        id: String,
+        provider: String,
+        model: String,
+        trust: Trust,
+    ): ApiClient {
+        require(model.isNotBlank()) { "a chat needs a model" }
+        val client = ClientRegistry.of(snapshot).find(id) ?: throw IllegalArgumentException("no client $id")
+        require(client.kind == ChatClient.KIND && client.revoked == null) { "${client.name} is not a chat" }
+        val was = ChatClient.of(snapshot).firstOrNull { it.id == client.id }
+        service.changeSystemFile(ClientRegistry.FILE) { text, _ ->
+            val moved = ClientsFile.setModel(text!!, client.id, provider, model.trim())
+            val events =
+                listOfNotNull(
+                    event(client, "model ${was?.provider}/${was?.model} -> $provider/${model.trim()}"),
+                    event(client, "trust ${client.trust.wire} -> ${trust.wire}").takeIf { trust != client.trust },
+                )
+            (if (trust == client.trust) moved else ClientsFile.setTrust(moved, client.id, trust)) to events
+        }
+        return client.copy(trust = trust)
+    }
+
+    /**
+     * Gives the chat [id] its provider's [trust], when that changed: a chat is as local as where
+     * its model runs. Nothing is written when it has that trust already.
+     */
+    fun setChatTrust(
+        id: String,
+        trust: Trust,
+    ): ApiClient {
+        val client = ClientRegistry.of(snapshot).find(id) ?: throw IllegalArgumentException("no client $id")
+        require(client.kind == ChatClient.KIND && client.revoked == null) { "${client.name} is not a chat" }
+        if (client.trust == trust) return client
+        service.changeSystemFile(ClientRegistry.FILE) { text, _ ->
+            ClientsFile.setTrust(text!!, client.id, trust) to
+                listOf(event(client, "trust ${client.trust.wire} -> ${trust.wire}"))
+        }
+        return client.copy(trust = trust)
+    }
+
+    /** Marks a client revoked: its token stops working with the next request, and a chat stops answering. */
     fun revoke(id: String): ApiClient {
         val client = connectable(id)
         val at = now()
@@ -132,6 +214,9 @@ class ClientAdmin(
         mode: WriteMode,
     ): ApiClient {
         val client = connectable(id)
+        require(client.kind != ChatClient.KIND || mode != WriteMode.AUTO) {
+            "a chat proposes plans you approve, or nothing: it never applies changes itself"
+        }
         service.changeSystemFile(ClientRegistry.FILE) { text, _ ->
             ClientsFile.setWriteMode(text!!, client.id, mode) to
                 listOf(event(client, "write_mode ${client.writeMode.wire} -> ${mode.wire}"))
@@ -148,6 +233,7 @@ class ClientAdmin(
         on: Boolean,
     ): ApiClient {
         val client = connectable(id)
+        require(client.kind == null) { "${client.name} is a chat: it adds nothing to the inbox" }
         service.changeSystemFile(ClientRegistry.FILE) { text, _ ->
             ClientsFile.setAddToInbox(text!!, client.id, on) to
                 listOf(event(client, "add_to_inbox ${client.addToInbox} -> $on"))
@@ -196,12 +282,22 @@ class ClientAdmin(
         return client
     }
 
+    /** A client with a limit of its own: one that connects with a token, or a chat. */
     private fun connectable(id: String): ApiClient {
         val client = ClientRegistry.of(snapshot).find(id) ?: throw IllegalArgumentException("no client $id")
-        require(client.kind == null) { "${client.name} is chiro's own ${client.kind}; it has no token or limit" }
+        require(client.kind == null || client.kind == ChatClient.KIND) {
+            "${client.name} is chiro's own ${client.kind}; it has no token or limit"
+        }
         require(client.revoked == null) { "${client.name} was revoked on ${client.revoked}" }
         return client
     }
+
+    /** The most a new chat sees: the tier before the server-only one, which the gate caps to what its trust can be served. */
+    private fun defaultChatLimit(policies: Policies): String =
+        policies.tiers
+            .dropLast(1)
+            .lastOrNull()
+            ?.id ?: policies.tiers.first().id
 
     private fun event(
         client: ApiClient,

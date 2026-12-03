@@ -241,16 +241,33 @@ function ProviderCard({
             <button type="button" disabled={busy} onClick={() => void runCheck()}>
               Check it answers
             </button>
-            {!p.builtIn && (
-              <button
-                type="button"
-                className="primary"
-                disabled={busy || !changed || !name.trim()}
-                onClick={() => void post(`/api/ai/providers/${p.id}`, { name, baseUrl, trust })}
-              >
-                Save
-              </button>
-            )}
+            {!p.builtIn &&
+              (trust === 'local' && p.trust !== 'local' && p.chats.length > 0 ? (
+                // Its chats become local with it: they get in clear what a cloud model gets redacted.
+                <ConfirmButton
+                  label="Save"
+                  title={`Trust ${name.trim() || p.name} as local?`}
+                  confirm="Yes, it runs on my machines"
+                  className="primary"
+                  disabled={busy || !changed || !name.trim()}
+                  onConfirm={() => post(`/api/ai/providers/${p.id}`, { name, baseUrl, trust, confirm: true })}
+                >
+                  <p>
+                    {p.chats.join(', ')} {p.chats.length === 1 ? 'becomes a local chat' : 'become local chats'}: within{' '}
+                    {p.chats.length === 1 ? 'its limit' : 'their limits'}, the model gets text in clear that a cloud model gets
+                    redacted. chiro cannot check where the model runs.
+                  </p>
+                </ConfirmButton>
+              ) : (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy || !changed || !name.trim()}
+                  onClick={() => void post(`/api/ai/providers/${p.id}`, { name, baseUrl, trust })}
+                >
+                  Save
+                </button>
+              ))}
           </ActionBar>
         </div>
       )}

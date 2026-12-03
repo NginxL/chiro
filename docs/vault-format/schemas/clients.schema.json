@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/verbindolai/chiro/docs/vault-format/schemas/clients.schema.json",
   "title": "chiro clients.yaml (v0)",
-  "description": "00-09 System/01 Chiro/clients.yaml: software that connects to chiro's API with a token, such as AI clients over MCP, and the cloud classifier chiro calls itself (kind: classifier). See docs/vault-format.md. Never holds a token or an API key in clear text.",
+  "description": "00-09 System/01 Chiro/clients.yaml: software that connects to chiro's API with a token, such as AI clients over MCP, and the models chiro calls itself: the cloud classifier (kind: classifier) and the chats of the web app's Chat page (kind: chat), which have no token. See docs/vault-format.md. Never holds a token or an API key in clear text.",
   "type": "object",
   "required": ["chiro", "clients"],
   "properties": {
@@ -14,27 +14,42 @@
         "properties": {
           "id": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$" },
           "name": { "type": "string", "minLength": 1 },
-          "kind": { "enum": ["classifier"] },
+          "kind": { "enum": ["classifier", "chat"], "description": "Missing for a client that connects with a token. classifier: the cloud classifier. chat: a chat of the web app's Chat page, a model that reads the vault through the same tools and the same gate as a client that connects, within its tier_limit." },
           "trust": { "enum": ["local", "cloud"] },
           "tier_limit": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
           "write_mode": { "enum": ["none", "approve", "auto"] },
           "add_to_inbox": { "type": "boolean", "description": "Whether the client may add documents to the inbox (texts, and files through one-time upload links). Off when missing." },
           "token_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "model": { "type": "string", "minLength": 1 },
-          "provider": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 32, "description": "For the cloud classifier: the id of the server's AI provider that runs its model; Anthropic's API (anthropic) when missing. A provider's address is the server's setting and its key the server's environment: neither is ever in this file." },
+          "provider": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 32, "description": "For the cloud classifier and a chat: the id of the server's AI provider that runs its model; Anthropic's API (anthropic) when missing. A provider's address is the server's setting and its key the server's environment: neither is ever in this file." },
           "active": { "type": "boolean" },
           "excerpt": { "type": "boolean" },
           "redact": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-          "keep_sent": { "type": "integer", "minimum": 0, "description": "Days .chiro/sent/ keeps what each cloud classifier call sent and what came back; 0 keeps nothing." },
+          "keep_sent": { "type": "integer", "minimum": 0, "description": "Days .chiro/sent/ keeps what each call to the cloud classifier's or a chat's model sent and what came back; 0 keeps nothing." },
           "created": { "type": "string", "format": "date-time" },
           "revoked": { "type": "string", "format": "date-time" }
         },
-        "if": { "required": ["kind"], "properties": { "kind": { "const": "classifier" } } },
-        "then": {
-          "required": ["id", "name", "kind", "trust", "model", "active", "created"],
-          "not": { "required": ["token_sha256"] }
-        },
-        "else": { "required": ["id", "name", "trust", "tier_limit", "write_mode", "token_sha256", "created"] }
+        "allOf": [
+          {
+            "if": { "required": ["kind"], "properties": { "kind": { "const": "classifier" } } },
+            "then": {
+              "required": ["id", "name", "kind", "trust", "model", "active", "created"],
+              "not": { "required": ["token_sha256"] }
+            }
+          },
+          {
+            "if": { "required": ["kind"], "properties": { "kind": { "const": "chat" } } },
+            "then": {
+              "required": ["id", "name", "kind", "trust", "tier_limit", "write_mode", "model", "created"],
+              "properties": { "write_mode": { "enum": ["none", "approve"], "description": "A chat proposes plans you approve, or nothing: it never applies a change itself." } },
+              "not": { "required": ["token_sha256"] }
+            }
+          },
+          {
+            "if": { "not": { "required": ["kind"] } },
+            "then": { "required": ["id", "name", "trust", "tier_limit", "write_mode", "token_sha256", "created"] }
+          }
+        ]
       }
     }
   }

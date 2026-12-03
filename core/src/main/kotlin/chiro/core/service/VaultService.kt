@@ -1,5 +1,6 @@
 package chiro.core.service
 
+import chiro.core.chat.ChatClient
 import chiro.core.classify.ClassifierClient
 import chiro.core.init.NotAVault
 import chiro.core.init.VaultInitializer
@@ -219,15 +220,19 @@ class VaultService(
             // Pictures of files that are gone or changed.
             val thumbs = Thumbnails.prune(cacheDir.resolve("thumbs"), scanned.hashes.values.toSet())
             if (thumbs > 0) logger.log(System.Logger.Level.INFO, "removed $thumbs cached picture(s) no document needs")
-            // What the cloud classifier's calls sent and got back, kept for `keep_sent` days.
+            // What the cloud classifier's calls sent and got back, kept for `keep_sent` days, and each
+            // chat's by its own entry (the default for a chat that is revoked).
             val days = ClassifierClient.of(scanned)?.keepSent ?: AuditLog.KEEP_SENT_DAYS
-            val sent = AuditLog.pruneSent(cacheDir.resolve(AuditLog.SENT), days, clock.instant())
-            if (sent >
-                0
-            ) {
+            val chats = ChatClient.of(scanned).associate { it.id to it.keepSent }
+            val sent =
+                AuditLog.pruneSent(cacheDir.resolve(AuditLog.SENT), days, clock.instant()) +
+                    AuditLog.pruneSentOfChats(cacheDir.resolve(AuditLog.SENT), clock.instant()) {
+                        chats[it] ?: AuditLog.KEEP_SENT_DAYS
+                    }
+            if (sent > 0) {
                 logger.log(
                     System.Logger.Level.INFO,
-                    "removed $sent text(s) the classifier sent or got back over $days days ago",
+                    "removed $sent text(s) a model was sent or sent back, past their keep_sent days",
                 )
             }
             runCatching { fullScanFile.writeText(clock.instant().toString()) }

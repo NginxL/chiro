@@ -74,6 +74,8 @@ class OwnerContext(
     /** The AI providers chiro calls itself, and where the ones the owner added are kept. */
     val providers: chiro.core.ai.Providers = chiro.core.ai.Providers(env = { environment }),
     val aiSettings: chiro.core.ai.AiSettingsStore? = null,
+    /** The Chat page's conversations and turns; null for a chiro without one. */
+    val chat: ChatTurns? = null,
 ) {
     /** The setup's steps the owner marked done, and its checklist. */
     val progress: SetupProgress =
@@ -250,6 +252,7 @@ fun Route.ownerApi(context: OwnerContext) {
         mirrorRoutes(context)
         serverRoutes(context)
         aiRoutes(context)
+        chatRoutes(context)
         doctorRoutes(context)
         // A path the API does not have is a 404 in JSON, never the web app's page.
         route("{rest...}") {

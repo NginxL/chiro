@@ -1,5 +1,6 @@
 package chiro.server.web
 
+import chiro.core.chat.ChatClient
 import chiro.core.classify.ClassifierClient
 import chiro.core.clients.ApiClient
 import chiro.core.clients.ClientAdmin
@@ -72,17 +73,21 @@ data class ClientView(
     val addToInbox: Boolean = false,
     val created: String? = null,
     val revoked: String? = null,
-    /** `classifier` for chiro's own cloud classifier, which never connects. */
+    /**
+     * `classifier` for chiro's own cloud classifier and `chat` for a chat of the Chat page: chiro
+     * calls their models itself, so neither connects.
+     */
     val kind: String? = null,
     val connects: Boolean,
-    /** For the classifier: whether it is on, its model, and whether its provider can be called now. */
+    /** For the classifier: whether it is on. */
     val active: Boolean? = null,
+    /** For the classifier and a chat: the model, and whether its provider can be called now. */
     val model: String? = null,
     val apiKey: Boolean? = null,
-    /** For the classifier: the id of the AI provider that runs [model], and that provider's name when it is set up. */
+    /** The id of the AI provider that runs [model], and that provider's name when it is set up. */
     val provider: String? = null,
     val providerName: String? = null,
-    /** For the classifier: why its provider cannot be called now, as a sentence; null when it can. */
+    /** Why the provider cannot be called now, as a sentence; null when it can. */
     val providerProblem: String? = null,
 )
 
@@ -99,6 +104,14 @@ data class ClientsAnswer(
 data class NewClientRequest(
     val name: String,
     val trust: String = "cloud",
+)
+
+/** A new chat for the Chat page: a model at one of the server's AI providers. */
+@Serializable
+data class NewChatRequest(
+    val name: String,
+    val provider: String,
+    val model: String,
 )
 
 @Serializable
@@ -259,13 +272,20 @@ internal fun Route.trashAndClientRoutes(context: OwnerContext) {
                 "local" -> Trust.LOCAL
                 else -> throw ApiException(HttpStatusCode.BadRequest, "A client runs in the cloud or locally.")
             }
-        val name = r.name.trim().replace(Regex("\\s+"), " ")
-        if (name.isEmpty() || name.length > 80) {
-            throw ApiException(HttpStatusCode.BadRequest, "A client needs a name of at most 80 characters.")
-        }
+        val name = clientName(r.name, "client")
         val admin = admin(context)
         val created = admin.add(name, trust)
         call.respond(NewClient(view(created.client, admin), created.token))
+    }
+    // A chat for the Chat page. It is as local as its provider, sees up to the tier before the
+    // server-only one (less where chiro cannot serve that), and proposes plans that wait for you.
+    post("/clients/chats") {
+        val r = call.receive<NewChatRequest>()
+        val name = clientName(r.name, "chat")
+        val provider = provider(context, r.provider)
+        val admin = admin(context)
+        val chat = admin.addChat(name, provider.id, modelId(r.model), provider.trusted)
+        call.respond(view(chat.client, admin, context))
     }
     post("/clients/{id}/revoke") {
         val admin = admin(context)
@@ -322,23 +342,20 @@ internal fun Route.trashAndClientRoutes(context: OwnerContext) {
         val what = if (active) "on: new inbox files' names and redacted excerpts go to its model" else "off"
         call.respond(Done(message = "${client.name} is $what."))
     }
-    // The cloud classifier's model, at one of the server's AI providers.
+    // The model of the cloud classifier or of a chat, at one of the server's AI providers. A chat
+    // takes its provider's trust with it: it is as local as where its model runs.
     post("/clients/{id}/model") {
         val r = call.receive<ClassifierModelRequest>()
-        val provider =
-            context.providers.find(r.provider.trim())
-                ?: throw ApiException(
-                    HttpStatusCode.BadRequest,
-                    "\"${r.provider}\" is not one of this chiro's AI providers.",
-                )
-        val model = r.model.trim()
-        if (model.isEmpty() || model.length > 120 || model.any { it.isISOControl() || it.isWhitespace() }) {
-            throw ApiException(
-                HttpStatusCode.BadRequest,
-                "A model is named by its id, without spaces, as the provider lists it.",
-            )
-        }
-        val client = admin(context).setClassifierModel(clientId(call.parameters["id"]), provider.id, model)
+        val provider = provider(context, r.provider)
+        val model = modelId(r.model)
+        val admin = admin(context)
+        val id = clientId(call.parameters["id"])
+        val client =
+            if (admin.list().firstOrNull { it.id == id }?.kind == ChatClient.KIND) {
+                admin.setChatModel(id, provider.id, model, provider.trusted)
+            } else {
+                admin.setClassifierModel(id, provider.id, model)
+            }
         call.respond(Done(message = "${client.name} now asks $model at ${provider.name}."))
     }
     activityRoutes(context)
@@ -350,37 +367,72 @@ internal fun clientId(value: String?): String =
     value?.takeIf { OwnerContext.ID.matches(it) }
         ?: throw ApiException(HttpStatusCode.NotFound, "This client is not in clients.yaml (any more).")
 
+/** A client's name as it is kept: one line, single spaces. */
+private fun clientName(
+    value: String,
+    what: String,
+): String {
+    val name = value.trim().replace(Regex("\\s+"), " ")
+    if (name.isEmpty() || name.length > 80 || name.any { it.isISOControl() }) {
+        throw ApiException(HttpStatusCode.BadRequest, "A $what needs a name of at most 80 characters.")
+    }
+    return name
+}
+
+private fun provider(
+    context: OwnerContext,
+    id: String,
+) = context.providers.find(id.trim())
+    ?: throw ApiException(HttpStatusCode.BadRequest, "\"$id\" is not one of this chiro's AI providers.")
+
+private fun modelId(value: String): String {
+    val model = value.trim()
+    if (model.isEmpty() || model.length > 120 || model.any { it.isISOControl() || it.isWhitespace() }) {
+        throw ApiException(
+            HttpStatusCode.BadRequest,
+            "A model is named by its id, without spaces, as the provider lists it.",
+        )
+    }
+    return model
+}
+
 private fun view(
     client: ApiClient,
     admin: ClientAdmin,
     context: OwnerContext? = null,
 ): ClientView {
     val policies = admin.policies()
-    val classifier = context?.snapshot()?.let { ClassifierClient.of(it) }?.takeIf { it.id == client.id }
-    val provider = classifier?.let { context.providers.find(it.provider) }
+    val snapshot = context?.snapshot()
+    val classifier = snapshot?.let { ClassifierClient.of(it) }?.takeIf { it.id == client.id }
+    val chat = snapshot?.let { ChatClient.of(it) }?.firstOrNull { it.id == client.id }
+    val providerId = classifier?.provider ?: chat?.provider
+    val provider = providerId?.let { context?.providers?.find(it) }
     val problem =
         when {
-            classifier == null -> null
-            provider == null -> "Its provider \"${classifier.provider}\" is not one of this chiro's AI providers."
+            providerId == null || context == null -> null
+            provider == null -> "Its provider \"$providerId\" is not one of this chiro's AI providers."
             else -> context.providers.unusable(provider)?.let { sentence("${provider.name} cannot be called: $it") }
         }
+    // The gate serves a chat as the stricter of its entry's trust and its provider's.
+    val served = chat?.effective(provider) ?: client
+    val gated = client.kind == null || client.kind == ChatClient.KIND
     return ClientView(
         id = client.id,
         name = client.name,
-        trust = client.trust.wire,
+        trust = served.trust.wire,
         tierLimit = client.tierLimit,
-        limit = if (client.kind == null) client.limit(policies, admin.redacts) else null,
-        maxLimit = if (client.kind == null) ClientLimits.servable(policies, client.trust, admin.redacts) else null,
-        writeMode = client.writeMode.wire,
+        limit = if (gated) served.limit(policies, admin.redacts) else null,
+        maxLimit = if (gated) ClientLimits.servable(policies, served.trust, admin.redacts) else null,
+        writeMode = served.writeMode.wire,
         addToInbox = client.addToInbox,
         created = client.created,
         revoked = client.revoked,
         kind = client.kind,
         connects = client.connects,
         active = classifier?.active,
-        model = classifier?.model,
-        apiKey = classifier?.let { problem == null },
-        provider = classifier?.provider,
+        model = classifier?.model ?: chat?.model,
+        apiKey = providerId?.let { problem == null },
+        provider = providerId,
         providerName = provider?.name,
         providerProblem = problem,
     )

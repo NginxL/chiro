@@ -1,5 +1,6 @@
 package chiro.server
 
+import chiro.core.config.DataDir
 import chiro.core.owner.Passkey
 import chiro.core.owner.Passkeys
 import io.ktor.client.HttpClient
@@ -79,8 +80,12 @@ internal class OwnerBrowser(
  * passkey assertion leaves them (PasskeyTest drives the WebAuthn ceremony itself). Over the test
  * engine's `http://localhost`, the session cookie is `chiro_session_80`.
  */
-internal suspend fun ApplicationTestBuilder.signedIn(vault: Path): OwnerBrowser {
-    val store = Passkeys.of(vault)
+internal suspend fun ApplicationTestBuilder.signedIn(
+    vault: Path,
+    /** The server's data folder, when the test gave it one: its passkeys lie there. */
+    data: Path? = DataDir.locate(),
+): OwnerBrowser {
+    val store = Passkeys.of(vault, data = data)
     val passkey =
         Passkey("test-" + UUID.randomUUID(), "Test passkey", credential = "", created = Instant.now().toString())
     store.add(passkey)

@@ -1,0 +1,363 @@
+package chiro.server.web
+
+import chiro.core.ai.AiSettings
+import chiro.core.chat.ChatItem
+import chiro.core.chat.Conversation
+import chiro.core.clients.WriteMode
+import chiro.core.vault.VaultSnapshot
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.plugins.origin
+import io.ktor.server.request.receive
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondTextWriter
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.post
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlin.time.Duration.Companion.seconds
+
+/** A chat of `clients.yaml` as the Chat page offers it. */
+@Serializable
+data class ChatClientView(
+    val id: String,
+    val name: String,
+    val provider: String,
+    val providerName: String,
+    val model: String,
+    /** The trust the gateway serves it with: never more local than its provider. */
+    val trust: String,
+    /** The tier it sees up to, as the gate applies it now. */
+    val limit: String,
+    /** Whether it may propose plans. */
+    val proposes: Boolean,
+    /** Why it cannot answer now, as a sentence; null when it can. */
+    val problem: String? = null,
+)
+
+@Serializable
+data class ConversationRef(
+    val id: String,
+    val title: String,
+    val client: String,
+    val clientName: String,
+    val created: String,
+    val updated: String,
+    /** Whether it is answering now. */
+    val running: Boolean = false,
+)
+
+@Serializable
+data class ChatView(
+    val chats: List<ChatClientView>,
+    val conversations: List<ConversationRef>,
+    /** Days a conversation is kept after it was last written to; 0: until it is removed. */
+    val retentionDays: Int,
+    /** Whether [retentionDays] can be changed here: only with a place for this server's settings. */
+    val editable: Boolean,
+)
+
+/** Something a conversation shows, with the title of the document a tool call was about, as the owner sees it. */
+@Serializable
+data class ChatItemView(
+    val kind: String,
+    val text: String = "",
+    val call: String? = null,
+    val tool: String? = null,
+    val args: JsonObject? = null,
+    val decision: String? = null,
+    val doc: String? = null,
+    val docTitle: String? = null,
+    val results: Int? = null,
+    val plan: String? = null,
+    val approval: String? = null,
+    val note: String? = null,
+)
+
+@Serializable
+data class ConversationView(
+    val id: String,
+    val title: String,
+    val client: String,
+    val clientName: String,
+    val created: String,
+    val updated: String,
+    val items: List<ChatItemView>,
+    val inputTokens: Long,
+    val outputTokens: Long,
+    /** How many model calls it made. */
+    val calls: Int,
+    val running: Boolean,
+)
+
+@Serializable
+data class NewConversation(
+    val client: String,
+)
+
+@Serializable
+data class ChatMessageRequest(
+    val text: String,
+)
+
+@Serializable
+data class ChatRetention(
+    val days: Int,
+)
+
+/** A turn's event as the page gets it: the item with its document's title. */
+@Serializable
+data class ChatEventView(
+    val n: Int,
+    val type: String,
+    val text: String? = null,
+    val item: ChatItemView? = null,
+    val status: String? = null,
+)
+
+private const val NO_CHAT = "This chiro has no chat."
+private const val NO_CONVERSATION = "This conversation does not exist (any more)."
+
+/** The longest question one message may hold. */
+private const val MAX_MESSAGE = 20_000
+
+private val EVENTS = Json { encodeDefaults = false }
+
+/** How long a turn's event stream stays silent before it sends a sign of life. */
+private val HEARTBEAT = 15.seconds
+
+internal fun Route.chatRoutes(context: OwnerContext) {
+    get("/chat") {
+        val turns = turns(context)
+        val snapshot = context.snapshot()
+        val policies = context.policies(snapshot)
+        val busy = turns.busy()
+        call.noStore()
+        call.respond(
+            ChatView(
+                chats =
+                    turns.chats().map { (chat, problem) ->
+                        val provider = context.providers.find(chat.provider)
+                        val client = chat.effective(provider)
+                        ChatClientView(
+                            id = chat.id,
+                            name = chat.name,
+                            provider = chat.provider,
+                            providerName = provider?.name ?: chat.provider,
+                            model = chat.model,
+                            trust = client.trust.wire,
+                            limit = client.limit(policies, context.redaction != null),
+                            proposes = client.writeMode != WriteMode.NONE,
+                            problem = problem?.let(::sentence),
+                        )
+                    },
+                conversations = turns.conversations.all().map { ref(it, it.id in busy) },
+                retentionDays = context.aiSettings?.get()?.chatRetentionDays ?: AiSettings.CHAT_RETENTION_DAYS,
+                editable = context.aiSettings != null,
+            ),
+        )
+    }
+    post("/chat/retention") {
+        val days = call.receive<ChatRetention>().days
+        val store =
+            context.aiSettings
+                ?: throw ApiException(HttpStatusCode.Conflict, "This chiro has no place for its settings.")
+        if (days !in 0..AiSettings.MAX_CHAT_RETENTION_DAYS) {
+            throw ApiException(
+                HttpStatusCode.BadRequest,
+                "Conversations are kept 1 to ${AiSettings.MAX_CHAT_RETENTION_DAYS} days, or with 0 until you remove them.",
+            )
+        }
+        store.save(store.get().copy(chatRetentionDays = days))
+        // What is older than the new time goes now, not with the next daily clean-up.
+        val turns = turns(context)
+        val gone = turns.conversations.prune(days, turns.busy())
+        call.respond(
+            Done(
+                message =
+                    if (days == 0) {
+                        "Conversations are kept until you remove them."
+                    } else {
+                        "Conversations are kept $days day(s) after their last message." +
+                            if (gone > 0) " $gone older one(s) were removed." else ""
+                    },
+            ),
+        )
+    }
+    post("/chat/conversations") {
+        val turns = turns(context)
+        val ready = turns.ready(call.receive<NewConversation>().client)
+        val created =
+            turns.conversations.create(ready.chat.id, ready.chat.name, ready.provider.id, ready.client.trust.wire)
+        call.respond(view(context.snapshot(), created, running = false))
+    }
+    post("/chat/conversations/remove-all") {
+        val turns = turns(context)
+        turns.conversations.all().forEach { turns.forget(it.id) }
+        val gone = turns.conversations.removeAll()
+        call.respond(Done(message = "Removed $gone conversation(s)."))
+    }
+    get("/chat/conversations/{id}") {
+        val turns = turns(context)
+        val conversation = conversation(turns, call)
+        call.noStore()
+        call.respond(view(context.snapshot(), conversation, turns.running(conversation.id) != null))
+    }
+    post("/chat/conversations/{id}/messages") {
+        val turns = turns(context)
+        val conversation = conversation(turns, call)
+        val text = call.receive<ChatMessageRequest>().text.trim()
+        if (text.isEmpty()) throw ApiException(HttpStatusCode.BadRequest, "Write a question first.")
+        if (text.length > MAX_MESSAGE) {
+            throw ApiException(HttpStatusCode.BadRequest, "A message holds at most $MAX_MESSAGE characters.")
+        }
+        turns.start(conversation, text, address(context, call))
+        call.respond(HttpStatusCode.Accepted, Done())
+    }
+    post("/chat/conversations/{id}/stop") {
+        val turns = turns(context)
+        val conversation = conversation(turns, call)
+        call.respond(Done(message = if (turns.stop(conversation.id)) "Stopping." else "It is not answering."))
+    }
+    post("/chat/conversations/{id}/remove") {
+        val turns = turns(context)
+        val conversation = conversation(turns, call)
+        turns.forget(conversation.id)
+        turns.conversations.remove(conversation.id)
+        call.respond(Done(message = "Removed the conversation."))
+    }
+    // The running turn as server-sent events, from the event after `after` (or the browser's
+    // Last-Event-ID, when its connection dropped): the page shows the answer as it comes in. It
+    // ends with the turn's `done`, or at once with one when nothing runs.
+    get("/chat/conversations/{id}/events") {
+        val turns = turns(context)
+        val conversation = conversation(turns, call)
+        var seen =
+            (call.request.headers["Last-Event-ID"] ?: call.request.queryParameters["after"])
+                ?.toIntOrNull()
+                ?.coerceAtLeast(0) ?: 0
+        val turn = turns.running(conversation.id)
+        val snapshot = context.snapshot()
+        call.noStore()
+        // A proxy in front must not hold the stream back.
+        call.response.header("X-Accel-Buffering", "no")
+        call.respondTextWriter(ContentType.Text.EventStream) {
+            fun send(event: ChatEventView) {
+                write("id: ${event.n}\ndata: ${EVENTS.encodeToString(ChatEventView.serializer(), event)}\n\n")
+                flush()
+            }
+            if (turn == null) {
+                send(ChatEventView(seen + 1, ChatEvent.DONE, status = "done"))
+                return@respondTextWriter
+            }
+            while (true) {
+                val next = turn.after(seen)
+                for (event in next) {
+                    send(
+                        ChatEventView(
+                            event.n,
+                            event.type,
+                            event.text,
+                            event.item?.let { item(snapshot, it) },
+                            event.status,
+                        ),
+                    )
+                    seen = event.n
+                    if (event.type == ChatEvent.DONE) return@respondTextWriter
+                }
+                // A comment line when nothing came for a while: a proxy in front, or a phone's
+                // network, ends a stream that stays silent while a model thinks.
+                if (withTimeoutOrNull(HEARTBEAT) { turn.await(seen) } == null) {
+                    write(": waiting\n\n")
+                    flush()
+                }
+            }
+        }
+    }
+}
+
+private fun turns(context: OwnerContext): ChatTurns =
+    context.chat ?: throw ApiException(HttpStatusCode.NotFound, NO_CHAT)
+
+private fun conversation(
+    turns: ChatTurns,
+    call: ApplicationCall,
+): Conversation =
+    call.parameters["id"]?.let { turns.conversations.get(it) }
+        ?: throw ApiException(HttpStatusCode.NotFound, NO_CONVERSATION)
+
+/** Where the page reached chiro, for the links an answer gives when no public address is set. */
+private fun address(
+    context: OwnerContext,
+    call: ApplicationCall,
+): String? {
+    if (context.publicUrl != null) return null
+    val origin = call.request.origin
+    val port = origin.serverPort
+    val default = (origin.scheme == "https" && port == 443) || (origin.scheme == "http" && port == 80)
+    return "${origin.scheme}://${origin.serverHost}" + if (default) "" else ":$port"
+}
+
+private fun ref(
+    conversation: Conversation,
+    running: Boolean,
+) = ConversationRef(
+    id = conversation.id,
+    title = conversation.title,
+    client = conversation.client,
+    clientName = conversation.clientName,
+    created = conversation.created,
+    updated = conversation.updated,
+    running = running,
+)
+
+private fun view(
+    snapshot: VaultSnapshot,
+    conversation: Conversation,
+    running: Boolean,
+) = ConversationView(
+    id = conversation.id,
+    title = conversation.title,
+    client = conversation.client,
+    clientName = conversation.clientName,
+    created = conversation.created,
+    updated = conversation.updated,
+    items = conversation.items.map { item(snapshot, it) },
+    inputTokens = conversation.inputTokens,
+    outputTokens = conversation.outputTokens,
+    calls = conversation.calls,
+    running = running,
+)
+
+/**
+ * [item] for the page, with its document's title as the owner sees it: the owner may read every
+ * title, whatever the chat's model was given.
+ */
+private fun item(
+    snapshot: VaultSnapshot,
+    item: ChatItem,
+): ChatItemView =
+    ChatItemView(
+        kind = item.kind,
+        text = item.text,
+        call = item.call,
+        tool = item.tool,
+        args = item.args,
+        decision = item.decision,
+        doc = item.doc,
+        docTitle =
+            item.doc?.let { id ->
+                snapshot.documents
+                    .firstOrNull { it.meta.id == id }
+                    ?.let { it.meta.title ?: it.fileName.substringBeforeLast('.') }
+            },
+        results = item.results,
+        plan = item.plan,
+        approval = item.approval,
+        note = item.note,
+    )

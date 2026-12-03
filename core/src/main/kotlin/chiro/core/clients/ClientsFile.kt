@@ -1,5 +1,6 @@
 package chiro.core.clients
 
+import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
 import org.snakeyaml.engine.v2.api.lowlevel.Compose
 import org.snakeyaml.engine.v2.common.FlowStyle
@@ -19,10 +20,15 @@ object ClientsFile {
     /** What a vault starts with. */
     const val EMPTY = "chiro: 0\nclients: []\n"
 
-    /** [client] appended to the list, written as `chiro clients add` creates it. */
+    /**
+     * [client] appended to the list, written as `chiro clients add` creates it. [extra] are further
+     * keys of an entry chiro calls itself, such as a chat's `provider` and `model`, each with its
+     * value as YAML.
+     */
     fun add(
         text: String,
         client: ApiClient,
+        extra: List<Pair<String, String>> = emptyList(),
     ): String {
         val before = ClientRegistry.parse(text).clients
         require(before.none { it.id == client.id }) { "a client ${client.id} exists already" }
@@ -34,7 +40,7 @@ object ClientsFile {
         when {
             tuple == null -> {
                 if (lines.last().isNotEmpty()) lines += ""
-                lines.addAll(lines.lastIndex, listOf("clients:") + entry(client, 2, 4))
+                lines.addAll(lines.lastIndex, listOf("clients:") + entry(client, 2, 4, extra))
             }
             value is SequenceNode && value.flowStyle == FlowStyle.BLOCK && items.isNotEmpty() -> {
                 val dashLine =
@@ -49,7 +55,7 @@ object ClientsFile {
                     DASH.find(dashLine)
                         ?: throw IllegalArgumentException("clients.yaml: cannot tell how its list is indented")
                 val dashIndent = dash.groupValues[1].length
-                lines.addAll(lastLine(items.last()) + 1, entry(client, dashIndent, dash.value.length))
+                lines.addAll(lastLine(items.last()) + 1, entry(client, dashIndent, dash.value.length, extra))
             }
             isEmptyValue(value) -> {
                 val keyLine =
@@ -64,7 +70,7 @@ object ClientsFile {
                     tuple.keyNode.startMark
                         .get()
                         .column
-                lines.addAll(keyLine + 1, entry(client, keyIndent + 2, keyIndent + 4))
+                lines.addAll(keyLine + 1, entry(client, keyIndent + 2, keyIndent + 4, extra))
             }
             else -> throw IllegalArgumentException("clients.yaml: `clients` is not a list chiro can add to")
         }
@@ -126,6 +132,19 @@ object ClientsFile {
         )
     }
 
+    /** Sets [id]'s `trust`, every other line as it was. */
+    fun setTrust(
+        text: String,
+        id: String,
+        trust: Trust,
+    ): String {
+        val before = ClientRegistry.parse(text).clients
+        return checked(
+            setScalar(text, id, "trust", trust.wire),
+            before.map { if (it.id == id) it.copy(trust = trust) else it },
+        )
+    }
+
     /** Sets [id]'s `add_to_inbox`, every other line as it was. */
     fun setAddToInbox(
         text: String,
@@ -165,15 +184,32 @@ object ClientsFile {
         id: String,
         provider: String,
         model: String,
+    ): String = setModel(text, id, provider, model)
+
+    /**
+     * Sets the `provider` and `model` of [id], an entry chiro calls itself (the classifier, a
+     * chat), every other line as it was.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun setModel(
+        text: String,
+        id: String,
+        provider: String,
+        model: String,
     ): String {
         val before = ClientRegistry.parse(text).clients
         val withProvider = setScalar(text, id, "provider", provider).joinToString("\n")
         val written = checked(setScalar(withProvider, id, "model", quoted(model)), before)
-        val classifier =
-            chiro.core.classify.ClassifierClient
-                .parse(written)
-                ?.takeIf { it.id == id }
-        check(classifier?.provider == provider && classifier.model == model) {
+        val entry =
+            (
+                (
+                    Load(
+                        LoadSettings.builder().build(),
+                    ).loadFromString(written) as? Map<String, Any?>
+                )?.get("clients") as? List<*>
+            )?.filterIsInstance<Map<String, Any?>>()
+                ?.firstOrNull { it["id"]?.toString() == id }
+        check(entry?.get("provider")?.toString() == provider && entry["model"]?.toString() == model) {
             "clients.yaml: the edit did not come out as intended; nothing was changed"
         }
         return written
@@ -270,18 +306,23 @@ object ClientsFile {
         client: ApiClient,
         dashIndent: Int,
         keyIndent: Int,
+        extra: List<Pair<String, String>> = emptyList(),
     ): List<String> {
         val key = " ".repeat(keyIndent)
         return listOfNotNull(
             " ".repeat(dashIndent) + "-" + " ".repeat(keyIndent - dashIndent - 1) + "id: ${client.id}",
             "${key}name: ${quoted(client.name)}",
+            client.kind?.let { "${key}kind: $it" },
             "${key}trust: ${client.trust.wire}",
             client.tierLimit?.let { "${key}tier_limit: $it" },
             "${key}write_mode: ${client.writeMode.wire}",
             client.tokenSha256?.let { "${key}token_sha256: $it" },
-            client.created?.let { "${key}created: $it" },
-        )
+        ) + extra.map { (name, value) -> "$key$name: $value" } +
+            listOfNotNull(client.created?.let { "${key}created: $it" })
     }
+
+    /** [value] as a YAML string in double quotes. */
+    fun yaml(value: String): String = quoted(value)
 
     private fun quoted(value: String): String =
         buildString {

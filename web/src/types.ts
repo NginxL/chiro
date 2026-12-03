@@ -463,6 +463,8 @@ export type ProviderView = {
   unusable?: string | null
   warnings: string[]
   usedBy: string[]
+  /** Those of `usedBy` that are chats: they are as local as this provider. */
+  chats: string[]
 }
 
 export type AiView = { providers: ProviderView[]; editable: boolean }

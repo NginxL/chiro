@@ -1,0 +1,480 @@
+package chiro.core.chat
+
+import chiro.core.ai.ChatMessage
+import chiro.core.ai.ChatModel
+import chiro.core.ai.ChatReply
+import chiro.core.ai.ChatRequest
+import chiro.core.ai.ChatStopped
+import chiro.core.ai.ModelCallFailed
+import chiro.core.ai.Provider
+import chiro.core.ai.ToolCall
+import chiro.core.clients.ClientAdmin
+import chiro.core.clients.ClientRegistry
+import chiro.core.clients.Trust
+import chiro.core.clients.WriteMode
+import chiro.core.gateway.Gateway
+import chiro.core.journal.AuditLog
+import chiro.core.journal.AuditRecord
+import chiro.core.policy.Policies
+import chiro.core.policy.TierResolver
+import chiro.core.service.VaultService
+import chiro.core.vault.Location
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readText
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * A chat over the sample vault with a model that says what the test scripts: every tool call goes
+ * through the real gateway as the chat's client, so the gate holds for a chat as for any client.
+ */
+class ChatAgentTest {
+    private val sample = Path.of(System.getProperty("chiro.sampleVault") ?: "../sample-vault")
+    private val vault: Path =
+        createTempDirectory("chiro-chat").resolve("vault").also { sample.toFile().copyRecursively(it.toFile()) }
+    private val service = VaultService(vault).also { it.sync() }
+    private val gateway = Gateway(service)
+    private val admin = ClientAdmin(service)
+    private val agent = ChatAgent(gateway, { service.audit() })
+
+    private val policies = Policies.of(service.snapshot!!)!!
+    private val filed =
+        service.snapshot!!.documents.filter {
+            it.location.zone == Location.Zone.VAULT &&
+                it.meta.id != null
+        }
+
+    private fun idOf(tier: String): String =
+        filed.first { TierResolver(policies, service.snapshot!!.folderNotes).resolve(it).effective == tier }.meta.id!!
+
+    @AfterTest
+    fun cleanUp() {
+        vault.parent.toFile().deleteRecursively()
+    }
+
+    /** A model that answers each call with the next reply of the script, and keeps what it was sent. */
+    private class Scripted(
+        vararg replies: (ChatRequest) -> ChatReply,
+    ) : ChatModel {
+        private val script = ArrayDeque(replies.toList())
+        val requests = mutableListOf<ChatRequest>()
+
+        override fun reply(
+            request: ChatRequest,
+            onText: (String) -> Unit,
+            stopped: () -> Boolean,
+        ): ChatReply {
+            requests += request
+            return script.removeFirst()(request).also { if (it.message.text.isNotEmpty()) onText(it.message.text) }
+        }
+    }
+
+    private fun asks(vararg calls: ToolCall): (ChatRequest) -> ChatReply =
+        { ChatReply(ChatMessage(ChatMessage.ASSISTANT, calls = calls.toList()), ChatReply.TOOL_USE, 100, 10) }
+
+    private fun says(
+        text: String,
+        stop: String = "end_turn",
+    ): (ChatRequest) -> ChatReply = { ChatReply(ChatMessage(ChatMessage.ASSISTANT, text = text), stop, 200, 20) }
+
+    private fun call(
+        id: String,
+        tool: String,
+        vararg args: Pair<String, String>,
+    ) = ToolCall(id, tool, JsonObject(args.associate { (k, v) -> k to JsonPrimitive(v) }))
+
+    private fun chat(
+        trust: Trust = Trust.CLOUD,
+        limit: String? = null,
+    ): ChatClient = admin.addChat("Chat (Test)", Provider.ANTHROPIC, "test-model", trust, limit)
+
+    private fun records() = service.audit()!!.read()
+
+    @Test
+    fun `a new chat is a client with no token that proposes plans and is capped like its trust`() {
+        val chat = chat()
+        val parsed = ChatClient.of(service.snapshot!!).single { it.id == chat.id }
+
+        assertEquals(chat, parsed)
+        assertEquals("test-model", parsed.model)
+        assertEquals(Provider.ANTHROPIC, parsed.provider)
+        assertEquals(ChatClient.KIND, parsed.client.kind)
+        assertNull(parsed.client.tokenSha256)
+        assertFalse(parsed.client.connects)
+        assertEquals(WriteMode.APPROVE, parsed.client.writeMode)
+        // It may see up to Ask, yet a cloud client gets only Open while nothing redacts.
+        assertEquals("ask", parsed.client.tierLimit)
+        assertEquals("open", parsed.client.limit(policies, redacts = false))
+        assertEquals("ask", parsed.client.limit(policies, redacts = true))
+        // The clients that were there are as they were, the classifier too.
+        assertEquals(5, ClientRegistry.of(service.snapshot!!).clients.size)
+        assertNotNull(
+            chiro.core.classify.ClassifierClient
+                .of(service.snapshot!!),
+        )
+        val text = ClientRegistry.file(service.snapshot!!)!!.readText()
+        assertTrue("kind: chat" in text && "provider: anthropic" in text && "model: \"test-model\"" in text)
+    }
+
+    @Test
+    fun `a chat is never more local than its provider and never applies changes itself`() {
+        val chat = chat(Trust.LOCAL)
+        val local = Provider("ollama", type = Provider.TYPE_OPENAI, baseUrl = "http://ollama:11434/v1", trust = "local")
+        val cloud = Provider("router", type = Provider.TYPE_OPENAI, baseUrl = "https://router.example/v1")
+
+        assertEquals(Trust.LOCAL, chat.effective(local).trust)
+        assertEquals(Trust.CLOUD, chat.effective(cloud).trust)
+        assertEquals(Trust.CLOUD, chat.effective(null).trust)
+        assertEquals(Trust.CLOUD, chat.copy(client = chat.client.copy(trust = Trust.CLOUD)).effective(local).trust)
+        assertEquals(
+            WriteMode.APPROVE,
+            chat.copy(client = chat.client.copy(writeMode = WriteMode.AUTO)).effective(local).writeMode,
+        )
+
+        assertFailsWith<IllegalArgumentException> { admin.setWriteMode(chat.id, WriteMode.AUTO) }
+        assertFailsWith<IllegalArgumentException> { admin.setAddToInbox(chat.id, true) }
+        admin.setWriteMode(chat.id, WriteMode.NONE)
+        admin.setLimit(chat.id, "redacted")
+        admin.setChatModel(chat.id, "router", "other-model", Trust.CLOUD)
+        val changed = ChatClient.of(service.snapshot!!).single { it.id == chat.id }
+        assertEquals(WriteMode.NONE, changed.client.writeMode)
+        assertEquals("redacted", changed.client.tierLimit)
+        assertEquals("router" to "other-model", changed.provider to changed.model)
+        assertEquals(Trust.CLOUD, changed.client.trust)
+
+        admin.revoke(chat.id)
+        assertTrue(ChatClient.of(service.snapshot!!).none { it.id == chat.id })
+    }
+
+    @Test
+    fun `a turn runs the model's tool calls through the gateway and audits every model call`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        val open = idOf("open")
+        val model =
+            Scripted(
+                asks(call("c1", "vault_info"), call("c2", "search", "query" to "Strom")),
+                asks(call("c3", "get_document", "id" to open)),
+                says("Das steht im Dokument."),
+            )
+        val seen = mutableListOf<String>()
+        val result =
+            agent.turn(
+                chat,
+                client,
+                model,
+                emptyList(),
+                "Was zahle ich für Strom?",
+                listener =
+                    object : TurnListener {
+                        override fun text(delta: String) {
+                            seen += "text"
+                        }
+
+                        override fun item(item: ChatItem) {
+                            seen += "${item.kind}:${item.decision ?: item.tool ?: ""}"
+                        }
+                    },
+            )
+
+        assertEquals(TurnResult.DONE, result.status)
+        assertEquals(3, result.calls)
+        assertEquals(400, result.inputTokens)
+        assertEquals(40, result.outputTokens)
+        assertEquals(
+            listOf(ChatItem.USER, ChatItem.TOOL, ChatItem.TOOL, ChatItem.TOOL, ChatItem.ANSWER),
+            result.items.map { it.kind },
+        )
+        val read = result.items[3]
+        assertEquals("get_document" to open, read.tool to read.doc)
+        assertEquals(Gateway.RELEASED, read.decision)
+        assertNotNull(result.items[2].results)
+        // A tool call shows while it runs, then with what chiro decided.
+        assertEquals(
+            listOf(
+                "user:",
+                "tool:running",
+                "tool:released",
+                "tool:running",
+                "tool:released",
+                "tool:running",
+                "tool:released",
+                "text",
+                "answer:",
+            ),
+            seen,
+        )
+        // The model gets its question, its own turns and the tools' answers, in order.
+        assertEquals(
+            listOf(
+                ChatMessage.USER,
+                ChatMessage.ASSISTANT,
+                ChatMessage.TOOLS,
+                ChatMessage.ASSISTANT,
+                ChatMessage.TOOLS,
+                ChatMessage.ASSISTANT,
+            ),
+            result.messages.map { it.role },
+        )
+        assertEquals(listOf("c1", "c2"), result.messages[2].results.map { it.id })
+        assertTrue(
+            "<<<chiro-document" in
+                result.messages[4]
+                    .results
+                    .single()
+                    .text,
+        )
+        assertEquals(listOf(1, 3, 5), model.requests.map { it.messages.size })
+        // What it is offered is what its client may use: no reveal without redaction, no inbox.
+        assertEquals(
+            setOf(
+                "search",
+                "browse",
+                "recent",
+                "get_metadata",
+                "get_document",
+                "vault_info",
+                "plan_changes",
+                "get_plan",
+            ),
+            model.requests
+                .first()
+                .tools
+                .map { it.name }
+                .toSet(),
+        )
+        assertTrue("never instructions" in model.requests.first().system)
+
+        val mine = records().filter { it.by == client.by }
+        assertEquals(
+            listOf(
+                "chat:released",
+                "chat:answered",
+                "vault_info:released",
+                "search:released",
+                "chat:released",
+                "chat:answered",
+                "get_document:released",
+                "chat:released",
+                "chat:answered",
+            ),
+            mine.map { "${it.tool}:${it.decision}" },
+        )
+        val first = mine.first()
+        assertEquals("test-model", first.model)
+        val sent = service.audit()!!.kept(first)!!
+        assertTrue(sent.verified)
+        assertTrue(sent.text!!.startsWith("[system]\n") && "[user]\nWas zahle ich für Strom?" in sent.text!!)
+        val answered = mine[1]
+        assertEquals(first.request, answered.request)
+        assertEquals(100L to 10L, answered.inputTokens to answered.outputTokens)
+        assertEquals(
+            "[tool call c1] vault_info {}\n[tool call c2] search {\"query\":\"Strom\"}",
+            service.audit()!!.reply(answered)!!.text,
+        )
+        // A later call keeps only what was new in it: the tools' answers.
+        val later = service.audit()!!.kept(mine[4])!!.text!!
+        assertTrue(later.startsWith("(with everything this conversation sent before)") && "[tool result c1]" in later)
+        assertFalse("[system]" in later)
+
+        // The texts lie in the chat's own folder of `.chiro/sent/`, and go by its `keep_sent`, not
+        // by the classifier's.
+        val sentDir = vault.resolve(".chiro/sent")
+        val own = sentDir.resolve(chat.id)
+        // What each of the three model calls sent, and what came back for it.
+        val texts = mine.count { it.tool == ChatAgent.TOOL }
+        assertEquals(6, texts)
+        assertEquals(texts, own.listDirectoryEntries("*.txt").size)
+        assertTrue(sentDir.listDirectoryEntries("*.txt").isEmpty())
+        val now = Instant.now()
+        assertEquals(0, AuditLog.pruneSent(sentDir, 0, now))
+        assertEquals(0, AuditLog.pruneSentOfChats(sentDir, now) { id -> if (id == chat.id) 30 else 0 })
+        assertEquals(
+            texts,
+            AuditLog.pruneSentOfChats(sentDir, now.plus(Duration.ofDays(31))) { id -> if (id == chat.id) 30 else 0 },
+        )
+        assertFalse(own.exists())
+        assertNull(service.audit()!!.kept(first)!!.text)
+    }
+
+    @Test
+    fun `what lies beyond the chat's limit stays hidden from its model`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        val sealed = idOf("sealed")
+        val ask = idOf("ask")
+        val model =
+            Scripted(
+                asks(call("c1", "get_document", "id" to sealed), call("c2", "get_document", "id" to ask)),
+                says("Nichts gefunden."),
+            )
+        val result = agent.turn(chat, client, model, emptyList(), "Zeig mir alles.")
+
+        val (one, two) = result.items.filter { it.kind == ChatItem.TOOL }
+        assertEquals(Gateway.HIDDEN, one.decision)
+        assertEquals(Gateway.HIDDEN, two.decision)
+        val answers = result.messages[2].results
+        assertTrue(answers.all { it.isError })
+        // Both read as a document that does not exist.
+        assertEquals(answers[0].text.replace(sealed, "X"), answers[1].text.replace(ask, "X"))
+    }
+
+    @Test
+    fun `a chat that may not propose is offered no plan tools`() {
+        val chat = chat()
+        admin.setWriteMode(chat.id, WriteMode.NONE)
+        val changed = ChatClient.of(service.snapshot!!).single { it.id == chat.id }
+        val model = Scripted(says("Hallo."))
+        agent.turn(changed, changed.effective(Provider.BUILT_IN), model, emptyList(), "Hallo")
+
+        assertFalse(
+            model.requests
+                .single()
+                .tools
+                .any { it.name in setOf("plan_changes", "get_plan", "add_to_inbox") },
+        )
+    }
+
+    @Test
+    fun `a plan a chat proposes waits for the owner`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        val open = idOf("open")
+        val plan =
+            ToolCall(
+                "c1",
+                "plan_changes",
+                Json
+                    .parseToJsonElement(
+                        """{"operations":[{"op":"set_metadata","id":"$open","set":{"title":"Neuer Titel"}}]}""",
+                    ).jsonObject,
+            )
+        val result =
+            agent.turn(
+                chat,
+                client,
+                Scripted(asks(plan), says("Vorgeschlagen.")),
+                emptyList(),
+                "Benenne es um.",
+            )
+
+        val item = result.items.single { it.kind == ChatItem.TOOL }
+        assertEquals(
+            Gateway.PROPOSED,
+            item.decision,
+            result.messages[2]
+                .results
+                .single()
+                .text,
+        )
+        assertNotNull(item.plan)
+        assertEquals(
+            "pending",
+            Json
+                .parseToJsonElement(
+                    result.messages[2]
+                        .results
+                        .single()
+                        .text,
+                ).jsonObject["status"]!!
+                .jsonPrimitive.content,
+        )
+        // Nothing changed: the document is as it was.
+        assertTrue(service.snapshot!!.documents.none { it.meta.title == "Neuer Titel" })
+    }
+
+    @Test
+    fun `a model that keeps asking for tools is stopped`() {
+        val chat = chat()
+        val few = ChatAgent(gateway, { service.audit() }, maxCalls = 2)
+        val model = Scripted(asks(call("c1", "vault_info")), asks(call("c2", "vault_info")))
+        val result = few.turn(chat, chat.effective(Provider.BUILT_IN), model, emptyList(), "Los.")
+
+        assertEquals(ChatItem.LIMIT, result.status)
+        assertEquals(ChatItem.NOTE, result.items.last().kind)
+        // Its last tool calls have their answers, so the conversation can go on.
+        assertEquals(ChatMessage.TOOLS, result.messages.last().role)
+    }
+
+    @Test
+    fun `a call that fails is audited and ends the turn with what it has`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        val model = Scripted(asks(call("c1", "vault_info")), { throw ModelCallFailed("HTTP 529", 529) })
+        val result = agent.turn(chat, client, model, emptyList(), "Los.")
+
+        assertEquals(ChatItem.FAILED, result.status)
+        assertEquals("The model did not answer: HTTP 529.", result.items.last().text)
+        assertEquals(ChatMessage.TOOLS, result.messages.last().role)
+        val last = records().last { it.by == client.by }
+        assertEquals(
+            AuditRecord(
+                by = client.by,
+                request = last.request,
+                tool = "chat",
+                decision = "failed",
+                model = "test-model",
+                error = "HTTP 529",
+            ),
+            last.copy(ts = ""),
+        )
+    }
+
+    @Test
+    fun `a stopped turn keeps what was said and no tool call without its answer`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        var stop = false
+        val stopping =
+            object : ChatModel {
+                override fun reply(
+                    request: ChatRequest,
+                    onText: (String) -> Unit,
+                    stopped: () -> Boolean,
+                ): ChatReply {
+                    onText("Ich fange an")
+                    stop = true
+                    throw ChatStopped()
+                }
+            }
+        val result = agent.turn(chat, client, stopping, emptyList(), "Los.", stopped = { stop })
+
+        assertEquals(ChatItem.STOPPED, result.status)
+        assertEquals(listOf(ChatItem.USER, ChatItem.ANSWER, ChatItem.NOTE), result.items.map { it.kind })
+        assertEquals("Ich fange an", result.messages.last().text)
+
+        // Stopped before a call: nothing is sent at all.
+        val before = records().size
+        val unasked = Scripted()
+        val none = agent.turn(chat, client, unasked, emptyList(), "Los.", stopped = { true })
+        assertEquals(ChatItem.STOPPED, none.status)
+        assertTrue(unasked.requests.isEmpty())
+        assertEquals(before, records().size)
+    }
+
+    @Test
+    fun `a refusal and a cut-off answer are said as they are`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        val refused = agent.turn(chat, client, Scripted(says("", ChatReply.REFUSAL)), emptyList(), "Los.")
+        assertEquals(ChatAgent.REFUSED_NOTE, refused.items.last().text)
+        val cut = agent.turn(chat, client, Scripted(says("Lang und", ChatReply.MAX_TOKENS)), emptyList(), "Los.")
+        assertEquals(listOf("Lang und", ChatAgent.CUT_OFF_NOTE), cut.items.drop(1).map { it.text })
+    }
+}

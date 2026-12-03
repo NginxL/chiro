@@ -1,5 +1,6 @@
 package chiro.cli
 
+import chiro.core.chat.ChatClient
 import chiro.core.clients.ApiClient
 import chiro.core.clients.ClientAdmin
 import chiro.core.clients.Trust
@@ -46,7 +47,10 @@ private fun ApiClient.describe(
     policies: Policies,
     redacts: Boolean,
 ): String {
-    if (kind != null) return "$kind, not an AI client"
+    // A chat of the web app's Chat page is a client like the ones that connect; chiro's own
+    // classifier never passes the gate.
+    val chat = kind == ChatClient.KIND
+    if (kind != null && !chat) return "$kind, not an AI client"
     val served = limit(policies, redacts)
     val limit =
         when {
@@ -54,7 +58,7 @@ private fun ApiClient.describe(
             tierLimit != served -> "limit $tierLimit, but sees up to $served (no PII detector)"
             else -> "limit $served"
         }
-    return "${trust.wire}, $limit, writes ${writeMode.wire}"
+    return (if (chat) "chat, " else "") + "${trust.wire}, $limit, writes ${writeMode.wire}"
 }
 
 class ClientsList : CliktCommand(name = "list") {

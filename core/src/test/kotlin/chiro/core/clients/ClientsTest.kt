@@ -32,18 +32,21 @@ class ClientsTest {
     }
 
     @Test
-    fun `a token signs in as the client whose hash it has, never as the classifier`() {
+    fun `a token signs in as the client whose hash it has, never as the classifier or a chat`() {
         val registry = ClientRegistry.parse(clientsYaml)
-        assertEquals(3, registry.clients.size)
+        assertEquals(4, registry.clients.size)
         assertEquals("Claude Desktop (Laptop)", registry.authenticate(desktopToken)?.name)
         assertEquals(Trust.LOCAL, registry.authenticate(agentToken)?.trust)
         assertNull(registry.authenticate("sample-token-claude-desktop "))
         assertNull(registry.authenticate(""))
         assertNull(registry.authenticate(Tokens.sha256(desktopToken))) // the hash itself is no token
-        val classifier = registry.clients.single { it.kind == "classifier" }
-        assertFalse(classifier.connects)
-        val withToken = classifier.copy(tokenSha256 = Tokens.sha256("x"))
-        assertNull(ClientRegistry(listOf(withToken)).authenticate("x"))
+        // What chiro calls itself never connects, whatever a hand-written entry holds.
+        for (kind in listOf("classifier", "chat")) {
+            val own = registry.clients.single { it.kind == kind }
+            assertFalse(own.connects)
+            val withToken = own.copy(tokenSha256 = Tokens.sha256("x"))
+            assertNull(ClientRegistry(listOf(withToken)).authenticate("x"))
+        }
     }
 
     @Test

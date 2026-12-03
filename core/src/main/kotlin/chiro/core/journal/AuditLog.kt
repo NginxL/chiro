@@ -19,6 +19,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readLines
@@ -155,15 +156,17 @@ class AuditLog(
             ?.let { Files.readString(it) }
 
     /**
-     * Keeps the exact text a cloud classifier call [request] sent in `.chiro/sent/<request>.txt`,
-     * for as long as `keep_sent` says; the daily full scan prunes
-     * it ([pruneSent]). Its SHA-256 is the record's `released_sha256`. Written before the record.
+     * Keeps the exact text a model call [request] sent in `.chiro/sent/<request>.txt`, for as long
+     * as `keep_sent` says; the daily full scan prunes it ([pruneSent]). Its SHA-256 is the record's
+     * `released_sha256`. Written before the record. A chat's calls give their client's id as [of]
+     * and are kept in a folder of that name, so each chat's `keep_sent` prunes its own.
      */
     @Synchronized
     fun keep(
         request: String,
         text: String,
-    ): Path? = keepIn(request, "$request.txt", text)
+        of: String? = null,
+    ): Path? = keepIn(request, "$request.txt", text, of)
 
     /**
      * Keeps the model's reply to [request] exactly as it came back, beside what it sent, in
@@ -174,19 +177,32 @@ class AuditLog(
     fun keepReply(
         request: String,
         text: String,
-    ): Path? = keepIn(request, "$request$REPLY", text)
+        of: String? = null,
+    ): Path? = keepIn(request, "$request$REPLY", text, of)
 
     private fun keepIn(
         request: String,
         name: String,
         text: String,
+        of: String?,
     ): Path? {
         val dir = sent ?: return null
         require(Ulid.PATTERN.matches(request)) { "not a request id: $request" }
+        require(of == null || Ulid.PATTERN.matches(of)) { "not a client id: $of" }
         CacheDir.ensure(dir.parent)
-        val file = dir.createDirectories().resolve(name)
+        val file = (of?.let { dir.resolve(it) } ?: dir).createDirectories().resolve(name)
         Files.write(file, text.toByteArray(Charsets.UTF_8))
         return file
+    }
+
+    /** Where a text of [record]'s request named [name] may lie: in `.chiro/sent/`, or in its client's folder there. */
+    private fun inSent(
+        record: AuditRecord,
+        name: String,
+    ): List<Path> {
+        val dir = sent ?: return emptyList()
+        val client = record.by.removePrefix("client:").takeIf { it != record.by && Ulid.PATTERN.matches(it) }
+        return listOfNotNull(dir.resolve(name), client?.let { dir.resolve(it).resolve(name) })
     }
 
     /**
@@ -215,12 +231,13 @@ class AuditLog(
 
     private fun copyOf(record: AuditRecord): Path? {
         val request = record.request.takeIf { Ulid.PATTERN.matches(it) } ?: return null
-        return listOfNotNull(sent?.resolve("$request.txt"), dir.resolve(RELEASED).resolve("$request.txt"))
+        // A path is itself a list of its parts: it is added as one element.
+        return (inSent(record, "$request.txt") + listOf(dir.resolve(RELEASED).resolve("$request.txt")))
             .firstOrNull { it.exists() }
     }
 
-    /** A cloud classifier call that sent something: its text was kept, at least for a while. */
-    private fun keepsCopy(record: AuditRecord): Boolean = record.tool == CLASSIFY && record.releasedSha256 != null
+    /** A call to a model, the cloud classifier's or a chat's, that sent something: its text was kept, at least for a while. */
+    private fun keepsCopy(record: AuditRecord): Boolean = record.tool in MODEL_CALLS && record.releasedSha256 != null
 
     /**
      * What came back for [record], an `answered` or `failed` record, checked against its
@@ -239,7 +256,7 @@ class AuditLog(
 
     private fun replyOf(record: AuditRecord): Path? {
         val request = record.request.takeIf { Ulid.PATTERN.matches(it) } ?: return null
-        return sent?.resolve("$request$REPLY")?.takeIf { it.exists() }
+        return inSent(record, "$request$REPLY").firstOrNull { it.exists() }
     }
 
     /** A kept text and whether its SHA-256 is the one the log recorded; [text] null once pruned. */
@@ -290,9 +307,13 @@ class AuditLog(
 
         private const val CLASSIFY = "classify"
 
+        /** The records of calls chiro makes to a model itself: the cloud classifier's and a chat's. */
+        private val MODEL_CALLS = setOf(CLASSIFY, "chat")
+
         /**
-         * Removes texts in [dir] (`.chiro/sent/`), what was sent and what came back alike, older
-         * than [days] days by when they were written; 0 removes them all. Returns how many went.
+         * Removes texts in [dir] (`.chiro/sent/`, or a chat's folder in it), what was sent and what
+         * came back alike, older than [days] days by when they were written; 0 removes them all.
+         * Returns how many went.
          */
         fun pruneSent(
             dir: Path,
@@ -307,6 +328,24 @@ class AuditLog(
                 if (days <= 0 || written.isBefore(cutoff)) {
                     if (runCatching { Files.deleteIfExists(file) }.getOrDefault(false)) removed++
                 }
+            }
+            return removed
+        }
+
+        /**
+         * Prunes the folders in [dir] that hold one chat's texts each, by the days [daysOf] gives
+         * for the chat of that id, and removes a folder once it is empty. Returns how many texts went.
+         */
+        fun pruneSentOfChats(
+            dir: Path,
+            now: Instant,
+            daysOf: (String) -> Int,
+        ): Int {
+            if (!dir.exists()) return 0
+            var removed = 0
+            dir.listDirectoryEntries().filter { it.isDirectory() && Ulid.PATTERN.matches(it.name) }.forEach { folder ->
+                removed += pruneSent(folder, daysOf(folder.name), now)
+                runCatching { if (folder.listDirectoryEntries().isEmpty()) Files.deleteIfExists(folder) }
             }
             return removed
         }
