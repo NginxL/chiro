@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, message } from '../api.ts'
+import { count } from '../format.ts'
 import { useLoad } from '../hooks.ts'
 import { Wordmark } from '../icons.tsx'
 import { useLocation } from '../router.ts'
@@ -12,9 +13,16 @@ import { HttpsHelp } from '../https.tsx'
 
 type Options = { ceremony: string; publicKey: Record<string, unknown> }
 
-type SchemeFolder = { folder: string; tier?: string | null; about?: string | null }
-type Structure = { language: string; areas: { folder: string; tier?: string | null; categories: SchemeFolder[] }[] }
-type SetupView = { vault: 'blank' | 'ready'; structures: Structure[] }
+type SchemeFolder = { folder: string; tier?: string | null; about?: string | null; ids?: string | null }
+type SchemeRule = { name: string; tier?: string | null; holdYears?: number | null }
+type Structure = {
+  language: string
+  areas: { folder: string; tier?: string | null; categories: SchemeFolder[] }[]
+  rules?: SchemeRule[]
+}
+type Answer = string[] | string | boolean
+type Question = { id: string; kind: 'any' | 'one' | 'yes_or_no'; options: string[]; default: Answer }
+type SetupView = { vault: 'blank' | 'ready'; structures: Structure[]; questions?: Question[] }
 
 
 /**
@@ -278,23 +286,95 @@ function WhereTheLinkIs() {
   )
 }
 
+/** What the starter scheme's answers mean, in the words of the vault step. */
+const USES: Record<string, { label: string; hint: string }> = {
+  private: { label: 'Private papers', hint: 'Finance, health, home, official letters and more.' },
+  kids: { label: 'Children in the household', hint: 'Family benefits, childcare and school; IDs per person.' },
+  study: { label: 'Studies or training', hint: 'University or apprenticeship, and how it is paid for.' },
+  employee: { label: 'A job, now or in the past', hint: 'Employers, payslips and applications.' },
+  business: { label: 'A business of my own', hint: 'Self-employed, freelance, a trade or a company.' },
+}
+/** Children and studies add folders to the private areas: without private papers they add nothing. */
+const UNDER_PRIVATE = ['kids', 'study']
+const FORMS: Record<string, { label: string; hint: string }> = {
+  small: { label: 'No VAT on its invoices', hint: 'A small business under the threshold (Kleinunternehmer).' },
+  vat: { label: 'Charges VAT', hint: 'Freelance or a sole trader.' },
+  company: { label: 'A company', hint: 'GmbH, UG, AG and the like: annual accounts and a register.' },
+}
+const COUNTRIES: Record<string, string> = { de: 'Germany', at: 'Austria', ch: 'Switzerland', other: 'Another country' }
+
+/** The country of the browser's time zone, as the starter scheme names it. */
+function countryOfTimeZone(): string {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? ''
+  const countries: Record<string, string> = {
+    'Europe/Berlin': 'de',
+    'Europe/Busingen': 'de',
+    'Europe/Vienna': 'at',
+    'Europe/Zurich': 'ch',
+  }
+  return countries[zone] ?? 'other'
+}
+
+/** The questions' defaults, the country guessed from the time zone. */
+function firstAnswers(questions: Question[]): Record<string, Answer> {
+  const answers: Record<string, Answer> = {}
+  for (const q of questions) answers[q.id] = q.default
+  const country = questions.find((q) => q.id === 'country')
+  if (country && country.options.includes(countryOfTimeZone())) answers.country = countryOfTimeZone()
+  return answers
+}
+
 function VaultStep({ onMade }: { onMade: (to?: string) => void }) {
   const [view, setView] = useState<SetupView | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [structure, setStructure] = useState<'starter' | 'system' | 'import'>('starter')
   const [language, setLanguage] = useState(navigator.language.toLowerCase().startsWith('de') ? 'de' : 'en')
+  const [answers, setAnswers] = useState<Record<string, Answer>>({})
+  const [shown, setShown] = useState<Structure | null>(null)
+  const [previewError, setPreviewError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.get<SetupView>('/api/setup').then(setView, (e) => setLoadError(message(e)))
+    api.get<SetupView>('/api/setup').then(
+      (v) => {
+        setView(v)
+        setAnswers(firstAnswers(v.questions ?? []))
+      },
+      (e) => setLoadError(message(e)),
+    )
   }, [])
+
+  // The structure these answers make, asked shortly after the last change; a late answer to an
+  // older question is dropped.
+  const asked = useRef(0)
+  useEffect(() => {
+    if (!view?.questions?.length) return
+    const query = new URLSearchParams({ language })
+    for (const [id, value] of Object.entries(answers)) {
+      query.set(id, Array.isArray(value) ? value.join(',') : String(value))
+    }
+    const ask = ++asked.current
+    const timer = window.setTimeout(() => {
+      api.get<Structure>(`/api/setup/preview?${query}`).then(
+        (s) => {
+          if (ask !== asked.current) return
+          setShown(s)
+          setPreviewError(null)
+        },
+        (e) => {
+          if (ask === asked.current) setPreviewError(message(e))
+        },
+      )
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [view, language, answers])
 
   async function make() {
     setBusy(true)
     setError(null)
     try {
-      await api.post('/api/setup/vault', { structure, language })
+      await api.post('/api/setup/vault', { structure, language, ...(structure === 'starter' ? { answers } : {}) })
       onMade('/setup?step=policies')
     } catch (e) {
       // Made meanwhile (in a shell, or another browser): the app takes it from here.
@@ -307,7 +387,13 @@ function VaultStep({ onMade }: { onMade: (to?: string) => void }) {
 
   if (loadError) return <Notice kind="error">{loadError}</Notice>
   if (!view) return <Loading />
-  const preview = view.structures.find((s) => s.language === language) ?? view.structures[0]
+  const preview =
+    (shown?.language === language ? shown : null) ??
+    view.structures.find((s) => s.language === language) ??
+    view.structures[0]
+  const questions = view.questions ?? []
+  const uses = (answers.use as string[] | undefined) ?? []
+  const nothing = structure === 'starter' && questions.some((q) => q.id === 'use') && uses.length === 0
 
   return (
     <>
@@ -329,8 +415,8 @@ function VaultStep({ onMade }: { onMade: (to?: string) => void }) {
           <span>
             <strong>The starter structure</strong>
             <span className="muted">
-              Areas for personal paperwork: finance, work, health, home and more. Folders for sensitive papers start at
-              a stricter tier.
+              Folders for what you keep: private papers, a job, a business. A few questions below choose them. Folders
+              for sensitive papers start at a stricter tier.
             </span>
           </span>
         </label>
@@ -370,37 +456,28 @@ function VaultStep({ onMade }: { onMade: (to?: string) => void }) {
         </select>
       </div>
       {structure === 'import' && <ImportStart language={language} onMade={onMade} />}
-      {structure === 'starter' && preview && (
-        <details className="setup-preview">
-          <summary>Show the folders</summary>
-          <ul className="setup-tree">
-            {preview.areas.map((area) => (
-              <li key={area.folder}>
-                <span className="setup-folder">
-                  {area.folder} <TierBadge tier={area.tier} compact />
-                </span>
-                <ul>
-                  {area.categories.map((c) => (
-                    <li key={c.folder}>
-                      <span className="setup-folder">
-                        {c.folder} <TierBadge tier={c.tier} compact />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        </details>
+      {structure === 'starter' && questions.length > 0 && (
+        <StarterQuestions
+          questions={questions}
+          answers={answers}
+          onChange={(id, value) => setAnswers((a) => ({ ...a, [id]: value }))}
+        />
       )}
+      {structure === 'starter' && previewError && <Notice kind="error">{previewError}</Notice>}
+      {structure === 'starter' && preview && !nothing && <StarterPreview structure={preview} />}
       {structure !== 'import' && (
         <>
           <p className="muted">
             A folder without its own tier starts at Redacted: a cloud AI client sees its documents with personal data
             replaced. Policies changes that.
           </p>
+          {nothing && (
+            <p className="muted">
+              Choose what the vault is for, or start with only the System area and make the areas yourself.
+            </p>
+          )}
           <p>
-            <button className="primary" disabled={busy} onClick={() => void make()}>
+            <button className="primary" disabled={busy || nothing} onClick={() => void make()}>
               Create the vault
             </button>
           </p>
@@ -408,6 +485,175 @@ function VaultStep({ onMade }: { onMade: (to?: string) => void }) {
       )}
       {error && <Notice kind="error">{error}</Notice>}
     </>
+  )
+}
+
+/**
+ * The starter scheme's questions: what the vault is for, the business, the country. Nothing is
+ * kept of the answers; they only choose the folders, their names and the starter rules.
+ */
+function StarterQuestions({
+  questions,
+  answers,
+  onChange,
+}: {
+  questions: Question[]
+  answers: Record<string, Answer>
+  onChange: (id: string, value: Answer) => void
+}) {
+  const asked = (id: string) => questions.find((q) => q.id === id)
+  const use = asked('use')
+  const uses = (answers.use as string[] | undefined) ?? []
+  const form = asked('form')
+  const staff = asked('staff')
+  const country = asked('country')
+  const business = uses.includes('business')
+
+  function toggle(option: string, on: boolean) {
+    if (!use) return
+    const chosen = new Set(uses)
+    if (on) chosen.add(option)
+    else chosen.delete(option)
+    // Without private papers, children and studies add nothing: they go with it.
+    if (!chosen.has('private')) UNDER_PRIVATE.forEach((o) => chosen.delete(o))
+    // In the scheme's order, so the answers read the same however they were clicked.
+    onChange('use', use.options.filter((o) => chosen.has(o)))
+  }
+
+  // Children and studies sit under private papers; the rest in the scheme's order.
+  const top = use?.options.filter((o) => !UNDER_PRIVATE.includes(o)) ?? []
+  const under = use?.options.filter((o) => UNDER_PRIVATE.includes(o)) ?? []
+  const choice = (option: string, nested: boolean) => (
+    <label key={option} className={nested ? 'choice nested' : 'choice'}>
+      <input
+        type="checkbox"
+        checked={uses.includes(option)}
+        disabled={nested && !uses.includes('private')}
+        onChange={(e) => toggle(option, e.target.checked)}
+      />
+      <span>
+        <strong>{USES[option]?.label ?? option}</strong>
+        {USES[option] && <span className="muted">{USES[option].hint}</span>}
+      </span>
+    </label>
+  )
+
+  return (
+    <div className="setup-questions">
+      {use && (
+        <fieldset className="setup-choices">
+          <legend>What is the vault for? Choose all that fit.</legend>
+          {top.flatMap((option) => [
+            choice(option, false),
+            ...(option === 'private' ? under : []).map((o) => choice(o, true)),
+          ])}
+        </fieldset>
+      )}
+      {business && form && (
+        <fieldset className="setup-choices">
+          <legend>Your business</legend>
+          {form.options.map((option) => (
+            <label key={option} className="choice">
+              <input
+                type="radio"
+                name="business-form"
+                checked={answers.form === option}
+                onChange={() => onChange('form', option)}
+              />
+              <span>
+                <strong>{FORMS[option]?.label ?? option}</strong>
+                {FORMS[option] && <span className="muted">{FORMS[option].hint}</span>}
+              </span>
+            </label>
+          ))}
+          {staff && (
+            <label className="choice">
+              <input
+                type="checkbox"
+                checked={answers.staff === true}
+                onChange={(e) => onChange('staff', e.target.checked)}
+              />
+              <span>
+                <strong>It has employees</strong>
+                <span className="muted">A mini-job too. Their papers get a folder of their own, at Sealed.</span>
+              </span>
+            </label>
+          )}
+        </fieldset>
+      )}
+      {country && (
+        <div className="field setup-country">
+          <label htmlFor="vault-country">Where you live, or where the business is</label>
+          <select
+            id="vault-country"
+            value={String(answers.country)}
+            onChange={(e) => onChange('country', e.target.value)}
+          >
+            {country.options.map((option) => (
+              <option key={option} value={option}>
+                {COUNTRIES[option] ?? option}
+              </option>
+            ))}
+          </select>
+          <p className="muted">
+            It names a few folders, such as the broadcasting fee, and sets how long business records are kept. The
+            folder names’ language is chosen above.
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The folders and rules the vault would start with, folded to a line until opened. */
+function StarterPreview({ structure }: { structure: Structure }) {
+  const areas = structure.areas.length
+  const categories = structure.areas.reduce((n, a) => n + a.categories.length, 0)
+  const rules = structure.rules ?? []
+  return (
+    <details className="setup-preview">
+      <summary>
+        Show the folders: {count(areas, 'area')}, {count(categories, 'category', 'categories')}
+        {rules.length > 0 && `, ${count(rules.length, 'rule')}`}
+      </summary>
+      <ul className="setup-tree">
+        {structure.areas.map((area) => (
+          <li key={area.folder}>
+            <span className="setup-folder">
+              {area.folder} <TierBadge tier={area.tier} compact />
+            </span>
+            <ul>
+              {area.categories.map((c) => (
+                <li key={c.folder}>
+                  <span className="setup-folder">
+                    {c.folder} <TierBadge tier={c.tier} compact />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+      {rules.length > 0 && (
+        <>
+          <p className="muted">Rules in the vault’s policies:</p>
+          <ul className="setup-rules">
+            {rules.map((r) => (
+              <li key={r.name}>
+                {r.name}
+                {r.tier && (
+                  <>
+                    {' '}
+                    → <TierBadge tier={r.tier} compact />
+                  </>
+                )}
+                {r.holdYears ? `, kept for ${count(r.holdYears, 'year')}` : ''}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </details>
   )
 }
 
