@@ -38,10 +38,10 @@ class SampleVaultTest {
 
     @Test
     fun `classifies every file`() {
-        assertEquals(59, snapshot.documents.size)
-        assertEquals(56, snapshot.documents.count { it.kind == Document.Kind.FILE })
-        assertEquals(3, snapshot.documents.count { it.kind == Document.Kind.MARKDOWN })
-        assertEquals(80, snapshot.folderNotes.size)
+        assertEquals(64, snapshot.documents.size)
+        assertEquals(60, snapshot.documents.count { it.kind == Document.Kind.FILE })
+        assertEquals(4, snapshot.documents.count { it.kind == Document.Kind.MARKDOWN })
+        assertEquals(92, snapshot.folderNotes.size)
         assertEquals(
             listOf("backup.ignore", "clients.yaml", "mirrors.yaml", "policies.yaml"),
             snapshot.systemFiles.map { it.substringAfterLast('/') }.sorted(),
@@ -51,7 +51,7 @@ class SampleVaultTest {
     @Test
     fun `sorts documents into vault, inbox and trash`() {
         val zones = snapshot.documents.groupingBy { it.location.zone }.eachCount()
-        assertEquals(mapOf(Location.Zone.VAULT to 54, Location.Zone.INBOX to 4, Location.Zone.TRASH to 1), zones)
+        assertEquals(mapOf(Location.Zone.VAULT to 59, Location.Zone.INBOX to 4, Location.Zone.TRASH to 1), zones)
         assertTrue(snapshot.documents.filter { it.location.zone == Location.Zone.VAULT }.all { it.location.id != null })
     }
 

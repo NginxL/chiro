@@ -55,6 +55,17 @@
     "suggested_tags": { "type": "array", "items": { "type": "string" } },
     "suggested_tier": { "$ref": "#/$defs/slug" },
     "suggested_by": { "type": "string", "pattern": "^client:[0-9A-HJKMNP-TV-Z]{26}$" },
+    "suggested_classifier_type": { "$ref": "#/$defs/slug" },
+    "suggested_classifier_title": { "type": "string" },
+    "suggested_classifier_correspondent": { "type": "string" },
+    "suggested_classifier_tags": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "The tags the cloud classifier added to the rules'."
+    },
+    "suggested_rules_type": { "type": "string" },
+    "suggested_rules_title": { "type": "string" },
+    "suggested_rules_correspondent": { "type": "string" },
     "trashed_at": { "type": "string", "format": "date-time" },
     "trashed_from": { "type": "string" },
     "trashed_by": { "type": "string" },

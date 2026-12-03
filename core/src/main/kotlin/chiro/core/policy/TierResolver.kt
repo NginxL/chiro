@@ -140,19 +140,5 @@ class TierResolver(
     private fun matches(
         rule: Rule,
         document: Document,
-    ): Boolean {
-        val meta = document.meta
-        if (rule.tags.isEmpty() &&
-            rule.types.isEmpty() &&
-            rule.correspondents.isEmpty() &&
-            rule.paths.isEmpty()
-        ) {
-            return false
-        }
-        if (rule.tags.isNotEmpty() && meta.tags.none { tag -> rule.tags.any { Glob(it).matches(tag) } }) return false
-        if (rule.types.isNotEmpty() && meta.type !in rule.types) return false
-        if (rule.correspondents.isNotEmpty() && meta.correspondent !in rule.correspondents) return false
-        if (rule.paths.isNotEmpty() && rule.paths.none { Glob(it).matches(document.path) }) return false
-        return true
-    }
+    ): Boolean = rule.matches(document.meta.tags, document.meta.type, document.meta.correspondent, document.path)
 }

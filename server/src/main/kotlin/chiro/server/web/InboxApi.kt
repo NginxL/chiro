@@ -33,7 +33,34 @@ data class Suggestion(
     val type: String? = null,
     val tags: List<String> = emptyList(),
     val by: String? = null,
+    /** What the cloud classifier answered beside the folder, taken or not; its tags are those it added. */
+    val classifier: SuggestedValues? = null,
+    /** The rules' values where the classifier's took their place. */
+    val rules: SuggestedValues? = null,
 )
+
+/** A suggestion's type, title, correspondent and tags as one side gave them. */
+@Serializable
+data class SuggestedValues(
+    val type: String? = null,
+    val title: String? = null,
+    val correspondent: String? = null,
+    val tags: List<String> = emptyList(),
+) {
+    companion object {
+        /** The `suggested_<side>_*` keys of a suggestion, or null when it has none. */
+        fun of(
+            suggestion: Map<String, Any?>,
+            side: String,
+        ): SuggestedValues? =
+            SuggestedValues(
+                type = suggestion["${side}_type"]?.toString(),
+                title = suggestion["${side}_title"]?.toString(),
+                correspondent = suggestion["${side}_correspondent"]?.toString(),
+                tags = (suggestion["${side}_tags"] as? List<*>)?.map { it.toString() }.orEmpty(),
+            ).takeUnless { it == SuggestedValues() }
+    }
+}
 
 @Serializable
 data class InboxDoc(
@@ -149,6 +176,8 @@ internal fun Route.inboxRoutes(context: OwnerContext) {
                                     type = it["type"]?.toString(),
                                     tags = (it["tags"] as? List<*>)?.map { t -> t.toString() }.orEmpty(),
                                     by = it["by"]?.toString(),
+                                    classifier = SuggestedValues.of(it, Inbox.CLASSIFIER),
+                                    rules = SuggestedValues.of(it, Inbox.RULES),
                                 )
                             },
                         ocr = d.meta.ocr,

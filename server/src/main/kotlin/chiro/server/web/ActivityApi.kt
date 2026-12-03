@@ -92,6 +92,13 @@ data class ClassifiedDoc(
     val agreed: Boolean = false,
     /** Whether it is filed where the answer said; null while it waits in the inbox, or without an answer. */
     val taken: Boolean? = null,
+    /** What the model answered beside the folder, as it passed chiro's checks; none in older records. */
+    val type: String? = null,
+    val tags: List<String> = emptyList(),
+    val answeredTitle: String? = null,
+    val correspondent: String? = null,
+    /** Fields whose value chiro dropped: not in the lists offered, or holding a placeholder. */
+    val dropped: List<String> = emptyList(),
 )
 
 /**
@@ -341,6 +348,11 @@ private fun classified(
         newName = answer?.name.takeIf { kind == "new" },
         agreed = answer != null && answer.chosen == answer.id && kind != "new",
         taken = taken,
+        type = answer?.type,
+        tags = answer?.tags.orEmpty(),
+        answeredTitle = answer?.title,
+        correspondent = answer?.correspondent,
+        dropped = answer?.dropped.orEmpty(),
     )
 }
 

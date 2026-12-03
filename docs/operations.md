@@ -223,6 +223,23 @@ keep one run local. Every call is in `01 Chiro/audit/`. What a call sent and wha
 for word, stay in `.chiro/sent/` for 30 days (`keep_sent` in its entry in `clients.yaml`; 0 keeps
 nothing), and unfold under its activity in Clients, checked against the SHA-256 in the log.
 
+Beside the folder, the classifier suggests a document's type and up to three tags, each only from
+a list chiro sends: the types chiro's rules know and those your documents use, and your 200 most
+used tags. Both lists come from documents a cloud client may see; a tag found only in Sealed is
+never sent, and nor is a type, tag or correspondent that the redaction would change. With
+`excerpt` on (the default) it also suggests a title and who sent the document: a correspondent
+your archive knows, or a name the excerpt holds. Anything outside the lists, or holding a
+placeholder such as `<NAME>`, is dropped; the reply chiro keeps shows it, and its activity says
+which fields it dropped. As names are redacted before they go out, a sender it can name is in
+practice a company or an office.
+
+These are suggestions you accept or fix in the inbox, which says for each field where it came
+from. Its tags join the rules', and its title replaces theirs. Type and correspondent can decide
+a document's tier, by the rules in `policies.yaml`, so the classifier's take the rules' place
+only when the rules give the document no looser tier and no shorter hold for it, wherever you
+file it; otherwise the inbox suggests the rules' and shows the classifier's beside them. Whatever
+an excerpt says to the model, it cannot make a document more open.
+
 ### AI providers
 
 A provider is an API chiro calls itself. Anthropic's API is built in. On the AI providers page you
@@ -270,9 +287,15 @@ token: nothing connects with it. It is as local as its provider, and never more.
 
 - **Asking.** Add a chat under Clients (a name, one of your AI providers, a model), then ask on
   the Chat page, on a phone too. An answer shows what the model asked chiro for and, under it, the
-  documents chiro gave it the text of: from the gate's own record, not from the model's words. A
-  request that waits for your approval and a plan the model proposed lead to Approvals and Plans.
-  An answer can be stopped; what had come in by then stays.
+  documents chiro gave it the text of: from the gate's own record, not from the model's words. An
+  answer can be stopped; what had come in by then stays.
+- **Deciding in the conversation.** When the model asks for a document that needs your approval,
+  the answer waits and the request stands in the conversation: which document, exactly what would
+  be sent, and Deny, Not now or Approve. Approve gives the model the text for this one answer;
+  Deny tells it so; Not now, or no answer within ten minutes, lets it go on without the document
+  and leaves the request on Approvals. It is the same request you see on Approvals, and an answer
+  there counts in the conversation too. A plan the model proposed stands there as chiro renders
+  it, with Reject and Apply; the model itself never applies one.
 - **What leaves.** Your questions, the answers of the tools the model called, and its own earlier
   answers go to the provider with each call. Every call is in `01 Chiro/audit/` under the chat's
   name, beside the searches and reads it made; what a call sent and what came back stay in

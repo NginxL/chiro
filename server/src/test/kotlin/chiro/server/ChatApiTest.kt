@@ -83,6 +83,32 @@ class ChatApiTest {
                                 "[DONE]",
                             )
                         }
+                        // Asked to read: after its search it reads the first hit, then says so.
+                        "lies" in asked && searched -> {
+                            val answers =
+                                messages
+                                    .takeLastWhile { it["role"]!!.jsonPrimitive.content != "user" }
+                                    .filter { it["role"]!!.jsonPrimitive.content == "tool" }
+                            if (answers.size == 1) {
+                                val hit =
+                                    Regex("\"id\":\"([0-9A-HJKMNP-TV-Z]{26})\"")
+                                        .find(answers.single()["content"]!!.jsonPrimitive.content)!!
+                                        .groupValues[1]
+                                send(
+                                    """{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,""" +
+                                        """"id":"call_2","type":"function","function":{"name":"get_document",""" +
+                                        """"arguments":"{\"id\":\"$hit\"}"}}]}}]}""",
+                                    """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
+                                    "[DONE]",
+                                )
+                            } else {
+                                send(
+                                    """{"choices":[{"delta":{"role":"assistant","content":"Gelesen."}}]}""",
+                                    """{"choices":[{"delta":{},"finish_reason":"stop"}]}""",
+                                    "[DONE]",
+                                )
+                            }
+                        }
                         // The search answered: the model says what it found, once the gate opens.
                         searched -> {
                             gate.await(20, TimeUnit.SECONDS)
@@ -419,6 +445,110 @@ class ChatApiTest {
             assertEquals(
                 "Removed 0 conversation(s).",
                 owner.postJson("/api/chat/conversations/remove-all").str("message"),
+            )
+        }
+
+    /** Sends [text] and reads the turn's events to its end; [each] sees every event as it comes. */
+    private suspend fun OwnerBrowser.turn(
+        conversation: String,
+        text: String,
+        each: suspend (JsonObject) -> Unit,
+    ): List<JsonObject> {
+        assertEquals(
+            HttpStatusCode.Accepted,
+            post("/api/chat/conversations/$conversation/messages", """{"text":"$text"}""").status,
+        )
+        val events = mutableListOf<JsonObject>()
+        client.prepareGet("/api/chat/conversations/$conversation/events").execute { response ->
+            val lines = response.bodyAsChannel()
+            while (true) {
+                val line = lines.readLine() ?: break
+                if (!line.startsWith("data: ")) continue
+                val event = Json.parseToJsonElement(line.removePrefix("data: ")).jsonObject
+                events += event
+                each(event)
+            }
+        }
+        return events
+    }
+
+    @Test
+    fun `a document that asks for approval is decided in the conversation`() =
+        testApplication {
+            chiro()
+            startApplication()
+            val owner = signedIn(vault, data)
+            val chat = owner.chatAtHome()
+            val conversation = owner.postJson("/api/chat/conversations", """{"client":"$chat"}""").str("id")!!
+
+            /** The states of the turn's `get_document` call, in the order the page saw them. */
+            fun List<JsonObject>.reading() = mapNotNull { it["item"]?.obj }.filter { it.str("call") == "call_2" }
+
+            // The turn waits at the request: it is the one on Approvals, and approving it there lets the turn go on.
+            val approved =
+                owner.turn(conversation, "Bitte lies den Arbeitsvertrag.") { event ->
+                    val item = event["item"]?.obj ?: return@turn
+                    if (item.str("waits") != "true") return@turn
+                    val waiting = owner.json("/api/approvals").jsonArray.single { it.str("id") == item.str("approval") }
+                    assertEquals("pending", waiting.str("status"))
+                    assertEquals("Home chat", waiting.str("clientName"))
+                    assertEquals("true", owner.conversation(conversation).str("running"))
+                    owner.postJson("/api/approvals/${item.str("approval")}", """{"action":"once"}""")
+                }
+            assertEquals(
+                listOf("running", "approval_required", "approved"),
+                approved.reading().map { it.str("decision") },
+            )
+            assertEquals(listOf(null, "true", null), approved.reading().map { it.str("waits") })
+            val kept = owner.finished(conversation)
+            val read = kept["items"]!!.jsonArray.single { it.str("call") == "call_2" }
+            assertEquals("approved", read.str("decision"))
+            assertEquals("false", read.str("waits"))
+            assertEquals("Gelesen.", kept["items"]!!.jsonArray.last().str("text"))
+            // The model got the text only after the approval.
+            val given =
+                seen
+                    .last()
+                    .second["messages"]!!
+                    .jsonArray
+                    .last { it.str("role") == "tool" }
+            assertTrue("<<<chiro-document" in given.str("content")!!, given.toString())
+
+            // "Not now": the turn goes on without the document, and the request stays for the Approvals page.
+            var asked: String? = null
+            val skipped =
+                owner.turn(conversation, "Bitte lies den Arbeitsvertrag noch einmal.") { event ->
+                    val item = event["item"]?.obj ?: return@turn
+                    if (item.str("waits") != "true") return@turn
+                    asked = item.str("approval")
+                    assertEquals(
+                        "It goes on without that document.",
+                        owner
+                            .postJson("/api/chat/conversations/$conversation/skip", """{"approval":"$asked"}""")
+                            .str("message"),
+                    )
+                }
+            assertEquals(
+                listOf("running", "approval_required", "approval_required"),
+                skipped.reading().map { it.str("decision") },
+            )
+            assertEquals("done", skipped.last().str("status"))
+            assertEquals(
+                "pending",
+                owner
+                    .json("/api/approvals")
+                    .jsonArray
+                    .single { it.str("id") == asked }
+                    .str("status"),
+            )
+            owner.finished(conversation)
+            assertEquals(
+                "It is not answering.",
+                owner
+                    .postJson(
+                        "/api/chat/conversations/$conversation/skip",
+                        """{"approval":"$asked"}""",
+                    ).str("message"),
             )
         }
 

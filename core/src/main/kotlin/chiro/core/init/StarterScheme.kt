@@ -75,6 +75,22 @@ data class StarterScheme(
     companion object {
         private const val RESOURCE = "/chiro/starter-scheme.yaml"
 
+        /**
+         * Every category number the bundled scheme may create, for any answers. Free, such a
+         * number is kept for a later answer rather than a gap.
+         */
+        val categoryNumbers: Set<Int> by lazy {
+            val text = StarterScheme::class.java.getResource(RESOURCE)?.readText() ?: return@lazy emptySet()
+
+            @Suppress("UNCHECKED_CAST")
+            val root = Load(LoadSettings.builder().build()).loadFromString(text) as Map<String, Any?>
+            (root["areas"] as? List<Map<String, Any?>>)
+                .orEmpty()
+                .flatMap { area -> (area["categories"] as? List<Map<String, Any?>>).orEmpty() }
+                .mapNotNull { it["number"]?.toString()?.toIntOrNull() }
+                .toSet()
+        }
+
         /** The scheme bundled with chiro, for [answers] (a question left out takes its default). */
         fun bundled(
             lang: String,

@@ -8,6 +8,7 @@ import chiro.core.ai.ChatStopped
 import chiro.core.ai.ModelCallFailed
 import chiro.core.ai.Provider
 import chiro.core.ai.ToolCall
+import chiro.core.approval.Approvals
 import chiro.core.clients.ClientAdmin
 import chiro.core.clients.ClientRegistry
 import chiro.core.clients.Trust
@@ -105,6 +106,10 @@ class ChatAgentTest {
     ): ChatClient = admin.addChat("Chat (Test)", Provider.ANTHROPIC, "test-model", trust, limit)
 
     private fun records() = service.audit()!!.read()
+
+    /** A provider on the owner's own machine, trusted as local. */
+    private val home =
+        Provider("ollama", type = Provider.TYPE_OPENAI, baseUrl = "http://ollama:11434/v1", trust = "local")
 
     @Test
     fun `a new chat is a client with no token that proposes plans and is capped like its trust`() {
@@ -397,6 +402,124 @@ class ChatAgentTest {
         )
         // Nothing changed: the document is as it was.
         assertTrue(service.snapshot!!.documents.none { it.meta.title == "Neuer Titel" })
+    }
+
+    @Test
+    fun `a document that asks for approval is decided in the conversation, and the call is made again`() {
+        val approvals = Approvals.of(vault)
+        val asking = ChatAgent(Gateway(service, approvals = approvals), { service.audit() })
+        val chat = chat(Trust.LOCAL)
+        val client = chat.effective(home)
+        val ask = idOf("ask")
+
+        /** A turn that reads the Ask document, with [decide] as the owner at the waiting request. */
+        fun turn(decide: (String) -> Boolean): Triple<TurnResult, List<ChatItem>, Scripted> {
+            val model = Scripted(asks(call("c1", "get_document", "id" to ask)), says("Soweit."))
+            val seen = mutableListOf<ChatItem>()
+            val result =
+                asking.turn(
+                    chat,
+                    client,
+                    model,
+                    emptyList(),
+                    "Lies es",
+                    listener =
+                        object : TurnListener {
+                            override fun item(item: ChatItem) {
+                                seen += item
+                            }
+                        },
+                    wait = ApprovalWait { approval, _ -> decide(approval) },
+                )
+            return Triple(result, seen.filter { it.kind == ChatItem.TOOL }, model)
+        }
+
+        // Approved: the page saw the request wait, the call was made again, and the model got the text.
+        val (approved, shown, model) =
+            turn { approval ->
+                assertEquals(ask, approvals.get(approval)!!.doc)
+                approvals.decide(approval, approve = true)
+                true
+            }
+        assertEquals(listOf("running", "approval_required", "approved"), shown.map { it.decision })
+        assertEquals(listOf(false, true, false), shown.map { it.waits })
+        val kept = approved.items.single { it.kind == ChatItem.TOOL }
+        assertEquals("approved", kept.decision)
+        assertEquals(ask, kept.doc)
+        assertFalse(kept.waits)
+        assertTrue(
+            "<<<chiro-document" in
+                model.requests
+                    .last()
+                    .messages
+                    .last()
+                    .results
+                    .single()
+                    .text,
+        )
+        // The gate decided both times, and its log says so: a request that waited, then the approved reading.
+        val reads = records().filter { it.tool == "get_document" && it.by == "client:${chat.id}" }
+        assertEquals(listOf("approval_required", "approved"), reads.map { it.decision })
+
+        // Not now: the turn goes on with the waiting answer, and the request stays for the Approvals page.
+        val (waiting, later, _) = turn { false }
+        assertEquals(listOf("running", "approval_required", "approval_required"), later.map { it.decision })
+        val open = waiting.items.single { it.kind == ChatItem.TOOL }
+        assertEquals("approval_required", open.decision)
+        assertFalse(open.waits)
+        assertEquals(ask, open.doc)
+        assertEquals(TurnResult.DONE, waiting.status)
+
+        // Denied, the same request this time: the call is made again too, and the model is told no.
+        val (denied, _, refused) =
+            turn { approval ->
+                approvals.decide(approval, approve = false)
+                true
+            }
+        assertEquals("denied", denied.items.single { it.kind == ChatItem.TOOL }.decision)
+        assertFalse(
+            "<<<chiro-document" in
+                refused.requests
+                    .last()
+                    .messages
+                    .last()
+                    .results
+                    .single()
+                    .text,
+        )
+    }
+
+    @Test
+    fun `a turn that is stopped does not wait for a decision`() {
+        val approvals = Approvals.of(vault)
+        val asking = ChatAgent(Gateway(service, approvals = approvals), { service.audit() })
+        val chat = chat(Trust.LOCAL)
+        var stop = false
+        var waited = 0
+        val result =
+            asking.turn(
+                chat,
+                chat.effective(home),
+                Scripted(
+                    asks(
+                        call("c1", "get_document", "id" to idOf("ask")),
+                        call("c2", "get_document", "id" to idOf("ask")),
+                    ),
+                ),
+                emptyList(),
+                "Lies es",
+                stopped = { stop },
+                wait =
+                    ApprovalWait { _, _ ->
+                        waited++
+                        stop = true
+                        false
+                    },
+            )
+        // The first call waited and was stopped there; the second found the turn stopped and did not wait.
+        assertEquals(1, waited)
+        assertEquals(ChatItem.STOPPED, result.status)
+        assertEquals(1, approvals.pending().size)
     }
 
     @Test

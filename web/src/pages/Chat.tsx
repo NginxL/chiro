@@ -1,14 +1,43 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, message } from '../api.ts'
-import { keepChoices, keptFor, opened, shortens, shown, sources, streaming, thread, tokenCount, turns, type Turn } from '../chat.ts'
+import { api, ApiError, CHANGED, message } from '../api.ts'
+import {
+  asks,
+  keepChoices,
+  keptFor,
+  opened,
+  planState,
+  proposals,
+  shortens,
+  shown,
+  sources,
+  streaming,
+  thread,
+  tokenCount,
+  turns,
+  type PlanState,
+  type Turn,
+} from '../chat.ts'
 import { count, relative, tierName } from '../format.ts'
 import { useFlight, useLoad, useMedia } from '../hooks.ts'
 import { Icon, type IconName } from '../icons.tsx'
 import { Markdown } from '../markdown.tsx'
+import { PlanCard } from '../planview.tsx'
 import { navigate } from '../router.ts'
-import { estimate } from '../usage.ts'
-import type { ChatClientView, ChatEvent, ChatItemView, ChatView, ConversationRef, ConversationView, Done } from '../types.ts'
+import type {
+  AppliedPlan,
+  ApprovalView,
+  ChatClientView,
+  ChatEvent,
+  ChatItemView,
+  ChatView,
+  ConversationRef,
+  ConversationView,
+  Done,
+  PlanView,
+} from '../types.ts'
 import { ActionBar, ConfirmButton, ConfirmDialog, Empty, ErrorBox, Link, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
+import { estimate } from '../usage.ts'
+import { Payload } from './Requests.tsx'
 
 /** The chat this browser used last: a new conversation starts with it. */
 const LAST_CHAT = 'chiro.chat'
@@ -306,8 +335,14 @@ export function ChatThread({ id }: { id: string | null }) {
   const items = shown(state)
   const atEnd = useRef(true)
   useEffect(() => {
+    // Only your own way up leaves the end: when the page grows faster than it scrolls (a card that
+    // comes right after the line it replaces), it is behind for a moment and still follows.
+    let last = window.scrollY
     const onScroll = () => {
-      atEnd.current = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120
+      const y = window.scrollY
+      if (window.innerHeight + y >= document.documentElement.scrollHeight - 120) atEnd.current = true
+      else if (y < last) atEnd.current = false
+      last = y
     }
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
@@ -318,6 +353,16 @@ export function ChatThread({ id }: { id: string | null }) {
   useLayoutEffect(() => {
     if (atEnd.current) window.scrollTo(0, document.documentElement.scrollHeight)
   }, [length, text, loaded, flying])
+  // What stands at the end can grow after it came: a request's card once chiro said what would be sent.
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!box || typeof ResizeObserver === 'undefined') return
+    const grown = new ResizeObserver(() => {
+      if (atEnd.current) window.scrollTo(0, document.documentElement.scrollHeight)
+    })
+    grown.observe(box)
+    return () => grown.disconnect()
+  }, [box])
 
   const conversation = state.conversation
   if (!conversation && state.error) {
@@ -387,7 +432,7 @@ export function ChatThread({ id }: { id: string | null }) {
   const closed = conversation ? (conversation.closed ?? null) : (fresh?.problem ?? null)
   const days = overview.data?.retentionDays
   return (
-    <div className="chat-thread">
+    <div className="chat-thread" ref={setBox}>
       <Crumbs />
       <PageHeader
         title={conversation?.title || firstWords(items) || 'New chat'}
@@ -433,7 +478,7 @@ export function ChatThread({ id }: { id: string | null }) {
             : `${chat.name} is trusted as local: it gets text in clear up to its limit.`}
         </p>
       )}
-      <Items items={items} streamed={text} running={flying} />
+      <Items items={items} streamed={text} running={flying} conversation={shownId} />
       {state.error && conversation && <ErrorBox error={state.error} onRetry={() => load(conversation.id)} />}
       {conversation && conversation.calls > 0 && !busy && (
         <p className="chat-usage muted">
@@ -518,20 +563,84 @@ function ChatLine({ chat }: { chat: ChatClientView }) {
   )
 }
 
-/** The conversation: each question, what the model did for it, its answer, and the documents the answer rests on. */
-function Items({ items, streamed, running }: { items: ChatItemView[]; streamed: string; running: boolean }) {
+/** What the page knows about the plans the model proposed: where each stands, and what you answered here. */
+type Plans = {
+  of: (id: string) => { state: PlanState; plan: PlanView | null; answered: 'applied' | 'rejected' | null }
+  answer: (id: string, outcome: 'applied' | 'rejected') => void
+}
+
+/**
+ * The conversation: each question, what the model did for it, its answer, and the documents the
+ * answer rests on. What waits for you stands where the model asked: a request as a card with your
+ * answer, a proposed plan as chiro renders it.
+ */
+function Items({
+  items,
+  streamed,
+  running,
+  conversation,
+}: {
+  items: ChatItemView[]
+  streamed: string
+  running: boolean
+  conversation: string | null
+}) {
   const all = turns(items)
+  // Which of the proposed plans still wait, and which you applied: asked once per proposal.
+  const proposed = proposals(items)
+  const asked = proposed.join(' ')
+  const lists = useLoad(
+    () =>
+      asked
+        ? Promise.all([api.get<PlanView[]>('/api/plans'), api.get<AppliedPlan[]>('/api/history?limit=200')])
+        : Promise.resolve(null),
+    [asked],
+  )
+  const [answered, setAnswered] = useState<Record<string, 'applied' | 'rejected'>>({})
+  const [waitingPlans, appliedPlans] = lists.data ?? []
+  const plans: Plans = {
+    of: (id) => ({
+      state: planState(id, waitingPlans, appliedPlans),
+      plan: waitingPlans?.find((p) => p.id === id) ?? null,
+      answered: answered[id] ?? null,
+    }),
+    answer: (id, outcome) => {
+      setAnswered((before) => ({ ...before, [id]: outcome }))
+      lists.reload()
+    },
+  }
   return (
     <ol className="chat-turns">
       {all.map((turn, i) => {
         const last = i === all.length - 1
-        return <TurnView key={i} turn={turn} streamed={last ? streamed : ''} running={last && running} />
+        return (
+          <TurnView
+            key={i}
+            turn={turn}
+            streamed={last ? streamed : ''}
+            running={last && running}
+            conversation={conversation}
+            plans={plans}
+          />
+        )
       })}
     </ol>
   )
 }
 
-function TurnView({ turn, streamed, running }: { turn: Turn; streamed: string; running: boolean }) {
+function TurnView({
+  turn,
+  streamed,
+  running,
+  conversation,
+  plans,
+}: {
+  turn: Turn
+  streamed: string
+  running: boolean
+  conversation: string | null
+  plans: Plans
+}) {
   const read = sources(turn.parts)
   // What is left after the question, in the order it happened; tool calls in a row stand as one list.
   const blocks: ReactNode[] = []
@@ -542,7 +651,7 @@ function TurnView({ turn, streamed, running }: { turn: Turn; streamed: string; r
     blocks.push(
       <ul className="chat-tools" key={`tools-${blocks.length}`}>
         {row.map((item, j) => (
-          <ToolRow key={item.call ?? j} item={item} />
+          <ToolRow key={item.call ?? j} item={item} plan={item.plan ? plans.of(item.plan) : null} />
         ))}
       </ul>,
     )
@@ -550,6 +659,23 @@ function TurnView({ turn, streamed, running }: { turn: Turn; streamed: string; r
   }
   for (const item of turn.parts) {
     if (item.kind === 'tool') {
+      // What waits for you is no line among the others: it stands on its own, with your answer.
+      if (running && conversation && asks(item)) {
+        flush()
+        blocks.push(<ApprovalCard key={`ask-${item.approval}`} item={item} conversation={conversation} />)
+        continue
+      }
+      const proposal = item.tool === 'plan_changes' && item.decision === 'proposed' && item.plan ? plans.of(item.plan) : null
+      if (proposal?.plan && item.plan) {
+        const id = item.plan
+        flush()
+        blocks.push(
+          <div className="chat-plan" key={`plan-${id}`}>
+            <PlanCard plan={proposal.plan} compact onDone={(outcome) => plans.answer(id, outcome)} />
+          </div>,
+        )
+        continue
+      }
       tools.push(item)
       continue
     }
@@ -569,7 +695,8 @@ function TurnView({ turn, streamed, running }: { turn: Turn; streamed: string; r
     }
   }
   flush()
-  const waiting = running && !streamed && !turn.parts.some((p) => p.kind === 'tool' && p.decision === 'running')
+  const waiting =
+    running && !streamed && !turn.parts.some((p) => p.kind === 'tool' && (p.decision === 'running' || asks(p)))
   return (
     <li className="chat-turn">
       {turn.question && <p className="chat-question">{turn.question.text}</p>}
@@ -606,6 +733,106 @@ function TurnView({ turn, streamed, running }: { turn: Turn; streamed: string; r
   )
 }
 
+/**
+ * A request of this chat that waits for you, where the model asked: which document, exactly what
+ * would be sent, and your answer. Deny stands at the left; Approve, the way on, at the right. The
+ * turn waits meanwhile. The same request is on Approvals, and an answer there counts here too.
+ */
+function ApprovalCard({ item, conversation }: { item: ChatItemView; conversation: string }) {
+  const id = item.approval ?? ''
+  const requests = useLoad(() => api.get<ApprovalView[]>('/api/approvals'), [id])
+  const request = requests.data?.find((r) => r.id === id) ?? null
+  const [sent, setSent] = useState<'once' | 'deny' | 'skip' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const clear = item.tool === 'reveal'
+
+  // A request came while the page was open: the count on Approvals should know.
+  useEffect(() => {
+    window.dispatchEvent(new Event(CHANGED))
+  }, [id])
+
+  // The card stays until the turn says what became of the call; a second answer is not taken meanwhile.
+  async function answer(action: 'once' | 'deny' | 'skip') {
+    setSent(action)
+    setError(null)
+    try {
+      if (action === 'skip') await api.post(`/api/chat/conversations/${conversation}/skip`, { approval: id })
+      else await api.post(`/api/approvals/${id}`, { action })
+    } catch (e) {
+      setError(message(e))
+      setSent(null)
+    }
+  }
+
+  const busy = sent !== null
+  const to = request?.trust === 'local' ? 'a local model' : 'a cloud model'
+  return (
+    <article className={`surface chat-ask${clear ? ' reveal' : ''}`}>
+      <p className="chat-ask-label">
+        <Icon name="approvals" size={15} /> Needs your approval
+      </p>
+      <h2>
+        {clear ? 'Values in clear from ' : ''}
+        <DocName item={item} />
+      </h2>
+      {request && (
+        <p className="chat-ask-facts muted">
+          <TierBadge tier={request.tier} />
+          {request.pages ? ` · pages ${request.pages}` : ''}
+          {clear ? ` · ${(request.placeholders ?? []).join(', ')}` : request.redacted ? ' · sent redacted' : ' · sent in clear'}
+          {!clear && request.reasons.length > 0 ? ` · waits because: ${request.reasons.join('; ')}` : ''}
+        </p>
+      )}
+      {requests.error && <ErrorBox error={requests.error} onRetry={requests.reload} />}
+      {request && clear && (
+        <>
+          <Notice kind="warn">
+            <strong>Clear text to {to}.</strong> Not redacted: exactly these values would leave, for one answer.
+          </Notice>
+          <pre className="extracted">{request.payload ?? '(no values)'}</pre>
+        </>
+      )}
+      {request && !clear && (
+        <>
+          <button type="button" className="link small-link handle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? 'Hide what would be sent' : 'Show what would be sent'}
+          </button>
+          {open && (
+            <Payload
+              text={request.payload ?? '(no text)'}
+              label={`Exactly what the model would get${request.redacted ? ', redacted' : ''}`}
+            />
+          )}
+        </>
+      )}
+      {error && <ErrorBox error={error} />}
+      <div className="request-actions">
+        <ActionBar
+          start={
+            <button type="button" disabled={busy} onClick={() => void answer('deny')}>
+              Deny
+            </button>
+          }
+        >
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            title="The answer goes on without this document; the request stays on Approvals."
+            onClick={() => void answer('skip')}
+          >
+            Not now
+          </button>
+          <button type="button" className="primary" disabled={busy} onClick={() => void answer('once')}>
+            {clear ? 'Show these values, once' : 'Approve'}
+          </button>
+        </ActionBar>
+      </div>
+    </article>
+  )
+}
+
 /** The model's own words, in quotes and cut at 80 characters: data, shown as text. */
 function Quoted({ text }: { text: string }) {
   const short = text.length > 80 ? `${text.slice(0, 80)}…` : text
@@ -618,8 +845,8 @@ function DocName({ item }: { item: ChatItemView }) {
 }
 
 /** A tool call in a line: what the model asked chiro for and what chiro decided. */
-function ToolRow({ item }: { item: ChatItemView }) {
-  const said = toolWords(item)
+function ToolRow({ item, plan }: { item: ChatItemView; plan: ReturnType<Plans['of']> | null }) {
+  const said = toolWords(item, plan)
   return (
     <li className={`chat-tool ${said.tone ?? ''}`}>
       <Icon name={said.icon} size={15} />
@@ -630,7 +857,7 @@ function ToolRow({ item }: { item: ChatItemView }) {
 
 type ToolWords = { icon: IconName; words: ReactNode; tone?: 'wait' | 'bad' | 'running' }
 
-function toolWords(item: ChatItemView): ToolWords {
+function toolWords(item: ChatItemView, plan: ReturnType<Plans['of']> | null): ToolWords {
   const args = item.args ?? {}
   const arg = (key: string) => (typeof args[key] === 'string' && args[key] ? (args[key] as string) : null)
   const running = item.decision === 'running'
@@ -684,9 +911,10 @@ function toolWords(item: ChatItemView): ToolWords {
         case 'approval_required':
           return {
             icon: 'approvals',
+            // What the call ended with: you had not answered then. Whether the request still waits, Approvals says.
             words: (
               <>
-                Asked to {read}. It waits for your approval: <Link to="/requests">Approvals</Link>
+                Asked to {read}. That needs your approval, and the answer went on without it: <Link to="/requests">Approvals</Link>
               </>
             ),
             tone: 'wait',
@@ -702,6 +930,21 @@ function toolWords(item: ChatItemView): ToolWords {
     case 'plan_changes':
       if (running) return { icon: 'plans', words: 'Proposing changes…', tone }
       if (item.decision === 'proposed') {
+        // A plan that waits stands as a card; this line is for one that is answered, or not known yet.
+        if (plan?.answered === 'rejected') return { icon: 'plans', words: 'Proposed changes. You rejected them; nothing changed' }
+        if (plan?.answered === 'applied' || plan?.state === 'applied') {
+          return {
+            icon: 'plans',
+            words: (
+              <>
+                Proposed changes, which you applied: <Link to="/plans?tab=applied">Applied plans</Link>
+              </>
+            ),
+          }
+        }
+        if (plan?.state === 'gone') {
+          return { icon: 'plans', words: 'Proposed changes. They no longer wait: rejected, or expired unanswered' }
+        }
         return {
           icon: 'plans',
           words: (

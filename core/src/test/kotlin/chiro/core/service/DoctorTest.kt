@@ -86,8 +86,8 @@ class DoctorTest {
 
     @Test
     fun `free categories in an area are a gap too, but x0 and the System area never are`() {
-        // 55 moved to 57: 55 and 56 are free below it.
-        vault.resolve("$area/55 Geräte & Garantien").moveTo(vault.resolve("$area/57 Geräte & Garantien"))
+        // 55 moved to 58: 56 and 57 are free below it. 55 is free too, but the starter structure keeps it.
+        vault.resolve("$area/55 Geräte & Garantien").moveTo(vault.resolve("$area/58 Geräte & Garantien"))
         // An x0 category and a .00 ID belong to the folder above.
         vault.resolve("$area/50 Verwaltung").createDirectories()
         vault.resolve("$category/52.00 Index").createDirectories()
@@ -95,8 +95,23 @@ class DoctorTest {
         val gap = gaps.single()
         assertEquals(area, gap.folder)
         assertEquals("category", gap.level)
-        assertEquals(listOf("55", "56"), gap.free)
-        assertEquals("free below 57: 55-56", gap.message)
+        assertEquals(listOf("56", "57"), gap.free)
+        assertEquals("free below 58: 56-57", gap.message)
+    }
+
+    @Test
+    fun `numbers the starter structure keeps and those below an area's x9 are no gap`() {
+        // The sample vault's 90-99 has 91-95 and 99: 96-98 lie below the catch-all.
+        assertTrue(NumberGaps.of(vault, scan()).none { it.folder.startsWith("90-99") })
+        // 54 is the starter's, for some countries: free, it is no gap ...
+        vault.resolve("$area/54 Rundfunkbeitrag").toFile().deleteRecursively()
+        assertTrue(NumberGaps.of(vault, VaultScanner(vault, verifyHashes = false).scan()).none { it.folder == area })
+        // ... and 56 is no gap either while 59 is the highest.
+        vault.resolve("$area/59 Sonstiges").createDirectories()
+        assertTrue(NumberGaps.of(vault, VaultScanner(vault, verifyHashes = false).scan()).none { it.folder == area })
+        // A number the starter does not keep, below one that is not x9, is a gap.
+        vault.resolve("$area/57 Garten").createDirectories()
+        assertEquals(listOf("56"), NumberGaps.of(vault, VaultScanner(vault, verifyHashes = false).scan()).single().free)
     }
 
     @Test

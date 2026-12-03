@@ -202,7 +202,7 @@ function Reveal({
 }
 
 /** What a client would get: the first lines, the rest one press away. */
-function Payload({ text, label }: { text: string; label: string }) {
+export function Payload({ text, label }: { text: string; label: string }) {
   const [all, setAll] = useState(false)
   const lines = text.split('\n')
   const long = lines.length > 8

@@ -529,6 +529,7 @@ fun Application.chiroModule(
                     Conversations(Conversations.locate(vault.vault, data)),
                     ChatAgent(gateway, { vault.audit() }),
                     retention = { aiSettings?.get()?.chatRetentionDays ?: AiSettings.CHAT_RETENTION_DAYS },
+                    approvals = approvals,
                 ).also { c -> monitor.subscribe(ApplicationStopped) { c.close() } }
             uploadLinkRoutes(inbox)
             // The owner's sign-in: passkeys, for the web app and the approval page alike.

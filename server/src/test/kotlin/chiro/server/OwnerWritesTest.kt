@@ -650,11 +650,11 @@ class OwnerWritesTest {
                 browser
                     .postJson(
                         "/api/folders/create",
-                        """{"parent":"90-99 Persönlich","name":"95 Vereine","tier":""}""",
+                        """{"parent":"90-99 Persönlich","name":"96 Vereine","tier":""}""",
                     ).obj
-            assertEquals("Create folder 95 Vereine", made.str("title"))
+            assertEquals("Create folder 96 Vereine", made.str("title"))
             browser.postJson("/api/plans/${made.str("id")}/apply")
-            assertTrue(vault.resolve("90-99 Persönlich/95 Vereine/95 Vereine.md").exists())
+            assertTrue(vault.resolve("90-99 Persönlich/96 Vereine/96 Vereine.md").exists())
             val taken = browser.post("/api/folders/create", """{"parent":"90-99 Persönlich","name":"91 Pässe"}""")
             assertEquals(HttpStatusCode.Conflict, taken.status)
             assertContains(taken.bodyAsText(), "91 is 91 Ausweise already; one number names one folder")
@@ -670,9 +670,9 @@ class OwnerWritesTest {
             )
 
             // The empty category goes again by a plan, its note to the trash.
-            val removal = browser.postJson("/api/folders/remove", """{"folder":"90-99 Persönlich/95 Vereine"}""").obj
-            assertEquals("Delete folder 95 Vereine", removal.str("title"))
+            val removal = browser.postJson("/api/folders/remove", """{"folder":"90-99 Persönlich/96 Vereine"}""").obj
+            assertEquals("Delete folder 96 Vereine", removal.str("title"))
             browser.postJson("/api/plans/${removal.str("id")}/apply")
-            assertFalse(vault.resolve("90-99 Persönlich/95 Vereine").exists())
+            assertFalse(vault.resolve("90-99 Persönlich/96 Vereine").exists())
         }
 }

@@ -75,9 +75,9 @@ only, their text neither indexed nor embedded. Use
 it for books and other long texts, whose words only add noise and take long to embed. The next
 rebuild of the index drops their text; the inbox is never affected.
 
-The search eval (`evals/search-questions.yaml`) runs with the tests and prints its score: 33 of
-35 with full text alone (MRR 0.83), also 33 with vectors but at MRR 0.92, on the sample vault as
-it comes, whose scans have no text layer. After OCR all 35 pass; that test runs when OCRmyPDF
+The search eval (`evals/search-questions.yaml`) runs with the tests and prints its score: 35 of
+37 with full text alone (MRR 0.84), on the sample vault as it comes, whose scans have no text
+layer. After OCR all 37 pass; that test runs when OCRmyPDF
 and Tesseract are installed (below). To measure embedding models against a real Ollama:
 
 ```bash

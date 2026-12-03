@@ -4,6 +4,9 @@ import chiro.core.ai.AiSettings
 import chiro.core.ai.ChatModel
 import chiro.core.ai.Provider
 import chiro.core.ai.Providers
+import chiro.core.approval.ApprovalRequest
+import chiro.core.approval.Approvals
+import chiro.core.chat.ApprovalWait
 import chiro.core.chat.ChatAgent
 import chiro.core.chat.ChatClient
 import chiro.core.chat.ChatItem
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -59,6 +63,15 @@ class RunningTurn(
     @Volatile
     var done = false
         private set
+
+    /** The approval requests you said "not now" to: the turn goes on without them. */
+    private val skipped = ConcurrentHashMap.newKeySet<String>()
+
+    fun skip(approval: String) {
+        skipped += approval
+    }
+
+    fun skips(approval: String): Boolean = approval in skipped
 
     internal fun emit(
         type: String,
@@ -103,6 +116,10 @@ class ChatTurns(
     private val retention: () -> Int = { AiSettings.CHAT_RETENTION_DAYS },
     /** The model of a chat; tests give their own. */
     private val model: (Provider, String) -> ChatModel = providers::chatModel,
+    /** The requests that wait for you: a turn that causes one waits for your decision in the conversation. */
+    private val approvals: Approvals? = null,
+    /** How long a turn waits for that decision before it goes on without the document. */
+    private val patience: Duration = Duration.ofMinutes(10),
 ) : AutoCloseable {
     private val turns = ConcurrentHashMap<String, RunningTurn>()
     private val threads =
@@ -254,6 +271,7 @@ class ChatTurns(
                             },
                         stopped = { turn.stop },
                         address = address,
+                        wait = waiter(turn),
                     )
                 }
             } catch (e: Exception) {
@@ -290,6 +308,51 @@ class ChatTurns(
         }
     }
 
+    /**
+     * Waits for your decision on a request [turn] caused, looking every [POLL] milliseconds: you
+     * decide it on the Chat page or on Approvals, and either way the store says so. It ends
+     * undecided when you say "not now", the turn is stopped, [patience] is over, or the request is
+     * gone.
+     */
+    private fun waiter(turn: RunningTurn): ApprovalWait? {
+        val requests = approvals ?: return null
+        return ApprovalWait { approval, stopped ->
+            val until = System.nanoTime() + patience.toNanos()
+            var decided: Boolean? = null
+            while (decided == null) {
+                decided =
+                    when {
+                        stopped() || turn.skips(approval) -> false
+                        else ->
+                            when (requests.get(approval)?.status) {
+                                ApprovalRequest.PENDING -> if (System.nanoTime() >= until) false else null
+                                ApprovalRequest.APPROVED, ApprovalRequest.DENIED -> true
+                                else -> false
+                            }
+                    }
+                if (decided == null) {
+                    try {
+                        Thread.sleep(POLL)
+                    } catch (_: InterruptedException) {
+                        // chiro is shutting down: the turn ends as a stopped one does.
+                        Thread.currentThread().interrupt()
+                        decided = false
+                    }
+                }
+            }
+            decided
+        }
+    }
+
+    /**
+     * Lets the turn running in [conversation] go on without the decision on [approval]: the model
+     * is told that the request waits, as a client that connects would be.
+     */
+    fun skip(
+        conversation: String,
+        approval: String,
+    ): Boolean = running(conversation)?.also { it.skip(approval) } != null
+
     /** Stops the turn running in [conversation], if one does: it ends with what it has. */
     fun stop(conversation: String): Boolean = running(conversation)?.also { it.stop = true } != null
 
@@ -306,5 +369,8 @@ class ChatTurns(
 
     private companion object {
         val log = LoggerFactory.getLogger("chiro.chat")!!
+
+        /** Milliseconds between two looks at a request a turn waits for. */
+        const val POLL = 250L
     }
 }

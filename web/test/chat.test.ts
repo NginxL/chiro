@@ -1,7 +1,23 @@
 // The Chat page's logic (src/chat.ts). Run with `pnpm test`.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { apply, begin, keepChoices, keptFor, opened, shortens, shown, sources, streaming, thread, tokenCount, turns } from '../src/chat.ts'
+import {
+  apply,
+  asks,
+  begin,
+  keepChoices,
+  keptFor,
+  opened,
+  planState,
+  proposals,
+  shortens,
+  shown,
+  sources,
+  streaming,
+  thread,
+  tokenCount,
+  turns,
+} from '../src/chat.ts'
 import type { ChatEvent, ChatItemView, ConversationView } from '../src/types.ts'
 
 const DOC = '01M9XDWME09KXDHGC3NE687D5M'
@@ -194,4 +210,53 @@ test('tokens and times in words', () => {
   assert.equal(shortens(0, 30), true)
   assert.equal(shortens(7, 30), false)
   assert.equal(shortens(7, 0), false)
+})
+
+test('a call that waits for your answer is asked in the conversation, until the turn says what became of it', () => {
+  const reading = { call: 'call_2', tool: 'get_document', doc: DOC, docTitle: 'Mietvertrag' }
+  const waiting = run(
+    [
+      { n: 1, type: 'item', item: tool({ ...reading, decision: 'running' }) },
+      { n: 2, type: 'item', item: tool({ ...reading, decision: 'approval_required', approval: 'a1', waits: true }) },
+    ],
+    'Lies den Mietvertrag.',
+  )
+  assert.deepEqual(waiting.items.filter(asks).map((i) => i.approval), ['a1'])
+
+  // Approved: the same call comes again with the decision, and nothing waits any more.
+  const approved = apply(waiting, { n: 3, type: 'item', item: tool({ ...reading, decision: 'approved', approval: 'a1' }) })
+  assert.equal(approved.items.length, 2)
+  assert.equal(approved.items.some(asks), false)
+  assert.deepEqual(sources(approved.items), [{ doc: DOC, title: 'Mietvertrag', redacted: false }])
+
+  // "Not now", or no answer in time: the request still waits, on Approvals, and the turn went on.
+  const left = apply(waiting, { n: 3, type: 'item', item: tool({ ...reading, decision: 'approval_required', approval: 'a1' }) })
+  assert.equal(left.items.some(asks), false)
+  assert.equal(left.items[1].decision, 'approval_required')
+
+  // What a conversation keeps never asks: only a running turn does.
+  assert.equal(asks(tool({ ...reading, decision: 'approval_required', approval: 'a1', waits: false })), false)
+  assert.equal(asks({ kind: 'answer', text: 'Gelesen.' }), false)
+})
+
+test('a proposed plan waits, was applied, or is gone', () => {
+  const items: ChatItemView[] = [
+    { kind: 'user', text: 'Markiere es als geprüft.' },
+    tool({ call: 'call_1', tool: 'plan_changes', decision: 'proposed', plan: 'p1' }),
+    tool({ call: 'call_2', tool: 'plan_changes', decision: 'refused' }),
+    tool({ call: 'call_3', tool: 'get_plan', decision: 'released', plan: 'p1' }),
+    tool({ call: 'call_4', tool: 'plan_changes', decision: 'proposed', plan: 'p2' }),
+    tool({ call: 'call_5', tool: 'plan_changes', decision: 'proposed', plan: 'p1' }),
+  ]
+  assert.deepEqual(proposals(items), ['p1', 'p2'])
+  assert.deepEqual(proposals([{ kind: 'answer', text: 'Nichts zu ändern.' }]), [])
+
+  const waiting = [{ id: 'p1' }]
+  const applied = [{ plan: 'p2' }]
+  assert.equal(planState('p1', waiting, applied), 'waits')
+  assert.equal(planState('p2', waiting, applied), 'applied')
+  assert.equal(planState('p3', waiting, applied), 'gone')
+  // Until chiro said which plans wait, the page claims nothing about one.
+  assert.equal(planState('p1', undefined, undefined), 'unknown')
+  assert.equal(planState('p1', waiting, undefined), 'unknown')
 })

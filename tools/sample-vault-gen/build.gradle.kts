@@ -13,6 +13,8 @@ application {
 }
 
 dependencies {
+    // The starter scheme is read as chiro reads it: its questions, conditions and text alternatives.
+    implementation(project(":core"))
     implementation(libs.pdfbox)
     implementation(libs.bouncycastle.pkix)
     implementation(libs.snakeyaml.engine)

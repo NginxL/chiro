@@ -1,5 +1,6 @@
 package chiro.core.vault
 
+import chiro.core.init.StarterScheme
 import java.nio.file.Path
 import java.time.ZoneOffset
 
@@ -8,6 +9,13 @@ import java.time.ZoneOffset
  * a folder that was deleted or moved, or never used. Johnny.Decimal allows them, and
  * many never use a number twice, so `chiro doctor` lists them as notices. `x0` and `.00` belong to
  * the folder above and are never a gap. The System area is chiro's and is left out.
+ *
+ * The starter structure keeps its numbers fixed whatever the setup's answers, so a new vault has
+ * free category numbers by design: a business always gets 30-39, and an answer not given leaves
+ * its number free for later. A category number the starter scheme defines for any answer is
+ * therefore no gap while it is free, unless chiro deleted its folder (its note waits in the trash).
+ * An area's `x9` is its catch-all (Sonstiges, Other) and does not count as its highest number, so
+ * the numbers below it are no gap either. Free numbers a user leaves elsewhere still show.
  */
 object NumberGaps {
     /** The free numbers of one category or area. */
@@ -78,9 +86,19 @@ object NumberGaps {
             when (place.level) {
                 "area" -> {
                     val area = place.area!!
-                    val taken = children.mapNotNull { it.category?.number }.filter { it % 10 != 0 }.toSet()
-                    gap(folder, "category", taken, area.digit * 10 + 1, { "%02d".format(it) }, trashed, place.number!!)
-                        ?.let { gaps += it }
+                    // x0 belongs to the area, and x9 is its catch-all: neither makes the numbers below it gaps.
+                    val taken =
+                        children.mapNotNull { it.category?.number }.filter { it % 10 != 0 && it % 10 != 9 }.toSet()
+                    gap(
+                        folder,
+                        "category",
+                        taken,
+                        area.digit * 10 + 1,
+                        { "%02d".format(it) },
+                        trashed,
+                        place.number!!,
+                        kept = StarterScheme.categoryNumbers,
+                    )?.let { gaps += it }
                 }
                 "category" -> {
                     val category = place.category!!
@@ -107,9 +125,11 @@ object NumberGaps {
         code: (Int) -> String,
         trashed: Map<Pair<String?, String>, String>,
         parent: String,
+        /** Numbers that are no gap while free, unless chiro deleted their folder. */
+        kept: Set<Int> = emptySet(),
     ): Gap? {
         val highest = taken.maxOrNull() ?: return null
-        val free = (first until highest).filter { it !in taken }
+        val free = (first until highest).filter { it !in taken && (it !in kept || (parent to code(it)) in trashed) }
         if (free.isEmpty()) return null
         val codes = free.map(code)
         return Gap(

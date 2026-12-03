@@ -267,7 +267,12 @@ class Importer(
                             doc = ids.getOrPut(it.relative) { Ulid.next() },
                         )
                     }
-            val view = step.view(folders(scan), examples(scan, step, scan.candidates.filter { it.certain }))
+            val view =
+                step.view(
+                    folders(scan),
+                    examples(scan, step, scan.candidates.filter { it.certain }),
+                    documents = scan.snapshot.documents,
+                )
             suggestions.putAll(step.review(view, cases, suggester))
         }
         val items = mutableListOf<ImportItem>()
@@ -505,7 +510,13 @@ class Importer(
                 )
             val picks = base.toMutableMap()
             for ((h, half) in halves.withIndex()) {
-                val view = step.view(folders(scan), examples(scan, step, halves[1 - h], everyName), everyName)
+                val view =
+                    step.view(
+                        folders(scan),
+                        examples(scan, step, halves[1 - h], everyName),
+                        everyName,
+                        scan.snapshot.documents,
+                    )
                 val cases =
                     half.map {
                         val within =

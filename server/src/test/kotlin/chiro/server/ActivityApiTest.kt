@@ -21,8 +21,10 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
@@ -92,6 +94,14 @@ class ActivityApiTest {
                                         buildJsonObject {
                                             put("n", 1)
                                             put("id", "12.01")
+                                            put("type", "invoice")
+                                            // One tag of the vault's, one made up: the second is dropped.
+                                            put(
+                                                "tags",
+                                                JsonArray(
+                                                    listOf(JsonPrimitive("finanzen/bank"), JsonPrimitive("erfunden")),
+                                                ),
+                                            )
                                         },
                                         buildJsonObject {
                                             put("n", 2)
@@ -113,7 +123,7 @@ class ActivityApiTest {
         val client = ClassifierClient.of(snapshot)!!.copy(active = true)
         val step =
             ClassifierStep(CloudClassifier(client, model, service.audit()), Policies.of(snapshot), snapshot.folderNotes)
-        val view = step.view(Suggester.folders(snapshot), emptyMap())
+        val view = step.view(Suggester.folders(snapshot), emptyMap(), documents = snapshot.documents)
         step.classifier.review(
             view,
             listOf(inVoltwerk, inBank, inInbox).mapIndexed { i, d ->
@@ -170,6 +180,11 @@ class ActivityApiTest {
                 },
             )
             assertEquals("12.01 Voltwerk Elektronik", docs[0].str("folderName"))
+            // Beside the folder: what passed, and which field held something that did not.
+            assertEquals("invoice", docs[0].str("type"))
+            assertEquals(listOf("finanzen/bank"), docs[0].obj["tags"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(listOf("tags"), docs[0].obj["dropped"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(0, docs[1].obj["tags"]!!.jsonArray.size)
             // Filed elsewhere than it suggested.
             assertEquals(inBank, docs[1].str("id"))
             assertEquals(
