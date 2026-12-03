@@ -90,6 +90,12 @@ class ChatStopped : RuntimeException("stopped")
  */
 interface ChatModel : AutoCloseable {
     /**
+     * Why no call starts now, as sentences for the owner: its provider's monthly budget is used
+     * up. Null when a call may start. Asked before a call, so that nothing is recorded as sent.
+     */
+    fun refusal(): String? = null
+
+    /**
      * Answers [request]. [onText] gets the answer's text as it comes in; [stopped] is asked while
      * it does, and a true ends the call with [ChatStopped]. Throws [ModelCallFailed] when the
      * provider brought nothing back.

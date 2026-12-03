@@ -170,6 +170,93 @@ class AiApiTest {
         }
 
     @Test
+    fun `a provider takes a monthly budget and prices, Anthropic's API too, and keeps them when it changes`() =
+        testApplication {
+            chiro()
+            startApplication()
+            val owner = signedIn(vault)
+            owner.postJson(
+                "/api/ai/providers",
+                """{"id":"router","name":"Example Router","baseUrl":"https://api.example.com/v1"}""",
+            )
+            val fresh = owner.providers().getValue("router")
+            assertEquals(null, fresh.str("budgetTokens"))
+            assertEquals(null, fresh.str("inputPrice"))
+            assertEquals(null, fresh.str("cost"))
+            assertEquals(null, fresh.str("exhausted"))
+            assertEquals("0", fresh.str("inputTokens"))
+            assertEquals("0", fresh.str("calls"))
+            // The count starts again on the first day of the next month.
+            assertEquals(
+                java.time.YearMonth
+                    .now()
+                    .plusMonths(1)
+                    .atDay(1)
+                    .toString(),
+                fresh.str("resets"),
+            )
+
+            val set =
+                owner.postJson(
+                    "/api/ai/providers/router/budget",
+                    """{"budgetTokens":2000000,"inputPrice":0.8,"outputPrice":4}""",
+                )
+            assertEquals("Example Router may use 2.0M tokens a month; 0 are used.", set.str("message"))
+            val router = owner.providers().getValue("router")
+            assertEquals("2000000", router.str("budgetTokens"))
+            assertEquals("0.8", router.str("inputPrice"))
+            assertEquals("4.0", router.str("outputPrice"))
+            // Prices and no tokens yet: an estimate of nothing.
+            assertEquals("0.0", router.str("cost"))
+
+            // Its name and address change; its budget and prices stay.
+            owner.postJson(
+                "/api/ai/providers/router",
+                """{"name":"Router","baseUrl":"https://api.example.com/v2","trust":"cloud"}""",
+            )
+            val renamed = owner.providers().getValue("router")
+            assertEquals("Router", renamed.str("name"))
+            assertEquals("2000000", renamed.str("budgetTokens"))
+            assertEquals("4.0", renamed.str("outputPrice"))
+
+            // Anthropic's own API takes a budget and prices, and stays what it is.
+            owner.postJson("/api/ai/providers/anthropic/budget", """{"budgetTokens":500000}""")
+            val builtIn = owner.providers().getValue("anthropic")
+            assertEquals("500000", builtIn.str("budgetTokens"))
+            assertEquals("true", builtIn.str("builtIn"))
+            assertEquals("cloud", builtIn.str("trust"))
+            assertEquals(null, builtIn.str("baseUrl"))
+            assertEquals(setOf("anthropic", "router"), owner.providers().keys)
+            assertEquals(
+                HttpStatusCode.Conflict,
+                owner.post("/api/ai/providers/anthropic", """{"name":"mine","trust":"local"}""").status,
+            )
+
+            // What is no budget and no price says so, and changes nothing.
+            for ((body, why) in listOf(
+                """{"budgetTokens":0}""" to "A monthly budget",
+                """{"budgetTokens":-1}""" to "A monthly budget",
+                """{"inputPrice":-0.5}""" to "A price per million tokens",
+            )) {
+                val refused = owner.post("/api/ai/providers/router/budget", body)
+                assertEquals(HttpStatusCode.BadRequest, refused.status, body)
+                assertTrue(why in refused.bodyAsText(), refused.bodyAsText())
+            }
+            assertEquals(HttpStatusCode.NotFound, owner.post("/api/ai/providers/nobody/budget", "{}").status)
+            assertEquals("2000000", owner.providers().getValue("router").str("budgetTokens"))
+
+            // Taken away again: no limit, and Anthropic's API leaves no setting behind.
+            assertEquals(
+                "Router has no monthly budget.",
+                owner.postJson("/api/ai/providers/router/budget", "{}").str("message"),
+            )
+            assertEquals(null, owner.providers().getValue("router").str("budgetTokens"))
+            owner.postJson("/api/ai/providers/anthropic/budget", "{}")
+            assertEquals(null, owner.providers().getValue("anthropic").str("budgetTokens"))
+            assertFalse("\"anthropic\"" in settings.readText(), settings.readText())
+        }
+
+    @Test
     fun `the classifier is given a model at a provider, and that provider cannot be removed`() =
         testApplication {
             chiro()

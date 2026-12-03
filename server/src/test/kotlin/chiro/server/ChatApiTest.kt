@@ -553,6 +553,131 @@ class ChatApiTest {
         }
 
     @Test
+    fun `a provider's monthly budget stops new calls, and a conversation shows what it used`() =
+        testApplication {
+            chiro()
+            startApplication()
+            val owner = signedIn(vault, data)
+            gate.countDown()
+            val chat = owner.chatAtHome()
+            // 400 tokens a month, and prices: 2 a million going in, 10 a million coming out.
+            owner.postJson("/api/ai/providers/home/budget", """{"budgetTokens":400,"inputPrice":2,"outputPrice":10}""")
+            val conversation = owner.postJson("/api/chat/conversations", """{"client":"$chat"}""").str("id")!!
+            assertEquals("0.0", owner.conversation(conversation).str("cost"))
+
+            // One question, two model calls: 132 tokens, then 335. The second starts, since tokens were left.
+            val asked =
+                owner.post(
+                    "/api/chat/conversations/$conversation/messages",
+                    """{"text":"Wo liegt mein Arbeitsvertrag?"}""",
+                )
+            assertEquals(HttpStatusCode.Accepted, asked.status)
+            val kept = owner.finished(conversation)
+            assertEquals("430", kept.str("inputTokens"))
+            assertEquals("37", kept.str("outputTokens"))
+            val cost = (430 * 2.0 + 37 * 10.0) / 1_000_000.0
+            assertEquals(cost, kept["cost"]!!.jsonPrimitive.content.toDouble(), 1e-12)
+            assertEquals("Der Vertrag liegt bei Nordlicht Software.", kept["items"]!!.jsonArray.last().str("text"))
+
+            // The month is used up: the chat says so, with the day it starts again.
+            val day =
+                java.time.YearMonth
+                    .now()
+                    .plusMonths(1)
+                    .atDay(1)
+                    .format(
+                        java.time.format.DateTimeFormatter
+                            .ofPattern("d MMMM", java.util.Locale.ENGLISH),
+                    )
+            val why =
+                "Monthly budget of \"Home model\" is used up (467 of 400 tokens). " +
+                    "It starts again on $day, or raise it under AI providers."
+            val overview = owner.json("/api/chat").obj
+            val offered = overview["chats"]!!.jsonArray.single { it.str("id") == chat }
+            assertEquals(why, offered.str("problem"))
+            assertEquals("true", offered.str("budget"))
+            // A chat whose key is missing has another reason.
+            assertEquals("false", overview["chats"]!!.jsonArray.single { it.str("id") != chat }.str("budget"))
+            val listed = overview["conversations"]!!.jsonArray.single()
+            assertEquals("430", listed.str("inputTokens"))
+            assertEquals("37", listed.str("outputTokens"))
+            assertEquals(
+                cost,
+                listed.obj["cost"]!!
+                    .jsonPrimitive.content
+                    .toDouble(),
+                1e-12,
+            )
+
+            // A new message gets no model call, and is not taken into the conversation.
+            val calls = seen.size
+            val refused =
+                owner.post(
+                    "/api/chat/conversations/$conversation/messages",
+                    """{"text":"Und der Mietvertrag?"}""",
+                )
+            assertEquals(HttpStatusCode.Conflict, refused.status)
+            assertTrue(why in refused.bodyAsText().replace("\\\"", "\""), refused.bodyAsText())
+            assertEquals(calls, seen.size)
+            val after = owner.conversation(conversation)
+            assertEquals(why, after.str("closed"))
+            assertEquals(kept["items"]!!.jsonArray.size, after["items"]!!.jsonArray.size)
+
+            // The AI providers page: this month's tokens against the budget, the estimate, and why nothing starts.
+            fun JsonObject.home() = this["providers"]!!.jsonArray.single { it.str("id") == "home" }.obj
+            val home = owner.json("/api/ai").obj.home()
+            assertEquals("400", home.str("budgetTokens"))
+            assertEquals("430", home.str("inputTokens"))
+            assertEquals("37", home.str("outputTokens"))
+            assertEquals("2", home.str("calls"))
+            assertEquals(cost, home["cost"]!!.jsonPrimitive.content.toDouble(), 1e-12)
+            assertEquals(why, home.str("exhausted"))
+            // Its key is there: the budget is no reason to set one.
+            assertEquals(null, home.str("unusable"))
+            // The Clients page says the same of the chat's provider.
+            val client =
+                owner
+                    .json("/api/clients")
+                    .obj["clients"]!!
+                    .jsonArray
+                    .single { it.str("id") == chat }
+            assertTrue("its monthly budget is used up (467 of 400 tokens)" in client.str("providerProblem")!!)
+
+            // A higher budget, and the same conversation goes on.
+            val raised = owner.postJson("/api/ai/providers/home/budget", """{"budgetTokens":100000}""")
+            assertEquals("Home model may use 100k tokens a month; 467 are used.", raised.str("message"))
+            assertEquals(
+                null,
+                owner
+                    .json("/api/ai")
+                    .obj
+                    .home()
+                    .str("exhausted"),
+            )
+            assertEquals(null, owner.conversation(conversation).str("closed"))
+            val again = owner.post("/api/chat/conversations/$conversation/messages", """{"text":"Und wo noch?"}""")
+            assertEquals(HttpStatusCode.Accepted, again.status)
+            val more = owner.finished(conversation)
+            assertEquals("860", more.str("inputTokens"))
+            // The prices went with the budget's change: no estimate any more.
+            assertEquals(null, more.str("cost"))
+            assertEquals(
+                "4",
+                owner
+                    .json("/api/ai")
+                    .obj
+                    .home()
+                    .str("calls"),
+            )
+
+            // The counts lie in the data folder, beside the settings: not in the vault, and they hold no text.
+            val counts = data.resolve("ai-usage.json").readText()
+            assertTrue("\"home\"" in counts, counts)
+            assertFalse("Arbeitsvertrag" in counts)
+            assertFalse(vault.resolve(".chiro/ai-usage.json").exists())
+        }
+
+    @Test
     fun `a chat is as local as its provider, and making that provider local is yours to confirm`() =
         testApplication {
             chiro()

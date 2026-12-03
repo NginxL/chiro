@@ -560,6 +560,50 @@ class ChatAgentTest {
     }
 
     @Test
+    fun `a model that takes no call ends the turn before anything leaves`() {
+        val chat = chat()
+        val client = chat.effective(Provider.BUILT_IN)
+        val why = "Monthly budget of \"Anthropic\" is used up (2.0M of 2.0M tokens). It starts again on 1 April."
+        // It takes the first call and refuses the second: the budget ran out between the two.
+        var left = 1
+        val model =
+            object : ChatModel {
+                var calls = 0
+
+                override fun refusal(): String? = if (left > 0) null else why
+
+                override fun reply(
+                    request: ChatRequest,
+                    onText: (String) -> Unit,
+                    stopped: () -> Boolean,
+                ): ChatReply {
+                    calls++
+                    left--
+                    return asks(call("c1", "vault_info"))(request)
+                }
+            }
+        val before = records().count { it.by == client.by && it.tool == "chat" }
+        val result = agent.turn(chat, client, model, emptyList(), "Los.")
+
+        assertEquals(ChatItem.FAILED, result.status)
+        assertEquals(why, result.items.last().text)
+        assertEquals(ChatItem.FAILED, result.items.last().note)
+        assertEquals(1, model.calls)
+        assertEquals(1, result.calls)
+        // The tool call it made has its answer, so the conversation can go on next month.
+        assertEquals(ChatMessage.TOOLS, result.messages.last().role)
+        // The one call is in the audit log, sent and answered; the refused one is not: nothing left.
+        assertEquals(2, records().count { it.by == client.by && it.tool == "chat" } - before)
+
+        left = 0
+        val refused = agent.turn(chat, client, model, emptyList(), "Noch einmal.")
+        assertEquals(listOf(ChatItem.USER, ChatItem.NOTE), refused.items.map { it.kind })
+        assertEquals(why, refused.items.last().text)
+        assertEquals(0, refused.calls)
+        assertEquals(1, model.calls)
+    }
+
+    @Test
     fun `a stopped turn keeps what was said and no tool call without its answer`() {
         val chat = chat()
         val client = chat.effective(Provider.BUILT_IN)

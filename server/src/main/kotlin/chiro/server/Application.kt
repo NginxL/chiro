@@ -3,6 +3,7 @@ package chiro.server
 import chiro.core.BuildInfo
 import chiro.core.ai.AiSettings
 import chiro.core.ai.AiSettingsStore
+import chiro.core.ai.AiUsage
 import chiro.core.ai.Providers
 import chiro.core.approval.Approvals
 import chiro.core.approval.Notifier
@@ -300,7 +301,13 @@ fun Application.chiroModule(
 
     // The AI providers chiro calls itself: Anthropic's API, and the ones set on the AI providers page.
     val aiSettings = vault?.let { v -> AiSettingsStore(backupSettings ?: AiSettingsStore.locate(v.vault, data)) }
-    val providers = Providers(settings = { aiSettings?.get() ?: AiSettings() }, env = { environment })
+    // What their calls use is counted per month, beside the settings: a provider's budget is held against it.
+    val providers =
+        Providers(
+            settings = { aiSettings?.get() ?: AiSettings() },
+            env = { environment },
+            usage = aiSettings?.let { AiUsage.beside(it.file) },
+        )
 
     // The opt-in cloud classifier, once the vault has been read.
     val cloud = AtomicReference<ClassifierSource?>()

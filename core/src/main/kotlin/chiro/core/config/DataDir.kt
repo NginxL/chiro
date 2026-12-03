@@ -37,6 +37,7 @@ object DataDir {
     const val DEFAULT = "/data"
 
     const val SETTINGS = "settings.json"
+    const val AI_USAGE = "ai-usage.json"
     const val PASSKEYS = "passkeys"
     const val SESSIONS = "sessions"
     const val CLI_KEYS = "cli-keys"

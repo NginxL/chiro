@@ -2,6 +2,7 @@ package chiro.server.web
 
 import chiro.core.ai.ModelCallFailed
 import chiro.core.ai.Provider
+import chiro.core.ai.TokenCount
 import chiro.core.chat.ChatClient
 import chiro.core.classify.ClassifierClient
 import chiro.core.clients.ClientAdmin
@@ -33,7 +34,7 @@ data class ProviderView(
     val keyFrom: String? = null,
     /** Whether calls need a key: an OpenAI-compatible address may be a local server that asks for none. */
     val needsKey: Boolean,
-    /** Why it cannot be called now, as a sentence; null when it can. */
+    /** Why it has no key to be called with, as a sentence; null when it has one or needs none. */
     val unusable: String? = null,
     /** What to know about its address and trust, each as a sentence. */
     val warnings: List<String> = emptyList(),
@@ -41,6 +42,21 @@ data class ProviderView(
     val usedBy: List<String> = emptyList(),
     /** Those of them that are chats: they are as local as this provider. */
     val chats: List<String> = emptyList(),
+    /** The tokens, in and out together, chiro's calls to it may use in a calendar month; null for no limit. */
+    val budgetTokens: Long? = null,
+    /** What a million tokens cost, going in and coming out, as you entered it: for the estimate only. */
+    val inputPrice: Double? = null,
+    val outputPrice: Double? = null,
+    /** What chiro's calls to it used in this calendar month. */
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    val calls: Long = 0,
+    /** The month's tokens at its prices, as an estimate; null when it has no prices. */
+    val cost: Double? = null,
+    /** The first day of the next month, when the count starts again. */
+    val resets: String = "",
+    /** Why no call starts now: its budget is used up. Null while calls may start. */
+    val exhausted: String? = null,
 )
 
 @Serializable
@@ -59,6 +75,14 @@ data class ProviderRequest(
     val trust: String = Trust.CLOUD.wire,
     /** For a change that makes a provider with chats local: that you have seen what they then get. */
     val confirm: Boolean = false,
+)
+
+/** A provider's monthly budget in tokens and its prices per million tokens; each null for none. */
+@Serializable
+data class ProviderBudget(
+    val budgetTokens: Long? = null,
+    val inputPrice: Double? = null,
+    val outputPrice: Double? = null,
 )
 
 @Serializable
@@ -95,7 +119,13 @@ internal fun Route.aiRoutes(context: OwnerContext) {
         val store = store(context)
         val before = own(context, call.parameters["id"])
         // Its id and type stay: clients name it by the id, and the key's variable is made from it.
-        val provider = cleaned(r, before.id, before.type)
+        // Its budget and prices are set on their own, and stay as they are here.
+        val provider =
+            cleaned(r, before.id, before.type).copy(
+                budgetTokens = before.budgetTokens,
+                inputPrice = before.inputPrice,
+                outputPrice = before.outputPrice,
+            )
         // A chat is as local as its provider. A local model gets in clear what a cloud model gets
         // redacted, so making a provider with chats local is yours to confirm.
         val chats = ChatClient.of(context.snapshot()).filter { it.provider == before.id }
@@ -131,6 +161,47 @@ internal fun Route.aiRoutes(context: OwnerContext) {
         val verb = if (chats.size == 1) "is" else "are"
         val followed = if (moves) " $names $verb ${provider.trusted.wire} now." else ""
         call.respond(Done(message = "Saved ${provider.name}.$followed"))
+    }
+    // A monthly budget in tokens, and prices for the estimate: for every provider, Anthropic's own
+    // API too, which takes nothing else. Its setting is an entry with its id that holds only these.
+    post("/ai/providers/{id}/budget") {
+        val r = call.receive<ProviderBudget>()
+        val store = store(context)
+        val before =
+            call.parameters["id"]?.let { context.providers.find(it) }
+                ?: throw ApiException(HttpStatusCode.NotFound, NO_PROVIDER)
+        val provider =
+            before.copy(
+                budgetTokens = r.budgetTokens,
+                inputPrice = r.inputPrice,
+                outputPrice = r.outputPrice,
+            )
+        val problems = provider.problems()
+        if (problems.isNotEmpty()) throw ApiException(HttpStatusCode.BadRequest, problems.joinToString(" "))
+        val limited = provider.budgetTokens != null || provider.inputPrice != null || provider.outputPrice != null
+        store.save(
+            store.get().let { s ->
+                s.copy(
+                    providers =
+                        if (provider.builtIn) {
+                            s.providers.filterNot { it.builtIn } + listOfNotNull(provider.takeIf { limited })
+                        } else {
+                            s.providers.map { if (it.id == provider.id) provider else it }
+                        },
+                )
+            },
+        )
+        val spent = context.providers.spent(provider)
+        val budget = provider.budgetTokens
+        val said =
+            when {
+                budget == null -> "${provider.name} has no monthly budget."
+                spent.exhausted -> spent.message()
+                else ->
+                    "${provider.name} may use ${TokenCount.short(budget)} tokens a month; " +
+                        "${TokenCount.short(spent.used.tokens)} are used."
+            }
+        call.respond(Done(message = said))
     }
     post("/ai/providers/{id}/remove") {
         val store = store(context)
@@ -241,6 +312,7 @@ private fun view(
 ): ProviderView {
     val key = context.providers.key(provider)
     val local = provider.looksLocal()
+    val spent = context.providers.spent(provider)
     return ProviderView(
         id = provider.id,
         name = provider.name,
@@ -251,7 +323,7 @@ private fun view(
         keyVariables = provider.keyVariables,
         keyFrom = key.via,
         needsKey = provider.needsKey,
-        unusable = context.providers.unusable(provider)?.let(::sentence),
+        unusable = context.providers.keyless(provider)?.let(::sentence),
         warnings =
             listOfNotNull(
                 "Its address does not look like your own network, yet it is trusted as local: what a local client may see goes there."
@@ -261,5 +333,14 @@ private fun view(
             ),
         usedBy = usedBy,
         chats = chats,
+        budgetTokens = provider.budgetTokens,
+        inputPrice = provider.inputPrice,
+        outputPrice = provider.outputPrice,
+        inputTokens = spent.used.inputTokens,
+        outputTokens = spent.used.outputTokens,
+        calls = spent.used.calls,
+        cost = spent.cost,
+        resets = spent.resets.toString(),
+        exhausted = spent.takeIf { it.exhausted }?.message(),
     )
 }

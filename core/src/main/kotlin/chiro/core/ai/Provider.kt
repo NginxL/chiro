@@ -28,6 +28,17 @@ data class Provider(
     val baseUrl: String? = null,
     /** `cloud`, or `local` for a model on your own machines. Declared by you, not verified. */
     val trust: String = Trust.CLOUD.wire,
+    /**
+     * The tokens, in and out together, that chiro's calls to it may use in a calendar month; null
+     * for no limit. Once they are used, no new call starts until the next month.
+     */
+    val budgetTokens: Long? = null,
+    /**
+     * What a million tokens cost, going in and coming out, as you entered it: for the estimate
+     * chiro shows beside the tokens, and for nothing else. chiro has no price list of its own.
+     */
+    val inputPrice: Double? = null,
+    val outputPrice: Double? = null,
 ) {
     /** The provider chiro has without any setting: Anthropic's API with the keys it always read. */
     val builtIn: Boolean get() = id == ANTHROPIC
@@ -45,9 +56,24 @@ data class Provider(
     /** The address with no slash at its end; null for Anthropic's own API. */
     val address: String? get() = baseUrl?.trim()?.trimEnd('/')?.ifEmpty { null }
 
+    /** What [inputTokens] and [outputTokens] cost at its prices; null when it has none. */
+    fun estimate(
+        inputTokens: Long,
+        outputTokens: Long,
+    ): Double? {
+        if (inputPrice == null && outputPrice == null) return null
+        return (inputTokens * (inputPrice ?: 0.0) + outputTokens * (outputPrice ?: 0.0)) / 1_000_000.0
+    }
+
     /** What is wrong with this provider as a setting, each as a sentence; empty when it can be saved. */
     fun problems(): List<String> {
         val problems = mutableListOf<String>()
+        if (budgetTokens != null && budgetTokens !in 1..MAX_BUDGET_TOKENS) {
+            problems += "A monthly budget is a number of tokens above zero, or none."
+        }
+        if (listOfNotNull(inputPrice, outputPrice).any { !it.isFinite() || it < 0 || it > MAX_PRICE }) {
+            problems += "A price per million tokens is a number from 0 up, or none."
+        }
         if (!ID.matches(id)) {
             problems += "An id is 1 to 32 lowercase letters, digits and single hyphens, and starts with a letter."
         }
@@ -118,6 +144,10 @@ data class Provider(
         val TYPES = listOf(TYPE_ANTHROPIC, TYPE_OPENAI)
 
         val ID = Regex("(?=.{1,32}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+
+        /** More than any month uses: a budget above it is a slip of the keyboard. */
+        const val MAX_BUDGET_TOKENS = 1_000_000_000_000L
+        const val MAX_PRICE = 1_000_000.0
 
         /** Anthropic's API, as chiro has it without any setting. */
         val BUILT_IN = Provider(id = ANTHROPIC, name = "Anthropic", type = TYPE_ANTHROPIC)

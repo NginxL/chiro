@@ -1,6 +1,7 @@
 package chiro.cli
 
 import chiro.core.ai.AiSettingsStore
+import chiro.core.ai.AiUsage
 import chiro.core.ai.Providers
 import chiro.core.classify.ClassifierClient
 import chiro.core.classify.ClassifierSource
@@ -31,7 +32,8 @@ internal fun classifier(
     return ClassifierSource(
         service,
         say = echo,
-        providers = Providers(settings = settings::get),
+        // Counted into the same months as the server's calls, so a provider's budget holds here too.
+        providers = Providers(settings = settings::get, usage = AiUsage.beside(settings.file)),
         secrets = KnownSecretsSource.fromEnvironment(),
     ).current()
 }

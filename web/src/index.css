@@ -3714,6 +3714,19 @@ table.compact th {
   transition: width 0.3s;
 }
 
+/* An AI provider's month: its tokens under its name, and the bar that fills towards its budget. */
+.provider-month {
+  margin-top: 0.15rem;
+}
+
+.provider-budget {
+  margin: 0.55rem 0 0.2rem;
+}
+
+.provider-budget.spent > span {
+  background: var(--warn);
+}
+
 /* The Doctor page: one kind of finding, what it means, and where. */
 .doctor-kind {
   border-bottom: 1px solid var(--line);

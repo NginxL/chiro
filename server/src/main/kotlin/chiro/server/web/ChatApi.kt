@@ -40,6 +40,8 @@ data class ChatClientView(
     val proposes: Boolean,
     /** Why it cannot answer now, as a sentence; null when it can. */
     val problem: String? = null,
+    /** That reason is its provider's monthly budget, which is used up. */
+    val budget: Boolean = false,
 )
 
 @Serializable
@@ -52,6 +54,11 @@ data class ConversationRef(
     val updated: String,
     /** Whether it is answering now. */
     val running: Boolean = false,
+    /** The tokens its model calls used, going in and coming out. */
+    val inputTokens: Long = 0,
+    val outputTokens: Long = 0,
+    /** What they cost at its provider's prices, as an estimate; null when the provider has none. */
+    val cost: Double? = null,
 )
 
 @Serializable
@@ -96,6 +103,8 @@ data class ConversationView(
     val outputTokens: Long,
     /** How many model calls it made. */
     val calls: Int,
+    /** What its tokens cost at its provider's prices, as an estimate; null when the provider has none. */
+    val cost: Double? = null,
     val running: Boolean,
     /** Its chat as it is now; null once that was removed. */
     val chat: ChatClientView? = null,
@@ -155,7 +164,7 @@ internal fun Route.chatRoutes(context: OwnerContext) {
         call.respond(
             ChatView(
                 chats = turns.chats().map { (chat, problem) -> chatView(context, policies, chat, problem) },
-                conversations = turns.conversations.all().map { ref(it, it.id in busy) },
+                conversations = turns.conversations.all().map { ref(context, it, it.id in busy) },
                 retentionDays = context.aiSettings?.get()?.chatRetentionDays ?: AiSettings.CHAT_RETENTION_DAYS,
                 editable = context.aiSettings != null,
             ),
@@ -310,6 +319,7 @@ private fun address(
 }
 
 private fun ref(
+    context: OwnerContext,
     conversation: Conversation,
     running: Boolean,
 ) = ConversationRef(
@@ -320,7 +330,22 @@ private fun ref(
     created = conversation.created,
     updated = conversation.updated,
     running = running,
+    inputTokens = conversation.inputTokens,
+    outputTokens = conversation.outputTokens,
+    cost = cost(context, conversation),
 )
+
+/**
+ * What [conversation]'s tokens cost at the prices its provider has now: an estimate, and null
+ * when that provider has no prices or is gone.
+ */
+private fun cost(
+    context: OwnerContext,
+    conversation: Conversation,
+): Double? =
+    conversation.provider
+        ?.let { context.providers.find(it) }
+        ?.estimate(conversation.inputTokens, conversation.outputTokens)
 
 private fun chatView(
     context: OwnerContext,
@@ -340,6 +365,7 @@ private fun chatView(
         limit = client.limit(policies, context.redaction != null),
         proposes = client.writeMode != WriteMode.NONE,
         problem = problem?.let(::sentence),
+        budget = problem != null && context.chat?.spentUp(chat) == true,
     )
 }
 
@@ -351,6 +377,7 @@ private fun view(
     val snapshot = context.snapshot()
     val running = turns.running(conversation.id) != null
     return view(snapshot, conversation, running).copy(
+        cost = cost(context, conversation),
         chat =
             turns
                 .chats()

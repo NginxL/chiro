@@ -125,7 +125,7 @@ own settings open the repository.
 | A folder's tier, `ocr: off`, `backup: exclude` | Vault, the folder's settings | the folder note |
 | What backups leave out | (a text file) | `00-09 System/01 Chiro/backup.ignore` |
 | Backups: the targets, and for all of them the times, how long snapshots stay, the checks | Backups | the `backup` part of `/data/settings.json` |
-| AI providers: name, kind, address, trust | AI providers | the `ai` part of `/data/settings.json` (never a key) |
+| AI providers: name, kind, address, trust, monthly budget in tokens, prices for an estimate | AI providers | the `ai` part of `/data/settings.json` (never a key) |
 | How many days a chat's conversations are kept (7 unless you say otherwise; 0: until you remove them) | Chat | `chatRetentionDays` in the `ai` part of `/data/settings.json` |
 | Your names, IBANs, addresses | Known secrets | `/data/known-secrets.age`, encrypted with `CHIRO_SECRETS_KEY` |
 | Passkeys and signed-in browsers | Passkeys | `/data/passkeys/`, `/data/sessions/` |
@@ -147,13 +147,13 @@ goes:
 | Place | What | Losing it costs |
 |---|---|---|
 | `00-09 System/01 Chiro/` | `policies.yaml`, `clients.yaml`, `mirrors.yaml`, `backup.ignore`; the journal, undo and audit logs | the archive's rules and history: restore it from a backup |
-| `/data` | `settings.json` (backups, AI providers), `known-secrets.age`, `passkeys/`, `sessions/`, `cli-keys/`, `setup.json`, `backup.json`; the folders `mirrors/`, `imports/`, `restic-cache/`, `restore-check/`; `chat/`, the conversations of the Chat page, which hold the document text their models were given | You are signed out until you run `chiro passkeys enroll` in the container. You set backups and AI providers again on their pages. You copy the known-secrets list back, or enter it again. Mirrors fill themselves again. The conversations are gone. The archive is not touched. |
+| `/data` | `settings.json` (backups, AI providers), `known-secrets.age`, `passkeys/`, `sessions/`, `cli-keys/`, `setup.json`, `backup.json`; the folders `mirrors/`, `imports/`, `restic-cache/`, `restore-check/`; `chat/`, the conversations of the Chat page, which hold the document text their models were given; `ai-usage.json`, the tokens each AI provider's calls used, month by month | You are signed out until you run `chiro passkeys enroll` in the container. You set backups and AI providers again on their pages. You copy the known-secrets list back, or enter it again. Mirrors fill themselves again. The conversations are gone. The month's token counts start at zero, and with them each provider's budget. The archive is not touched. |
 | `.chiro/` | the search index, embeddings, extracted text, thumbnails, the PII and injection results, plans and approvals that wait, OCR results that wait for their plan, what the classifier and the chats' models were sent and what came back (30 days) | Time: chiro builds it again. Waiting plans and approvals end as if they had expired. |
 
 Deleting `.chiro/` never signs you out and never forgets a setting.
 
 **Without a data folder**, chiro keeps `settings.json`, `passkeys/`, `sessions/`, `cli-keys/`,
-`setup.json`, `backup.json` and `chat/` in `.chiro/`. That happens when `CHIRO_DATA` is not set and `/data`
+`setup.json`, `backup.json`, `ai-usage.json` and `chat/` in `.chiro/`. That happens when `CHIRO_DATA` is not set and `/data`
 is missing, not writable, or, in a container, not mounted: for example with the CLI on a laptop. Deleting `.chiro/` then signs
 you out. Mirrors are off, and imports and test restores use the temporary folder. chiro says
 which case it is in at start, and the Server page shows the data folder. Each instance needs a
