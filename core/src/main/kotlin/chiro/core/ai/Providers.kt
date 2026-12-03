@@ -8,8 +8,8 @@ import kotlinx.serialization.json.JsonObject
 import java.time.YearMonth
 
 /**
- * A call to a provider that brought nothing back. [reason] is short and safe to log and to show:
- * an HTTP status or the kind of network error, never the provider's own message, which may quote
+ * A call to a provider that brought nothing back. [reason] is short and safe to keep for good: an
+ * HTTP status or the kind of network error, never the provider's own message, which may quote
  * what was sent.
  */
 open class ModelCallFailed(
@@ -17,7 +17,46 @@ open class ModelCallFailed(
     /** The HTTP status, when the provider answered with one. */
     val status: Int? = null,
     cause: Throwable? = null,
-) : Exception(reason, cause)
+    /**
+     * What the provider said about it in its own words ([said]): a status alone does not tell a
+     * wrong model name from a request the provider cannot read. For the owner's eyes and chiro's
+     * log, never for the audit log, which is kept for good.
+     */
+    val said: String? = null,
+) : Exception(reason, cause) {
+    companion object {
+        /** The most characters of a provider's own words that chiro shows and logs. */
+        const val MOST_SAID = 300
+
+        private const val MASKED = "(key)"
+
+        /** Shorter values are not looked for: they would mask ordinary words. */
+        private const val SHORTEST_SECRET = 8
+
+        /** What a key looks like at the providers chiro knows, a masked one too, and a bearer token. */
+        private val KEY_LIKE = Regex("""\bsk-[\w*-]{6,}|\bBearer\s+\S+""", RegexOption.IGNORE_CASE)
+        private val BLANKS = Regex("""[\s\p{Cc}\p{Cf}]+""")
+
+        /**
+         * [raw], a provider's message about a call it refused, as chiro shows and logs it: on one
+         * line, without [secrets] (what the call signed in with) or anything that looks like a
+         * key, and at most [MOST_SAID] characters. Null when it said nothing.
+         */
+        fun said(
+            raw: String?,
+            secrets: List<String?> = emptyList(),
+        ): String? {
+            var text = raw ?: return null
+            secrets.filterNotNull().filter { it.length >= SHORTEST_SECRET }.forEach { text = text.replace(it, MASKED) }
+            text = text.replace(KEY_LIKE, MASKED).replace(BLANKS, " ").trim()
+            return when {
+                text.isEmpty() -> null
+                text.length > MOST_SAID -> text.take(MOST_SAID).trimEnd() + "…"
+                else -> text
+            }
+        }
+    }
+}
 
 /** A provider's key as the app may show it: where it comes from, never its value. */
 data class ProviderKey(

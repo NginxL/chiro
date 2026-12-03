@@ -78,6 +78,8 @@ class ChatAgent(
     private val zone: ZoneId = ZoneId.systemDefault(),
     /** The most model calls one turn makes: a model that keeps asking for tools is stopped. */
     private val maxCalls: Int = MAX_CALLS,
+    /** chiro's log, for a call a provider refused: what it said is not in the audit log. */
+    private val warn: (String) -> Unit = {},
 ) {
     /**
      * Answers [text] in a conversation whose model has seen [history]. [client] is the chat as the
@@ -88,6 +90,10 @@ class ChatAgent(
      * [attached] are the documents and folders the owner attached to the question. They release
      * nothing: the model is told which of them this chat may see ([note]), and reads them through
      * the gateway like everything else.
+     *
+     * A question no answer followed stays the last message of [history]: a turn that failed
+     * before the model said anything keeps it. Asked again in the same words, it is not kept a
+     * second time, so the model reads it once.
      */
     fun turn(
         chat: ChatClient,
@@ -108,7 +114,8 @@ class ChatAgent(
                 .map { ChatTool(it.name, it.description, it.inputSchema) }
         val system = system()
         val items = mutableListOf<ChatItem>()
-        val added = mutableListOf(ChatMessage(ChatMessage.USER, text = text + note(seen(client, attached))))
+        val question = ChatMessage(ChatMessage.USER, text = text + note(seen(client, attached)))
+        val added = if (history.lastOrNull() == question) mutableListOf() else mutableListOf(question)
         var input = 0L
         var output = 0L
         var calls = 0
@@ -132,7 +139,7 @@ class ChatAgent(
 
         show(ChatItem(ChatItem.USER, text = text, attached = attached))
         // What the next call sends that no call of this conversation sent before.
-        var unsent = sent(system.takeIf { history.isEmpty() }, tools.takeIf { history.isEmpty() }, added)
+        var unsent = sent(system.takeIf { history.isEmpty() }, tools.takeIf { history.isEmpty() }, listOf(question))
         repeat(maxCalls) {
             if (stopped()) return ended(ChatItem.STOPPED, STOPPED_NOTE)
             // A provider whose monthly budget is used up gets no call: nothing leaves, nothing is recorded as sent.
@@ -175,8 +182,18 @@ class ChatAgent(
                     }
                     return ended(ChatItem.STOPPED, STOPPED_NOTE)
                 } catch (e: ModelCallFailed) {
+                    // The audit log is kept for good and gets the status alone. What the provider
+                    // said may quote a little of what was sent: that is for the owner, here in
+                    // the conversation and in chiro's log.
                     failed(log, client, chat, request, e.reason)
-                    return ended(ChatItem.FAILED, "The model did not answer: ${e.reason}.")
+                    val said = e.said
+                    warn(
+                        "Chat: ${chat.model} did not answer ${chat.name} (${e.reason})" + (said?.let { ": $it" } ?: ""),
+                    )
+                    return ended(
+                        ChatItem.FAILED,
+                        "The model did not answer: ${e.reason}." + (said?.let { " Its provider says: “$it”" } ?: ""),
+                    )
                 } catch (e: Exception) {
                     failed(log, client, chat, request, e.javaClass.simpleName)
                     return ended(ChatItem.FAILED, "The model did not answer (${e.javaClass.simpleName}).")

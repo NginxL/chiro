@@ -328,6 +328,10 @@ token: nothing connects with it. It is as local as its provider, and never more.
 - **What it used.** A conversation shows the tokens its calls used, and an estimate when its
   provider has prices. A provider whose monthly budget is used up takes no new question until the
   next month, or until you raise the budget; what was asked before stays readable.
+- **When the model does not answer.** The conversation says why: the HTTP status and, where the
+  provider gave one, its own message, shortened to 300 characters and without your key. chiro's
+  log has the same line; the audit log keeps the status alone. Your question stays in the
+  conversation, so you can ask again or just write "try again".
 - **Trust.** A chat is as local as its provider. Set a provider back to `cloud` and its chats are
   cloud clients at once; make it `local` and chiro asks first, because its chats then get in clear
   what a cloud model gets redacted.

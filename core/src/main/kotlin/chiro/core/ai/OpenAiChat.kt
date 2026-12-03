@@ -18,6 +18,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.util.stream.Stream
 
 /**
  * A chat with tools at an OpenAI-compatible chat-completions API, answered as a stream. Spoken
@@ -134,6 +135,23 @@ class OpenAiChat(
                 )
         }
 
+    /**
+     * The message an error's body names, in the forms OpenAI-compatible servers use
+     * (`error.message`, a plain `error`, `message`, `detail`); null for any other body.
+     */
+    private fun told(lines: Stream<String>): String? {
+        val body = StringBuilder()
+        for (line in lines) {
+            // An error that long is no message chiro shows.
+            if (body.length + line.length > MAX_ERROR_BODY) return null
+            body.append(line).append('\n')
+        }
+        val json = runCatching { Json.parseToJsonElement(body.toString()) as? JsonObject }.getOrNull() ?: return null
+        val error = json["error"]
+        return listOf((error as? JsonObject)?.get("message"), error, json["message"], json["detail"])
+            .firstNotNullOfOrNull { (it as? JsonPrimitive)?.takeIf { value -> value.isString }?.content }
+    }
+
     private fun stream(
         body: JsonObject,
         onText: (String) -> Unit,
@@ -158,8 +176,12 @@ class OpenAiChat(
             val response = http.send(request, HttpResponse.BodyHandlers.ofLines())
             response.body().use { lines ->
                 if (response.statusCode() !in 200..299) {
-                    // Never the body: an API's error may quote what was sent.
-                    throw ModelCallFailed("HTTP ${response.statusCode()}", response.statusCode())
+                    // Never the body as it is: only the message it names, short and without the key.
+                    throw ModelCallFailed(
+                        "HTTP ${response.statusCode()}",
+                        response.statusCode(),
+                        said = ModelCallFailed.said(told(lines), listOf(key)),
+                    )
                 }
                 for (line in lines) {
                     if (stopped()) throw ChatStopped()
@@ -246,5 +268,8 @@ class OpenAiChat(
 
         /** The statuses a provider answers a field with that it does not know. */
         private val REFUSED = setOf(400, 422)
+
+        /** The most characters of an error's body that are read for its message. */
+        private const val MAX_ERROR_BODY = 16_384
     }
 }
