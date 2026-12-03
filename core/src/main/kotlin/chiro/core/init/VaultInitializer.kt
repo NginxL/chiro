@@ -105,8 +105,8 @@ class VaultInitializer(
 
     /** A folder of the starter structure in a pattern, so the example in `backup.ignore` names one the vault has. */
     private fun backupExample(): String {
-        val area = scheme.areas.firstOrNull { it.folder.number == "30-39" }
-        val category = area?.categories?.firstOrNull { it.number == "33" } ?: return "**/*.mp4"
+        val area = scheme.areas.firstOrNull { it.folder.number == "80-89" }
+        val category = area?.categories?.firstOrNull { it.number == "83" } ?: return "**/*.mp4"
         return "${area.folder.dir}/${category.dir}/**/*.mp4"
     }
 

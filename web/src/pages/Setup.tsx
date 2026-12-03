@@ -329,8 +329,8 @@ function VaultStep({ onMade }: { onMade: (to?: string) => void }) {
           <span>
             <strong>The starter structure</strong>
             <span className="muted">
-              Ten areas for personal paperwork: finance, work, health, home and more. Folders for sensitive papers start
-              at a stricter tier.
+              Areas for personal paperwork: finance, work, health, home and more. Folders for sensitive papers start at
+              a stricter tier.
             </span>
           </span>
         </label>

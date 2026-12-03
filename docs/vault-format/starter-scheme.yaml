@@ -1,15 +1,37 @@
-# Starter Johnny.Decimal scheme for personal admin (vault format v0).
-# `chiro init` creates these areas and categories with their folder notes; IDs are created
-# as documents are filed. It is only folders and folder notes: rename, add or remove freely.
+# Starter Johnny.Decimal scheme (vault format v0).
+# `chiro init` and the setup create these areas and categories with their folder notes; IDs are
+# created as documents are filed. It is only folders and folder notes: rename, add or remove freely.
 #
+# questions: what the setup may ask. The answers only choose folders, their names and the starter
+#   rules; chiro keeps them nowhere. A question left unanswered takes its default.
+# when: the answers a folder, a rule or a text needs; every key must hold. For `use` a value means
+#   it is chosen, a list any of them, `has` all of them, `lacks` none of them. For the other
+#   questions a value means that answer, a list any of them.
+# A text is { de, en }, or a list of such texts, each with a `when`: the first that holds wins.
+# Numbers are fixed, so no answer renumbers a folder: gaps are intended, and 30-39 is kept for a
+#   business, so one can be added years later.
 # tier: set in the folder note; everything not set inherits policies.yaml `default_tier`
-# (redacted). A child can only tighten what its parents set.
+#   (redacted). A child can only tighten what its parents set.
 # ids: how IDs inside the category are meant to be cut. Document types and tags, not more
-# folders, tell a contract from a payslip.
+#   folders, tell a contract from a payslip.
 
 chiro: 0
-name: personal-admin
+name: starter
 languages: [de, en]
+
+questions:
+  use:                               # what the vault is for
+    any: [private, employee, kids, study, business]
+    default: [private, employee]
+  form:                              # the business: Kleinunternehmer, with VAT, or a company (GmbH, UG)
+    one: [small, vat, company]
+    default: small
+  staff:                             # the business has employees, a mini-job included
+    yes_or_no: true
+    default: false
+  country:                           # where one lives or the business is: names and retention
+    one: [de, at, ch, other]
+    default: de
 
 areas:
   - number: "00-09"
@@ -23,6 +45,7 @@ areas:
         about: { de: "Noch nicht geprüfte Dokumente", en: "Documents waiting for review" }
 
   - number: "10-19"
+    when: { use: private }
     name: { de: Finanzen, en: Finance }
     categories:
       - number: "11"
@@ -36,6 +59,7 @@ areas:
         ids: { de: "eine ID je Kredit", en: "one ID per loan" }
 
   - number: "20-29"
+    when: { use: employee }
     name: { de: Arbeit, en: Work }
     tier: ask
     categories:
@@ -44,22 +68,67 @@ areas:
         ids: { de: "eine ID je Arbeitgeber", en: "one ID per employer" }
       - number: "22"
         name: { de: Bewerbungen, en: Job applications }
-      - number: "23"
-        name: { de: Selbstständigkeit, en: Self-employment }
 
+  # A business, beside private papers or alone. Its categories mirror the private ones: bank 11
+  # and 34, invoices 12 and 32/33, tax 62 and 36, contracts 66 and 38.
   - number: "30-39"
-    name: { de: Freizeit, en: Leisure }
+    when: { use: business }
+    name: { de: Geschäft, en: Business }
     categories:
       - number: "31"
-        name: { de: Reisen, en: Travel }
-        ids: { de: "eine ID je Reise", en: "one ID per trip" }
+        name:
+          - { when: { form: company }, de: Gesellschaft & Register, en: Company & register }
+          - { de: Unternehmen & Anmeldungen, en: Business & registrations }
+        about:
+          - when: { form: company }
+            de: "Gesellschaftsvertrag, Handelsregister, Beschlüsse"
+            en: "Articles of association, commercial register, resolutions"
+          - de: "Gewerbeanmeldung, Steuernummer, Kammer"
+            en: "Business registration, tax number, chamber"
+        ids: { de: "eine ID je Thema", en: "one ID per matter" }
       - number: "32"
-        name: { de: Tickets & Veranstaltungen, en: Tickets & events }
+        name: { de: Ausgangsrechnungen, en: Sales invoices }
+        ids: { de: "eine ID je Geschäftsjahr", en: "one ID per financial year" }
       - number: "33"
-        name: { de: Hobbys, en: Hobbies }
-        ids: { de: "eine ID je Hobby", en: "one ID per hobby" }
+        name: { de: Eingangsrechnungen & Belege, en: Purchase invoices & receipts }
+        ids: { de: "eine ID je Geschäftsjahr", en: "one ID per financial year" }
+      - number: "34"
+        name: { de: Geschäftskonto & Zahlungen, en: Business account & payments }
+        ids: { de: "eine ID je Konto (Bank, PayPal, Kasse)", en: "one ID per account (bank, PayPal, cash)" }
+      - number: "35"
+        tier: ask
+        name:
+          - { when: { form: company }, de: Buchhaltung & Jahresabschluss, en: Bookkeeping & annual accounts }
+          - { when: { country: [de, at] }, de: Buchhaltung & EÜR, en: Bookkeeping & cash accounts }
+          - { de: Buchhaltung & Abschluss, en: Bookkeeping & year-end }
+        ids: { de: "eine ID je Geschäftsjahr", en: "one ID per financial year" }
+      - number: "36"
+        tier: ask
+        name:
+          - { when: { form: small }, de: Steuern, en: Taxes }
+          - { when: { country: ch }, de: Steuern & MWST, en: Taxes & VAT }
+          - { de: Steuern & Umsatzsteuer, en: Taxes & VAT }
+        ids:
+          - { when: { form: small }, de: "eine ID je Steuerart oder Bescheid", en: "one ID per tax or assessment" }
+          - de: "eine ID je Steuerart (Umsatzsteuer, Ertragsteuern)"
+            en: "one ID per tax (VAT, income taxes)"
+      - number: "37"
+        name: { de: Kunden & Projekte, en: Clients & projects }
+        ids: { de: "eine ID je Kunde oder Projekt", en: "one ID per client or project" }
+      - number: "38"
+        name: { de: Verträge & Versicherungen, en: Contracts & insurance }
+        ids: { de: "eine ID je Vertrag", en: "one ID per contract" }
+      - number: "39"
+        when: { staff: true }
+        tier: sealed
+        name: { de: Personal, en: Staff }
+        about:
+          de: "Daten anderer Menschen, oft mit Krankmeldungen"
+          en: "Other people's data, often with sick notes"
+        ids: { de: "eine ID je Person", en: "one ID per person" }
 
   - number: "40-49"
+    when: { use: private }
     name: { de: Gesundheit, en: Health }
     tier: sealed
     categories:
@@ -68,13 +137,18 @@ areas:
         ids: { de: "eine ID je Versicherung", en: "one ID per insurer" }
       - number: "42"
         name: { de: Arztbriefe & Befunde, en: Medical letters & results }
-        ids: { de: "eine ID je Anlass oder Praxis", en: "one ID per condition or practice" }
+        ids:
+          - { when: { use: kids }, de: "eine ID je Person", en: "one ID per person" }
+          - { de: "eine ID je Anlass oder Praxis", en: "one ID per condition or practice" }
       - number: "43"
         name: { de: Impfungen, en: Vaccinations }
+        ids:
+          - { when: { use: kids }, de: "eine ID je Person", en: "one ID per person" }
       - number: "44"
         name: { de: Rezepte & Rechnungen, en: Prescriptions & bills }
 
   - number: "50-59"
+    when: { use: private }
     name: { de: Zuhause, en: Home }
     categories:
       - number: "51"
@@ -87,13 +161,18 @@ areas:
         name: { de: Internet & Telefon, en: Internet & phone }
         ids: { de: "eine ID je Vertrag", en: "one ID per contract" }
       - number: "54"
-        name: { de: Rundfunkbeitrag, en: TV licence }
+        when: { country: [de, at, ch] }
+        name:
+          - { when: { country: at }, de: ORF-Beitrag, en: ORF fee }
+          - { when: { country: ch }, de: Radio- & TV-Abgabe, en: Radio & TV fee }
+          - { de: Rundfunkbeitrag, en: Broadcasting fee }
       - number: "55"
         name: { de: Geräte & Garantien, en: Appliances & warranties }
         tier: open
         ids: { de: "eine ID je Gerät", en: "one ID per device" }
 
   - number: "60-69"
+    when: { use: private }
     name: { de: Verwaltung, en: Admin }
     categories:
       - number: "61"
@@ -104,8 +183,13 @@ areas:
         tier: ask
         ids: { de: "eine ID je Art (Erklärungen, Bescheide, Lohnsteuer)", en: "one ID per kind (returns, assessments, payroll tax)" }
       - number: "63"
-        name: { de: Rente, en: Pension }
+        name:
+          - { when: { country: de }, de: Rente, en: Pension }
+          - { when: { country: at }, de: Pension, en: Pension }
+          - { when: { country: ch }, de: "Vorsorge (AHV, BVG, 3a)", en: "Retirement (AHV, BVG, 3a)" }
+          - { de: Altersvorsorge, en: Retirement }
       - number: "64"
+        when: { country: [de, at] }
         name: { de: Sozialversicherung, en: Social security }
       - number: "65"
         name: { de: Behörden, en: Authorities }
@@ -113,33 +197,67 @@ areas:
       - number: "66"
         name: { de: Verträge & Abos, en: Contracts & subscriptions }
         ids: { de: "eine ID je Vertrag", en: "one ID per contract" }
+      - number: "67"
+        when: { use: kids }
+        name: { de: Familienleistungen, en: Family benefits }
+        about:
+          - { when: { country: de }, de: "Kindergeld, Elterngeld, Unterhalt", en: "Child benefit, parental allowance, maintenance" }
+          - { when: { country: at }, de: "Familienbeihilfe, Kinderbetreuungsgeld", en: "Family allowance, childcare allowance" }
+          - { when: { country: ch }, de: "Kinder- und Ausbildungszulagen", en: "Child and education allowances" }
+          - { de: "Leistungen für Kinder und Eltern", en: "Benefits for children and parents" }
+        ids: { de: "eine ID je Leistung", en: "one ID per benefit" }
 
   - number: "70-79"
+    when: { use: private }
     name: { de: Bildung, en: Education }
     categories:
       - number: "71"
         name: { de: Zeugnisse & Abschlüsse, en: Certificates & degrees }
-        ids: { de: "eine ID je Schule oder Abschluss", en: "one ID per school or degree" }
+        ids:
+          - { when: { use: kids }, de: "eine ID je Person", en: "one ID per person" }
+          - { de: "eine ID je Schule oder Abschluss", en: "one ID per school or degree" }
       - number: "72"
         name: { de: Weiterbildung, en: Courses & training }
+      - number: "73"
+        when: { use: study }
+        name: { de: Studium & Ausbildung, en: University & apprenticeship }
+        ids: { de: "eine ID je Hochschule oder Ausbildung", en: "one ID per university or apprenticeship" }
+      - number: "74"
+        when: { use: study }
+        name: { de: Studienfinanzierung, en: Study funding }
+        tier: ask
+        about:
+          - { when: { country: de }, de: "BAföG, Stipendien, Studienkredit", en: "BAföG, scholarships, student loan" }
+          - { when: { country: at }, de: "Studienbeihilfe, Stipendien", en: "Study grant, scholarships" }
+          - { de: "Stipendien, Ausbildungsbeiträge, Kredite", en: "Scholarships, grants, loans" }
+      - number: "75"
+        when: { use: kids }
+        name: { de: Kita & Schule, en: Childcare & school }
+        tier: ask
+        ids: { de: "eine ID je Kind", en: "one ID per child" }
 
   - number: "80-89"
-    name: { de: Digital, en: Digital }
+    when: { use: private }
+    name: { de: Freizeit, en: Leisure }
     categories:
       - number: "81"
-        name: { de: Konten & Sicherheit, en: Accounts & security }
-        tier: sealed
-        about: { de: "Wiederherstellungscodes, 2FA-Backups", en: "Recovery codes, 2FA backups" }
+        name: { de: Reisen, en: Travel }
+        ids: { de: "eine ID je Reise", en: "one ID per trip" }
       - number: "82"
-        name: { de: Dienste & Hosting, en: Services & hosting }
-        ids: { de: "eine ID je Anbieter", en: "one ID per provider" }
+        name: { de: Tickets & Veranstaltungen, en: Tickets & events }
+      - number: "83"
+        name: { de: Hobbys & Vereine, en: Hobbies & clubs }
+        ids: { de: "eine ID je Hobby oder Verein", en: "one ID per hobby or club" }
 
   - number: "90-99"
+    when: { use: private }
     name: { de: Persönlich, en: Personal }
     categories:
       - number: "91"
         name: { de: Ausweise, en: ID documents }
         tier: sealed
+        ids:
+          - { when: { use: kids }, de: "eine ID je Person", en: "one ID per person" }
       - number: "92"
         name: { de: Urkunden, en: Certificates }
         tier: ask
@@ -148,10 +266,18 @@ areas:
         name: { de: Fahrzeuge, en: Vehicles }
         ids: { de: "eine ID je Fahrzeug", en: "one ID per vehicle" }
       - number: "94"
+        name: { de: Konten & Sicherheit, en: Accounts & security }
+        tier: sealed
+        about: { de: "Wiederherstellungscodes, 2FA-Backups", en: "Recovery codes, 2FA backups" }
+      - number: "95"
+        name: { de: Dienste & Hosting, en: Services & hosting }
+        ids: { de: "eine ID je Anbieter", en: "one ID per provider" }
+      - number: "99"
         name: { de: Sonstiges, en: Other }
 
 # Starter rules for policies.yaml. A rule's `name` and `match` are one for every language or one
-# per language, like the folder names: tags are words of the vault's language.
+# per language, like the folder names: tags are words of the vault's language. A path matches by
+# numbers, so it holds in both languages and after a rename.
 rules:
   - name: { de: "Steuerunterlagen, 10 Jahre", en: "Tax documents, 10 years" }
     match: { de: { tags: ["steuer/*"] }, en: { tags: ["tax/*"] } }
@@ -160,3 +286,27 @@ rules:
   - name: { de: Gehaltsabrechnungen, en: Payslips }
     match: { type: payslip }
     tier: ask
+
+  # A business's records. The law counts from the end of the calendar year, hold_years from the
+  # document's date, so each rule holds one year longer than the law asks. Contracts and staff
+  # get none: theirs runs from a contract's end or a person's leaving.
+  - when: { use: business, country: de }
+    name: { de: "Buchungsbelege, 8 Jahre ab Jahresende", en: "Accounting records, 8 years from year end" }
+    match: { path: ["30-39 */32 */**", "30-39 */33 */**", "30-39 */34 */**"] }
+    hold_years: 9
+  - when: { use: business, country: de }
+    name: { de: "Bücher, Abschlüsse, Steuern: 10 Jahre ab Jahresende", en: "Books, accounts, taxes: 10 years from year end" }
+    match: { path: ["30-39 */35 */**", "30-39 */36 */**"] }
+    hold_years: 11
+  - when: { use: business, country: de }
+    name: { de: "Geschäftsbriefe, 6 Jahre ab Jahresende", en: "Business letters, 6 years from year end" }
+    match: { path: ["30-39 */37 */**"] }
+    hold_years: 7
+  - when: { use: business, country: at }
+    name: { de: "Geschäftsunterlagen, 7 Jahre ab Jahresende", en: "Business records, 7 years from year end" }
+    match: { path: ["30-39 */32 */**", "30-39 */33 */**", "30-39 */34 */**", "30-39 */35 */**", "30-39 */36 */**", "30-39 */37 */**"] }
+    hold_years: 8
+  - when: { use: business, country: ch }
+    name: { de: "Geschäftsunterlagen, 10 Jahre ab Jahresende", en: "Business records, 10 years from year end" }
+    match: { path: ["30-39 */32 */**", "30-39 */33 */**", "30-39 */34 */**", "30-39 */35 */**", "30-39 */36 */**", "30-39 */37 */**"] }
+    hold_years: 11
