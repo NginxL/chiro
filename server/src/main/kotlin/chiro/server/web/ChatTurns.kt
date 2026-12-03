@@ -15,6 +15,8 @@ import chiro.core.chat.Conversations
 import chiro.core.chat.TurnListener
 import chiro.core.chat.TurnResult
 import chiro.core.clients.ApiClient
+import chiro.core.gateway.Reference
+import chiro.core.gateway.Referred
 import chiro.core.service.VaultService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -200,6 +202,22 @@ class ChatTurns(
         "${ready.chat.name} has another provider or trust than when this conversation began, and what it read then " +
             "is not sent on. Start a new conversation."
 
+    /**
+     * What the chat [id] may have of each of [attached] now, in their order, whether or not it can
+     * answer now; null when there is no such chat. For the page, before a question is sent.
+     */
+    fun seen(
+        id: String,
+        attached: List<Reference>,
+    ): List<Referred>? {
+        val chat =
+            vault.snapshot
+                ?.let { ChatClient.of(it) }
+                .orEmpty()
+                .firstOrNull { it.id == id } ?: return null
+        return agent.seen(chat.effective(providers.find(chat.provider)), attached)
+    }
+
     /** The turn running in [conversation], or null. */
     fun running(conversation: String): RunningTurn? = turns[conversation]?.takeUnless { it.done }
 
@@ -212,12 +230,14 @@ class ChatTurns(
 
     /**
      * Starts a turn that answers [text] in [conversation]. Refused while one runs in it. [address]
-     * is where the page reached chiro, for the links an answer gives.
+     * is where the page reached chiro, for the links an answer gives. [attached] are the documents
+     * and folders the question points at.
      */
     fun start(
         conversation: Conversation,
         text: String,
         address: String?,
+        attached: List<Reference> = emptyList(),
     ): RunningTurn {
         val ready = ready(conversation.client)
         // What the gateway released into a conversation was released for one provider and one
@@ -243,7 +263,7 @@ class ChatTurns(
                 trust = ready.client.trust.wire,
             )
         val titled = if (held != conversation) conversations.save(held) else conversation
-        threads.execute { run(turn, titled, ready, text, address) }
+        threads.execute { run(turn, titled, ready, text, address, attached) }
         return turn
     }
 
@@ -253,6 +273,7 @@ class ChatTurns(
         ready: ReadyChat,
         text: String,
         address: String?,
+        attached: List<Reference>,
     ) {
         val result =
             try {
@@ -272,6 +293,7 @@ class ChatTurns(
                         stopped = { turn.stop },
                         address = address,
                         wait = waiter(turn),
+                        attached = attached,
                     )
                 }
             } catch (e: Exception) {
@@ -283,7 +305,8 @@ class ChatTurns(
                         note = ChatItem.FAILED,
                     )
                 turn.emit(ChatEvent.ITEM, item = note)
-                TurnResult(listOf(ChatItem(ChatItem.USER, text = text), note), emptyList(), 0, 0, 0, ChatItem.FAILED)
+                val asked = ChatItem(ChatItem.USER, text = text, attached = attached)
+                TurnResult(listOf(asked, note), emptyList(), 0, 0, 0, ChatItem.FAILED)
             }
         try {
             // Read again: it may have been removed while the turn ran, and then stays removed.

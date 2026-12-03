@@ -14,6 +14,8 @@ import chiro.core.clients.ClientRegistry
 import chiro.core.clients.Trust
 import chiro.core.clients.WriteMode
 import chiro.core.gateway.Gateway
+import chiro.core.gateway.Reference
+import chiro.core.gateway.Referred
 import chiro.core.journal.AuditLog
 import chiro.core.journal.AuditRecord
 import chiro.core.policy.Policies
@@ -338,6 +340,110 @@ class ChatAgentTest {
         assertTrue(answers.all { it.isError })
         // Both read as a document that does not exist.
         assertEquals(answers[0].text.replace(sealed, "X"), answers[1].text.replace(ask, "X"))
+    }
+
+    @Test
+    fun `what is attached to a question reaches the model as ids and folder numbers, and never past the gate`() {
+        val chat = chat(Trust.LOCAL)
+        val client = chat.effective(home)
+        val open = filed.first { it.meta.id == idOf("open") }
+        val ask = idOf("ask")
+        val sealed = idOf("sealed")
+        val bank = "10-19 Finanzen/11 Bank & Depot/11.01 Hanse Direktbank"
+        val papers = "90-99 Persönlich/91 Ausweise"
+        val attached =
+            listOf(
+                Reference(Reference.DOCUMENT, open.meta.id!!),
+                Reference(Reference.DOCUMENT, ask),
+                Reference(Reference.DOCUMENT, sealed),
+                Reference(Reference.DOCUMENT, "01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+                Reference(Reference.FOLDER, bank),
+                Reference(Reference.FOLDER, papers),
+                Reference(Reference.FOLDER, "10-19 Finanzen/19 Gibt es nicht"),
+            )
+
+        // The gate decides what the chat may have of each, as for a tool call.
+        val seen = agent.seen(client, attached)
+        assertEquals(attached, seen.map { it.reference })
+        assertEquals(
+            listOf(
+                Referred.FULL,
+                Referred.APPROVAL,
+                Referred.HIDDEN,
+                Referred.HIDDEN,
+                Referred.FULL,
+                Referred.HIDDEN,
+                Referred.HIDDEN,
+            ),
+            seen.map { it.access },
+        )
+        assertEquals(listOf(open.meta.id, ask, null, null, "11.01", null, null), seen.map { it.handle })
+        assertTrue(seen[4].documents!! > 0)
+        assertTrue(agent.seen(client, emptyList()).isEmpty())
+
+        val model = Scripted(says("Ich sehe nach."))
+        val question = "Was steht da drin?"
+        val result = agent.turn(chat, client, model, emptyList(), question, attached = attached)
+
+        // The conversation shows the question as it was written, with what it points at.
+        val asked = result.items.first()
+        assertEquals(question to attached, asked.text to asked.attached)
+        // The model gets chiro's note under it: an id or a number for what the chat sees, and of
+        // the rest only that there is something. No title, no folder name, no id of a hidden one.
+        val sent =
+            model.requests
+                .single()
+                .messages
+                .single()
+                .text
+        assertEquals(
+            listOf(
+                question,
+                "",
+                ChatAgent.ATTACHED_NOTE,
+                "- document ${open.meta.id}",
+                "- document $ask",
+                "- a document you may not see",
+                "- a document you may not see",
+                "- folder 11.01",
+                "- a folder you may not see",
+                "- a folder you may not see",
+            ),
+            sent.lines(),
+        )
+        assertFalse(sealed in sent)
+        assertFalse("Hanse" in sent || "Ausweise" in sent || open.meta.title!! in sent)
+        assertEquals(sent, result.messages.first().text)
+        // The note is part of what the audit log records as sent.
+        val first = records().first { it.tool == ChatAgent.TOOL && it.decision == ChatAgent.RELEASED }
+        assertTrue("- folder 11.01" in service.audit()!!.kept(first)!!.text!!)
+
+        // A question with nothing attached is sent as it is.
+        val plain = Scripted(says("Gut."))
+        agent.turn(chat, client, plain, emptyList(), question)
+        assertEquals(
+            question,
+            plain.requests
+                .single()
+                .messages
+                .single()
+                .text,
+        )
+    }
+
+    @Test
+    fun `a folder without a number is named by its path on one line`() {
+        val folder = Reference(Reference.FOLDER, "Sonstiges")
+        assertEquals(
+            "\n\n${ChatAgent.ATTACHED_NOTE}\n- folder Lose Blätter  2026\n- a document you may not see",
+            ChatAgent.note(
+                listOf(
+                    Referred(folder, Referred.FULL, "Lose Blätter\r\n2026", 3),
+                    Referred(Reference(Reference.DOCUMENT, "01ARZ3NDEKTSV4RRFFQ69G5FAV"), Referred.HIDDEN),
+                ),
+            ),
+        )
+        assertEquals("", ChatAgent.note(emptyList()))
     }
 
     @Test

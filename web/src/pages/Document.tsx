@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, message, query } from '../api.ts'
+import { askAbout } from '../ask.ts'
 import { Markdown } from '../markdown.tsx'
 import { NotAnAttackPanel, PlanCard, WhyFlagged } from '../planview.tsx'
 import { SuggestInput, TagInput } from '../combobox.tsx'
 import { FolderPicker } from '../folderpicker.tsx'
 import type { DocDetail, Done, FolderNode, Json, PlanView, PreviewAnswer, TextAnswer, Vocabulary } from '../types.ts'
 import { byWhom, bytes, clearable, folderName, formatDate, isQuarantined, relative, RELEASE, tierName, typeName } from '../format.ts'
-import { useLoad } from '../hooks.ts'
+import { useLoad, useMedia } from '../hooks.ts'
 import { ActionBar, ErrorBox, Flags, FolderPath, Link, Loading, Menu, Notice, PageHeader, QuarantineBadge, TierBadge } from '../ui.tsx'
 import { QuarantineBanner } from '../quarantine.tsx'
 import { Icon } from '../icons.tsx'
+import { navigate } from '../router.ts'
 import { PdfView } from '../pdfview.tsx'
 import { Flight } from '../flight.ts'
 
@@ -19,6 +21,7 @@ export default function Document({ id }: { id: string }) {
   const detail = useLoad(() => api.get<DocDetail>(`/api/documents/${id}`), [id])
   const [tab, setTab] = useState<Tab>('view')
   const [editing, setEditing] = useState<'meta' | 'notes' | null>(null)
+  const wide = useMedia('(min-width: 761px)')
   const [plan, setPlan] = useState<PlanView | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -80,6 +83,15 @@ export default function Document({ id }: { id: string }) {
   if (!detail.data) return <Loading />
   const d = detail.data
   const file = `/api/documents/${id}/file`
+  // A new conversation with this document attached: the chat reads it through the gate, or not at
+  // all. Only a filed document can be attached: no chat sees the inbox or the trash.
+  const filed = d.doc.zone === 'vault' ? d.doc.id : null
+  const askable = filed !== null
+  const ask = () => {
+    if (!filed) return
+    askAbout({ kind: 'document', target: filed, title: d.doc.title })
+    navigate('/chat/new')
+  }
 
   return (
     <>
@@ -103,6 +115,12 @@ export default function Document({ id }: { id: string }) {
             </button>
           </>
         )}
+        {askable && wide && (
+          <button onClick={ask}>
+            <Icon name="chat" size={16} />
+            Ask in chat
+          </button>
+        )}
         {d.doc.zone === 'trash' && (
           <button disabled={busy} onClick={() => propose(`/api/documents/${id}/restore`)}>
             <Icon name="undo" size={16} />
@@ -117,6 +135,13 @@ export default function Document({ id }: { id: string }) {
             </>
           }
         >
+          {askable && !wide && (
+            // On a phone the row of buttons is full: it is the first thing under More.
+            <button type="button" className="menu-item" onClick={ask}>
+              <Icon name="chat" size={16} />
+              Ask in chat
+            </button>
+          )}
           <a className="menu-item" href={file} target="_blank" rel="noopener">
             <Icon name="external" size={16} />
             Open file

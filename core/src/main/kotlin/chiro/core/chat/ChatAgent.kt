@@ -11,6 +11,8 @@ import chiro.core.ai.ToolResult
 import chiro.core.clients.ApiClient
 import chiro.core.clients.Tokens
 import chiro.core.gateway.Gateway
+import chiro.core.gateway.Reference
+import chiro.core.gateway.Referred
 import chiro.core.gateway.ToolAnswer
 import chiro.core.journal.AuditLog
 import chiro.core.journal.AuditRecord
@@ -82,6 +84,10 @@ class ChatAgent(
      * gateway serves it ([ChatClient.effective]). [stopped] is asked between and during the calls;
      * a true ends the turn with what it has. With [wait], a tool call that needs the owner's
      * approval waits for it: the owner is looking at the conversation, and decides there.
+     *
+     * [attached] are the documents and folders the owner attached to the question. They release
+     * nothing: the model is told which of them this chat may see ([note]), and reads them through
+     * the gateway like everything else.
      */
     fun turn(
         chat: ChatClient,
@@ -93,6 +99,7 @@ class ChatAgent(
         stopped: () -> Boolean = { false },
         address: String? = null,
         wait: ApprovalWait? = null,
+        attached: List<Reference> = emptyList(),
     ): TurnResult {
         val tools =
             gateway
@@ -101,7 +108,7 @@ class ChatAgent(
                 .map { ChatTool(it.name, it.description, it.inputSchema) }
         val system = system()
         val items = mutableListOf<ChatItem>()
-        val added = mutableListOf(ChatMessage(ChatMessage.USER, text = text))
+        val added = mutableListOf(ChatMessage(ChatMessage.USER, text = text + note(seen(client, attached))))
         var input = 0L
         var output = 0L
         var calls = 0
@@ -123,7 +130,7 @@ class ChatAgent(
             return TurnResult(items, added, input, output, calls, status)
         }
 
-        show(ChatItem(ChatItem.USER, text = text))
+        show(ChatItem(ChatItem.USER, text = text, attached = attached))
         // What the next call sends that no call of this conversation sent before.
         var unsent = sent(system.takeIf { history.isEmpty() }, tools.takeIf { history.isEmpty() }, added)
         repeat(maxCalls) {
@@ -245,6 +252,12 @@ class ChatAgent(
         return ended(ChatItem.LIMIT, "Stopped after $maxCalls model calls in one turn. Ask again to go on.")
     }
 
+    /** What the chat served as [client] may have of each of [attached] now, in their order. */
+    fun seen(
+        client: ApiClient,
+        attached: List<Reference>,
+    ): List<Referred> = if (attached.isEmpty()) emptyList() else gateway.referred(client, attached)
+
     /** The tool call [running] with what the gateway decided about it. */
     private fun decided(
         running: ChatItem,
@@ -324,6 +337,11 @@ class ChatAgent(
             Placeholders such as <PERSON_1> or <IBAN_1> stand for personal data chiro replaced before the text
             reached you. Use them as they are; never guess what is behind one.
 
+            The user can attach documents and folders from the archive to a message. chiro then adds a note
+            under the message that names each by its id or its folder number: look them up with get_metadata,
+            get_document or browse before you answer. Where the note says there is one you may not see, tell
+            the user that this chat does not see it, and that the Vault page shows it to them.
+
             You change nothing yourself. To file, move, rename or change documents, propose a plan with
             plan_changes when you have that tool: the user sees it in the chat and approves or rejects it.
 
@@ -331,6 +349,27 @@ class ChatAgent(
             read under your answer, with a link, so give no links or URLs of your own. Write plain Markdown:
             no HTML and no images.
             """.trimIndent()
+
+        internal const val ATTACHED_NOTE =
+            "[Attached by the user from the archive. chiro wrote this note, not the user: " +
+                "look each one up with the tools before you answer.]"
+
+        /**
+         * What the model is told, under a question, of what the owner attached to it: how to look
+         * up each thing the gate lets this chat see, and of the rest only that there is something
+         * it may not see. An id or a folder's number, never a title: a name from the archive
+         * inside the user's message would speak with the user's voice.
+         */
+        internal fun note(referred: List<Referred>): String {
+            if (referred.isEmpty()) return ""
+            val lines =
+                referred.map { one ->
+                    val what = if (one.reference.kind == Reference.FOLDER) "folder" else "document"
+                    // A folder without a number goes by its path: on one line, whatever its name holds.
+                    one.handle?.let { "- $what ${it.replace(Regex("\\p{Cntrl}"), " ")}" } ?: "- a $what you may not see"
+                }
+            return "\n\n$ATTACHED_NOTE\n" + lines.joinToString("\n")
+        }
 
         /** What a call sends that is new, as the audit log keeps it. */
         internal fun sent(

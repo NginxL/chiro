@@ -1,6 +1,6 @@
 // The Chat page's logic, apart from its components: how a running turn's events become what the
 // page shows, and what a conversation's items say about sources and tokens.
-import type { ChatEvent, ChatItemView, ConversationView } from './types.ts'
+import type { AttachedView, ChatEvent, ChatItemView, ConversationView, Reference } from './types.ts'
 
 /** A turn while it comes in. */
 export type LiveTurn = {
@@ -13,9 +13,9 @@ export type LiveTurn = {
   status: string | null
 }
 
-/** A turn that starts: with [question] it shows what you asked before the server says so. */
-export function begin(question?: string): LiveTurn {
-  return { seen: 0, items: question ? [{ kind: 'user', text: question }] : [], text: '', status: null }
+/** A turn that starts: with [question] it shows what you asked, and what you attached, before the server says so. */
+export function begin(question?: string, attached: AttachedView[] = []): LiveTurn {
+  return { seen: 0, items: question ? [{ kind: 'user', text: question, attached }] : [], text: '', status: null }
 }
 
 /** [turn] after [event]. An event taken in before changes nothing: a stream that connects again may repeat. */
@@ -52,7 +52,7 @@ export type ThreadAction =
   | { type: 'open'; id: string | null }
   | { type: 'made'; conversation: ConversationView }
   | { type: 'loaded'; conversation: ConversationView }
-  | { type: 'sent'; id: string; text: string }
+  | { type: 'sent'; id: string; text: string; attached?: AttachedView[] }
   | { type: 'event'; event: ChatEvent }
   /** A conversation could not be read; [gone] when the server has none of that id (any more). */
   | { type: 'failed'; id: string; error: string; gone?: boolean }
@@ -80,7 +80,7 @@ export function thread(state: Thread, action: ThreadAction): Thread {
       return { ...state, conversation, live: conversation.running ? begin() : null, error: null }
     }
     case 'sent':
-      return action.id === state.id ? { ...state, live: begin(action.text), error: null } : state
+      return action.id === state.id ? { ...state, live: begin(action.text, action.attached), error: null } : state
     case 'event':
       return state.live ? { ...state, live: apply(state.live, action.event) } : state
     case 'failed':
@@ -114,6 +114,65 @@ export function turns(items: ChatItemView[]): Turn[] {
     else all[all.length - 1].parts.push(item)
   }
   return all
+}
+
+/** The most documents and folders one question points at. */
+export const MOST_ATTACHED = 8
+
+/** Whether [a] and [b] point at the same document or folder. */
+export function same(a: Reference, b: Reference): boolean {
+  return a.kind === b.kind && a.target === b.target
+}
+
+/** [list] with [one] attached too: each once, and no more than a question carries. */
+export function attach(list: AttachedView[], one: AttachedView): AttachedView[] {
+  return list.some((a) => same(a, one)) || list.length >= MOST_ATTACHED ? list : [...list, one]
+}
+
+/** What goes to the server of what is attached: what each points at, and no title. */
+export function references(list: AttachedView[]): Reference[] {
+  return list.map(({ kind, target }) => ({ kind, target }))
+}
+
+/** What a chip says about what a chat may have of it. */
+export type SeenAs = {
+  words: string
+  /** The same in a sentence, for a tooltip. */
+  why: string
+  /** The chat gets nothing of it. */
+  bad: boolean
+}
+
+/**
+ * What the chat named [chat] may have of [one], as its chip says it before the question is sent;
+ * null when there is nothing to say: a document it reads in full, or one chiro has not answered for yet.
+ */
+export function seenAs(one: AttachedView, chat: string): SeenAs | null {
+  if (one.gone) {
+    return { words: 'no longer in the archive', why: 'It was deleted or moved since.', bad: true }
+  }
+  switch (one.access) {
+    case 'hidden':
+      return {
+        words: `not visible to ${chat}`,
+        why: `It lies above what ${chat} sees. The model is told only that something is attached that it may not see.`,
+        bad: true,
+      }
+    case 'redacted':
+      return { words: 'redacted', why: `${chat} gets its text with personal data replaced.`, bad: false }
+    case 'approval':
+      return { words: 'asks you first', why: `Its text goes to ${chat} only once you approve it, here in the conversation.`, bad: false }
+    case 'full': {
+      if (one.kind !== 'folder' || typeof one.documents !== 'number') return null
+      const seen = one.seen ?? 0
+      const all = `${one.documents} ${one.documents === 1 ? 'document' : 'documents'}`
+      return seen < one.documents
+        ? { words: `${seen} of ${all}`, why: `${chat} sees ${seen} of the ${all} in and below this folder.`, bad: false }
+        : { words: all, why: `${chat} sees every document in and below this folder.`, bad: false }
+    }
+    default:
+      return null
+  }
 }
 
 /** Whether the running turn waits at [item] for your answer: the page asks you there. */

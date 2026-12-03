@@ -2,14 +2,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  MOST_ATTACHED,
   apply,
   asks,
+  attach,
   begin,
   keepChoices,
   keptFor,
   opened,
   planState,
   proposals,
+  references,
+  same,
+  seenAs,
   shortens,
   shown,
   sources,
@@ -18,7 +23,7 @@ import {
   tokenCount,
   turns,
 } from '../src/chat.ts'
-import type { ChatEvent, ChatItemView, ConversationView } from '../src/types.ts'
+import type { AttachedView, ChatEvent, ChatItemView, ConversationView } from '../src/types.ts'
 
 const DOC = '01M9XDWME09KXDHGC3NE687D5M'
 
@@ -259,4 +264,52 @@ test('a proposed plan waits, was applied, or is gone', () => {
   // Until chiro said which plans wait, the page claims nothing about one.
   assert.equal(planState('p1', undefined, undefined), 'unknown')
   assert.equal(planState('p1', waiting, undefined), 'unknown')
+})
+
+test('what is attached to a question: each once, no more than it carries, and sent without its title', () => {
+  const bill: AttachedView = { kind: 'document', target: DOC, title: 'Power bill 2025' }
+  const folder: AttachedView = { kind: 'folder', target: '50-59 Home/52 Energy' }
+  let list = attach([], bill)
+  list = attach(list, folder)
+  assert.equal(attach(list, { kind: 'document', target: DOC }), list)
+  assert.equal(same(bill, { kind: 'document', target: DOC }), true)
+  // A folder and a document of the same name are not the same thing.
+  assert.equal(same(folder, { kind: 'document', target: folder.target }), false)
+  assert.deepEqual(references(list), [
+    { kind: 'document', target: DOC },
+    { kind: 'folder', target: '50-59 Home/52 Energy' },
+  ])
+
+  let full: AttachedView[] = []
+  for (let i = 0; i < MOST_ATTACHED + 2; i++) full = attach(full, { kind: 'folder', target: `10-19 Money/1${i}` })
+  assert.equal(full.length, MOST_ATTACHED)
+
+  // The question shows with what it points at before the server says so.
+  const sent = thread(opened('c1'), { type: 'sent', id: 'c1', text: 'What does it say?', attached: list })
+  assert.deepEqual(shown(sent), [{ kind: 'user', text: 'What does it say?', attached: list }])
+})
+
+test('a chip says what the chat may have of it', () => {
+  const doc: AttachedView = { kind: 'document', target: DOC, title: 'Power bill 2025' }
+  // Nothing to say for a document it reads in full, or before chiro answered.
+  assert.equal(seenAs(doc, 'Home chat'), null)
+  assert.equal(seenAs({ ...doc, access: 'full' }, 'Home chat'), null)
+  assert.deepEqual(
+    [seenAs({ ...doc, access: 'redacted' }, 'Home chat'), seenAs({ ...doc, access: 'approval' }, 'Home chat')].map((s) => [s?.words, s?.bad]),
+    [
+      ['redacted', false],
+      ['asks you first', false],
+    ],
+  )
+  const hidden = seenAs({ ...doc, access: 'hidden' }, 'Home chat')
+  assert.equal(hidden?.words, 'not visible to Home chat')
+  assert.equal(hidden?.bad, true)
+  // One that left the archive says so, whatever the gate says about nothing.
+  assert.equal(seenAs({ ...doc, access: 'hidden', gone: true }, 'Home chat')?.words, 'no longer in the archive')
+
+  const folder: AttachedView = { kind: 'folder', target: '50-59 Home/52 Energy', access: 'full' }
+  assert.equal(seenAs({ ...folder, documents: 6, seen: 4 }, 'Home chat')?.words, '4 of 6 documents')
+  assert.equal(seenAs({ ...folder, documents: 6, seen: 6 }, 'Home chat')?.words, '6 documents')
+  assert.equal(seenAs({ ...folder, documents: 1, seen: 1 }, 'Home chat')?.words, '1 document')
+  assert.equal(seenAs({ ...folder, access: 'hidden', documents: 6, seen: 0 }, 'Home chat')?.bad, true)
 })

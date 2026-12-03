@@ -2,6 +2,7 @@ package chiro.core.chat
 
 import chiro.core.ai.ChatMessage
 import chiro.core.config.DataDir
+import chiro.core.gateway.Reference
 import chiro.core.util.Ulid
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -29,6 +30,11 @@ data class ChatItem(
     val kind: String,
     /** For [USER], [ANSWER] and [NOTE]: the text. */
     val text: String = "",
+    /**
+     * For [USER]: the documents and folders attached to the question. Only what they point at is
+     * kept, never a title: the page shows the one the owner reads now.
+     */
+    val attached: List<Reference> = emptyList(),
     /** For [TOOL]: the provider's id of the call, the tool and its arguments as the model gave them. */
     val call: String? = null,
     val tool: String? = null,

@@ -5,7 +5,11 @@ import chiro.core.chat.ChatClient
 import chiro.core.chat.ChatItem
 import chiro.core.chat.Conversation
 import chiro.core.clients.WriteMode
+import chiro.core.gateway.Reference
+import chiro.core.gateway.Referred
 import chiro.core.policy.Policies
+import chiro.core.util.Ulid
+import chiro.core.vault.Location
 import chiro.core.vault.VaultSnapshot
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -71,11 +75,34 @@ data class ChatView(
     val editable: Boolean,
 )
 
+/**
+ * A document or a folder attached to a question, as the owner reads it. Asked for a chat
+ * ([ChatAttached]), also what that chat may have of it.
+ */
+@Serializable
+data class AttachedView(
+    /** `document` or `folder`. */
+    val kind: String,
+    /** A document's id, or a folder's path. */
+    val target: String,
+    /** A document's title; a folder's path is its name. */
+    val title: String? = null,
+    /** The archive has it no more. */
+    val gone: Boolean = false,
+    /** What the chat may have of it: `full`, `redacted`, `approval` or `hidden`. */
+    val access: String? = null,
+    /** For a folder: the documents in and below it, and how many of them the chat sees. */
+    val documents: Int? = null,
+    val seen: Int? = null,
+)
+
 /** Something a conversation shows, with the title of the document a tool call was about, as the owner sees it. */
 @Serializable
 data class ChatItemView(
     val kind: String,
     val text: String = "",
+    /** For a question: what was attached to it. */
+    val attached: List<AttachedView> = emptyList(),
     val call: String? = null,
     val tool: String? = null,
     val args: JsonObject? = null,
@@ -120,6 +147,15 @@ data class NewConversation(
 @Serializable
 data class ChatMessageRequest(
     val text: String,
+    /** The documents and folders the question points at. */
+    val attached: List<Reference> = emptyList(),
+)
+
+/** What is about to be attached to a question for the chat [client]. */
+@Serializable
+data class ChatAttached(
+    val client: String,
+    val attached: List<Reference>,
 )
 
 @Serializable
@@ -148,6 +184,12 @@ private const val NO_CONVERSATION = "This conversation does not exist (any more)
 
 /** The longest question one message may hold. */
 private const val MAX_MESSAGE = 20_000
+
+/** The most documents and folders one question points at. */
+private const val MAX_ATTACHED = 8
+
+/** The longest folder path a question points at. */
+private const val MAX_FOLDER = 1_000
 
 private val EVENTS = Json { encodeDefaults = false }
 
@@ -219,13 +261,26 @@ internal fun Route.chatRoutes(context: OwnerContext) {
     post("/chat/conversations/{id}/messages") {
         val turns = turns(context)
         val conversation = conversation(turns, call)
-        val text = call.receive<ChatMessageRequest>().text.trim()
+        val message = call.receive<ChatMessageRequest>()
+        val text = message.text.trim()
         if (text.isEmpty()) throw ApiException(HttpStatusCode.BadRequest, "Write a question first.")
         if (text.length > MAX_MESSAGE) {
             throw ApiException(HttpStatusCode.BadRequest, "A message holds at most $MAX_MESSAGE characters.")
         }
-        turns.start(conversation, text, address(context, call))
+        turns.start(conversation, text, address(context, call), references(message.attached))
         call.respond(HttpStatusCode.Accepted, Done())
+    }
+    // What a chat may have of what is about to be attached to a question: each chip says so before
+    // anything is sent. A read, yet a POST: a folder's path stays out of the address.
+    post("/chat/attached") {
+        val turns = turns(context)
+        val asked = call.receive<ChatAttached>()
+        val seen =
+            turns.seen(asked.client, references(asked.attached))
+                ?: throw ApiException(HttpStatusCode.NotFound, "This chat is not set up (any more).")
+        val snapshot = context.snapshot()
+        call.noStore()
+        call.respond(seen.map { attached(snapshot, it.reference, it) })
     }
     post("/chat/conversations/{id}/stop") {
         val turns = turns(context)
@@ -305,6 +360,78 @@ private fun conversation(
 ): Conversation =
     call.parameters["id"]?.let { turns.conversations.get(it) }
         ?: throw ApiException(HttpStatusCode.NotFound, NO_CONVERSATION)
+
+/**
+ * What a question may point at, tidied: at most [MAX_ATTACHED] documents by their ids and folders
+ * by their paths, each once.
+ */
+private fun references(given: List<Reference>): List<Reference> {
+    if (given.size > MAX_ATTACHED) {
+        throw ApiException(
+            HttpStatusCode.BadRequest,
+            "A message carries at most $MAX_ATTACHED documents and folders.",
+        )
+    }
+    return given
+        .map { reference ->
+            val target =
+                when (reference.kind) {
+                    Reference.DOCUMENT ->
+                        reference.target
+                            .trim()
+                            .uppercase()
+                            .takeIf { Ulid.PATTERN.matches(it) }
+                    Reference.FOLDER ->
+                        reference.target
+                            .trim()
+                            .trim('/')
+                            .takeIf { it.isNotEmpty() && it.length <= MAX_FOLDER && it.none(Char::isISOControl) }
+                    else -> null
+                } ?: throw ApiException(
+                    HttpStatusCode.BadRequest,
+                    "Only a document or a folder of the archive can be attached.",
+                )
+            Reference(reference.kind, target)
+        }.distinct()
+}
+
+/**
+ * [reference] as the owner reads it, who may read every title and every folder's name; with
+ * [referred], also what a chat may have of it.
+ */
+private fun attached(
+    snapshot: VaultSnapshot,
+    reference: Reference,
+    referred: Referred? = null,
+): AttachedView =
+    if (reference.kind == Reference.FOLDER) {
+        val below =
+            snapshot.documents.filter {
+                it.location.zone == Location.Zone.VAULT &&
+                    (it.location.folder == reference.target || it.location.folder.startsWith("${reference.target}/"))
+            }
+        AttachedView(
+            kind = reference.kind,
+            target = reference.target,
+            gone = below.isEmpty() && reference.target !in snapshot.folderNotes,
+            access = referred?.access,
+            documents = referred?.let { below.size },
+            seen = referred?.let { it.documents ?: 0 },
+        )
+    } else {
+        // The filed one first, if a copy sits in the trash.
+        val document =
+            snapshot.documents
+                .filter { it.meta.id == reference.target }
+                .minByOrNull { if (it.location.zone == Location.Zone.VAULT) 0 else 1 }
+        AttachedView(
+            kind = reference.kind,
+            target = reference.target,
+            title = document?.let { it.meta.title ?: it.fileName.substringBeforeLast('.') },
+            gone = document == null,
+            access = referred?.access,
+        )
+    }
 
 /** Where the page reached chiro, for the links an answer gives when no public address is set. */
 private fun address(
@@ -417,6 +544,7 @@ private fun item(
     ChatItemView(
         kind = item.kind,
         text = item.text,
+        attached = item.attached.map { attached(snapshot, it) },
         call = item.call,
         tool = item.tool,
         args = item.args,

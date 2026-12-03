@@ -3,7 +3,10 @@ package chiro.server
 import chiro.core.chat.ChatClient
 import chiro.core.config.Environment
 import chiro.core.knownsecrets.KnownSecretsSource
+import chiro.core.policy.Policies
+import chiro.core.policy.TierResolver
 import chiro.core.service.VaultService
+import chiro.core.vault.Location
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.request.get
 import io.ktor.client.request.prepareGet
@@ -549,6 +552,123 @@ class ChatApiTest {
                         "/api/chat/conversations/$conversation/skip",
                         """{"approval":"$asked"}""",
                     ).str("message"),
+            )
+        }
+
+    @Test
+    fun `a question carries documents and folders, and the page says what the chat may have of each`() =
+        testApplication {
+            chiro()
+            startApplication()
+            val owner = signedIn(vault, data)
+            val chat = owner.chatAtHome()
+            gate.countDown()
+            val snapshot = service.snapshot!!
+            val resolver = TierResolver(Policies.of(snapshot)!!, snapshot.folderNotes)
+
+            fun of(tier: String) =
+                snapshot.documents.first {
+                    it.location.zone == Location.Zone.VAULT &&
+                        it.meta.id != null &&
+                        resolver.resolve(it).effective == tier
+                }
+            val open = of("open")
+            val sealed = of("sealed")
+            val bank = "10-19 Finanzen/11 Bank & Depot/11.01 Hanse Direktbank"
+            val papers = "90-99 Persönlich/91 Ausweise"
+            val documents =
+                """{"kind":"document","target":"${open.meta.id}"},{"kind":"document","target":"${sealed.meta.id}"}"""
+            val attached = """[$documents,{"kind":"folder","target":"$bank"},{"kind":"folder","target":"$papers/"}]"""
+
+            // Before anything is sent: each as the owner reads it, and what this chat may have of it.
+            val chips = owner.postJson("/api/chat/attached", """{"client":"$chat","attached":$attached}""").jsonArray
+            assertEquals(listOf("full", "hidden", "full", "hidden"), chips.map { it.str("access") })
+            assertEquals(listOf(open.meta.title, sealed.meta.title, null, null), chips.map { it.str("title") })
+            assertEquals(listOf(open.meta.id, sealed.meta.id, bank, papers), chips.map { it.str("target") })
+            assertTrue(chips.none { it.str("gone") == "true" })
+            assertTrue(chips[2].str("seen")!!.toInt() in 1..chips[2].str("documents")!!.toInt(), chips[2].toString())
+            assertEquals("0", chips[3].str("seen"))
+            assertTrue(chips[3].str("documents")!!.toInt() > 0)
+            val gone =
+                owner
+                    .postJson(
+                        "/api/chat/attached",
+                        """{"client":"$chat","attached":[{"kind":"folder","target":"10-19 Finanzen/19 Gibt es nicht"}]}""",
+                    ).jsonArray
+                    .single()
+            assertEquals("true" to "hidden", gone.str("gone") to gone.str("access"))
+
+            suspend fun refused(body: String) = owner.post("/api/chat/attached", body).status
+            assertEquals(HttpStatusCode.NotFound, refused("""{"client":"nobody","attached":$attached}"""))
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                refused("""{"client":"$chat","attached":[{"kind":"tag","target":"strom"}]}"""),
+            )
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                refused("""{"client":"$chat","attached":[{"kind":"document","target":"../clients.yaml"}]}"""),
+            )
+            val many = (1..9).joinToString(",") { """{"kind":"folder","target":"10-19 Finanzen/1$it"}""" }
+            assertEquals(HttpStatusCode.BadRequest, refused("""{"client":"$chat","attached":[$many]}"""))
+
+            val conversation = owner.postJson("/api/chat/conversations", """{"client":"$chat"}""").str("id")!!
+            val question = "Was ist das?"
+            assertEquals(
+                HttpStatusCode.BadRequest,
+                owner
+                    .post(
+                        "/api/chat/conversations/$conversation/messages",
+                        """{"text":"$question","attached":[$many]}""",
+                    ).status,
+            )
+            assertEquals(
+                HttpStatusCode.Accepted,
+                owner
+                    .post(
+                        "/api/chat/conversations/$conversation/messages",
+                        """{"text":"$question","attached":$attached}""",
+                    ).status,
+            )
+            val asked =
+                owner
+                    .finished(conversation)["items"]!!
+                    .jsonArray
+                    .first()
+                    .obj
+            // The conversation shows the question as it was written, and what it points at with
+            // the titles the owner may read, whatever the chat sees.
+            assertEquals(question, asked.str("text"))
+            val shown = asked["attached"]!!.jsonArray
+            assertEquals(listOf(open.meta.title, sealed.meta.title, null, null), shown.map { it.str("title") })
+            assertEquals(listOf(open.meta.id, sealed.meta.id, bank, papers), shown.map { it.str("target") })
+            assertTrue(shown.all { it.str("access") == null })
+
+            // The model got chiro's note under the question: an id and a folder's number for what
+            // the chat sees, and nothing of the sealed document or the folder it may not browse.
+            val sent =
+                seen
+                    .first()
+                    .second["messages"]!!
+                    .jsonArray
+                    .last { it.str("role") == "user" }
+                    .str("content")!!
+            assertTrue(sent.startsWith(question), sent)
+            assertTrue("- document ${open.meta.id}" in sent && "- folder 11.01" in sent, sent)
+            assertEquals(2, Regex("you may not see").findAll(sent).count(), sent)
+            assertFalse(sealed.meta.id!! in sent || sealed.meta.title!! in sent || "Ausweise" in sent, sent)
+
+            // What is kept of the question is what it points at, and no title.
+            val kept =
+                Json
+                    .parseToJsonElement(data.resolve("chat/$conversation.json").readText())
+                    .obj["items"]!!
+                    .jsonArray
+                    .first()
+                    .obj
+            assertEquals(question, kept.str("text"))
+            assertEquals(
+                """[$documents,{"kind":"folder","target":"$bank"},{"kind":"folder","target":"$papers"}]""",
+                kept["attached"].toString(),
             )
         }
 
