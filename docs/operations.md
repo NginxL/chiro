@@ -255,6 +255,11 @@ cloud model gets Redacted and Ask text redacted, a document that asks for approv
 yours, a document in quarantine stays out, and a change is a plan you approve. A chat has no
 token: nothing connects with it. It is as local as its provider, and never more.
 
+- **Asking.** Add a chat under Clients (a name, one of your AI providers, a model), then ask on
+  the Chat page, on a phone too. An answer shows what the model asked chiro for and, under it, the
+  documents chiro gave it the text of: from the gate's own record, not from the model's words. A
+  request that waits for your approval and a plan the model proposed lead to Approvals and Plans.
+  An answer can be stopped; what had come in by then stays.
 - **What leaves.** Your questions, the answers of the tools the model called, and its own earlier
   answers go to the provider with each call. Every call is in `01 Chiro/audit/` under the chat's
   name, beside the searches and reads it made; what a call sent and what came back stay in

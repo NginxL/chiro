@@ -15,6 +15,7 @@ import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.readLine
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -258,6 +259,10 @@ class ChatApiTest {
             assertEquals("430", kept.str("inputTokens"))
             assertEquals("37", kept.str("outputTokens"))
             assertEquals("2", kept.str("calls"))
+            // It names its chat as it is now, and takes another question.
+            assertEquals("Home model", kept["chat"]!!.obj.str("providerName"))
+            assertEquals("ask", kept["chat"]!!.obj.str("limit"))
+            assertEquals(null, kept.str("closed"))
             // With nothing running, the events end at once.
             val idle = owner.get("/api/chat/conversations/$conversation/events").bodyAsText()
             assertTrue("\"type\":\"done\"" in idle && "delta" !in idle, idle)
@@ -383,6 +388,11 @@ class ChatApiTest {
                     .single { it.str("id") == chat }
             assertEquals("cloud", moved.str("trust"))
             assertEquals("open", moved.str("limit"))
+            // The page learns it with the conversation, and with it the chat as it is now.
+            val closed = owner.conversation(conversation)
+            assertTrue("Start a new conversation" in closed.str("closed")!!, closed.str("closed"))
+            assertEquals("Router", closed["chat"]!!.obj.str("providerName"))
+            assertEquals("cloud", closed["chat"]!!.obj.str("trust"))
             val calls = seen.size
             val carried = owner.post("/api/chat/conversations/$conversation/messages", """{"text":"Und weiter?"}""")
             assertEquals(HttpStatusCode.Conflict, carried.status)
@@ -394,7 +404,10 @@ class ChatApiTest {
             owner.postJson("/api/clients/$chat/revoke")
             val refused = owner.post("/api/chat/conversations/$conversation/messages", """{"text":"Noch da?"}""")
             assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
-            assertEquals(3, owner.conversation(conversation)["items"]!!.jsonArray.size)
+            val left = owner.conversation(conversation)
+            assertEquals(3, left["items"]!!.jsonArray.size)
+            assertEquals(JsonNull, left["chat"])
+            assertTrue("not set up" in left.str("closed")!!, left.str("closed"))
 
             assertEquals(
                 "Removed the conversation.",

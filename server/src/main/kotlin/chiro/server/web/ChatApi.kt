@@ -1,9 +1,11 @@
 package chiro.server.web
 
 import chiro.core.ai.AiSettings
+import chiro.core.chat.ChatClient
 import chiro.core.chat.ChatItem
 import chiro.core.chat.Conversation
 import chiro.core.clients.WriteMode
+import chiro.core.policy.Policies
 import chiro.core.vault.VaultSnapshot
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -93,6 +95,10 @@ data class ConversationView(
     /** How many model calls it made. */
     val calls: Int,
     val running: Boolean,
+    /** Its chat as it is now; null once that was removed. */
+    val chat: ChatClientView? = null,
+    /** Why it takes no further message, as a sentence; null when it does. */
+    val closed: String? = null,
 )
 
 @Serializable
@@ -140,22 +146,7 @@ internal fun Route.chatRoutes(context: OwnerContext) {
         call.noStore()
         call.respond(
             ChatView(
-                chats =
-                    turns.chats().map { (chat, problem) ->
-                        val provider = context.providers.find(chat.provider)
-                        val client = chat.effective(provider)
-                        ChatClientView(
-                            id = chat.id,
-                            name = chat.name,
-                            provider = chat.provider,
-                            providerName = provider?.name ?: chat.provider,
-                            model = chat.model,
-                            trust = client.trust.wire,
-                            limit = client.limit(policies, context.redaction != null),
-                            proposes = client.writeMode != WriteMode.NONE,
-                            problem = problem?.let(::sentence),
-                        )
-                    },
+                chats = turns.chats().map { (chat, problem) -> chatView(context, policies, chat, problem) },
                 conversations = turns.conversations.all().map { ref(it, it.id in busy) },
                 retentionDays = context.aiSettings?.get()?.chatRetentionDays ?: AiSettings.CHAT_RETENTION_DAYS,
                 editable = context.aiSettings != null,
@@ -194,7 +185,7 @@ internal fun Route.chatRoutes(context: OwnerContext) {
         val ready = turns.ready(call.receive<NewConversation>().client)
         val created =
             turns.conversations.create(ready.chat.id, ready.chat.name, ready.provider.id, ready.client.trust.wire)
-        call.respond(view(context.snapshot(), created, running = false))
+        call.respond(view(context, turns, created))
     }
     post("/chat/conversations/remove-all") {
         val turns = turns(context)
@@ -206,7 +197,7 @@ internal fun Route.chatRoutes(context: OwnerContext) {
         val turns = turns(context)
         val conversation = conversation(turns, call)
         call.noStore()
-        call.respond(view(context.snapshot(), conversation, turns.running(conversation.id) != null))
+        call.respond(view(context, turns, conversation))
     }
     post("/chat/conversations/{id}/messages") {
         val turns = turns(context)
@@ -315,6 +306,45 @@ private fun ref(
     updated = conversation.updated,
     running = running,
 )
+
+private fun chatView(
+    context: OwnerContext,
+    policies: Policies,
+    chat: ChatClient,
+    problem: String?,
+): ChatClientView {
+    val provider = context.providers.find(chat.provider)
+    val client = chat.effective(provider)
+    return ChatClientView(
+        id = chat.id,
+        name = chat.name,
+        provider = chat.provider,
+        providerName = provider?.name ?: chat.provider,
+        model = chat.model,
+        trust = client.trust.wire,
+        limit = client.limit(policies, context.redaction != null),
+        proposes = client.writeMode != WriteMode.NONE,
+        problem = problem?.let(::sentence),
+    )
+}
+
+private fun view(
+    context: OwnerContext,
+    turns: ChatTurns,
+    conversation: Conversation,
+): ConversationView {
+    val snapshot = context.snapshot()
+    val running = turns.running(conversation.id) != null
+    return view(snapshot, conversation, running).copy(
+        chat =
+            turns
+                .chats()
+                .firstOrNull { it.first.id == conversation.client }
+                ?.let { (chat, problem) -> chatView(context, context.policies(snapshot), chat, problem) },
+        // While it answers, the page offers Stop, not another message.
+        closed = if (running) null else turns.closed(conversation)?.let(::sentence),
+    )
+}
 
 private fun view(
     snapshot: VaultSnapshot,

@@ -471,6 +471,87 @@ export type AiView = { providers: ProviderView[]; editable: boolean }
 
 export type ProviderCheck = { ok: boolean; message: string; models: string[] }
 
+/** A chat of `clients.yaml` as the Chat page offers it. */
+export type ChatClientView = {
+  id: string
+  name: string
+  provider: string
+  providerName: string
+  model: string
+  /** The trust the gate serves it with: never more local than its provider. */
+  trust: 'cloud' | 'local'
+  /** The tier it sees up to, as the gate applies it now. */
+  limit: string
+  /** Whether it may propose plans. */
+  proposes: boolean
+  /** Why it cannot answer now, as a sentence. */
+  problem?: string | null
+}
+
+export type ConversationRef = {
+  id: string
+  title: string
+  client: string
+  clientName: string
+  created: string
+  updated: string
+  running?: boolean
+}
+
+export type ChatView = {
+  chats: ChatClientView[]
+  conversations: ConversationRef[]
+  /** Days a conversation is kept after its last message; 0: until it is removed. */
+  retentionDays: number
+  editable: boolean
+}
+
+/** Something a conversation shows: what you wrote, an answer, a tool call and what chiro decided, or a note of chiro's. */
+export type ChatItemView = {
+  kind: string
+  text?: string
+  /** For a tool call: its id, the tool and its arguments as the model gave them: data, shown as text. */
+  call?: string | null
+  tool?: string | null
+  args?: Record<string, unknown> | null
+  /** What chiro decided about it; `running` until it has. */
+  decision?: string | null
+  doc?: string | null
+  docTitle?: string | null
+  results?: number | null
+  plan?: string | null
+  approval?: string | null
+  /** For a note: `stopped`, `failed` or `limit`. */
+  note?: string | null
+}
+
+export type ConversationView = {
+  id: string
+  title: string
+  client: string
+  clientName: string
+  created: string
+  updated: string
+  items: ChatItemView[]
+  inputTokens: number
+  outputTokens: number
+  calls: number
+  running: boolean
+  /** Its chat as it is now; none once that was removed. */
+  chat?: ChatClientView | null
+  /** Why it takes no further message, as a sentence. */
+  closed?: string | null
+}
+
+/** One thing a running turn tells the page: a piece of the answer, something to show, or its end. */
+export type ChatEvent = {
+  n: number
+  type: 'delta' | 'item' | 'done'
+  text?: string | null
+  item?: ChatItemView | null
+  status?: string | null
+}
+
 export type ClientsAnswer = { clients: ClientView[]; tiers: string[]; redacts: boolean }
 
 export type LimitPreview = { from: string; to: string; raises: boolean; documents: Record<string, number> }
