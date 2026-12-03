@@ -293,6 +293,11 @@ token: nothing connects with it. It is as local as its provider, and never more.
   way to the archive. An answer shows what the model asked chiro for and, under it, the
   documents chiro gave it the text of: from the gate's own record, not from the model's words. An
   answer can be stopped; what had come in by then stays.
+- **Asking from the search.** The search palette (⌘K or Ctrl+K, or the search button) only
+  searches while you type: nothing goes to a model. Tab, or "Ask" beside the field, turns what
+  you typed into a question and opens a new conversation with it; the row names the chat, its
+  model and whether that is cloud or local. With several chats it offers the one you used last
+  and two more.
 - **Deciding in the conversation.** When the model asks for a document that needs your approval,
   the answer waits and the request stands in the conversation: which document, exactly what would
   be sent, and Deny, Not now or Approve. Approve gives the model the text for this one answer;

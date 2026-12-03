@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api, query } from './api.ts'
+import { askable, hand, remembered } from './ask.ts'
 import { PALETTE_KEY, areaOf, formatDate, splitFolderName } from './format.ts'
 import { useLoad, useMedia } from './hooks.ts'
 import { Icon, type IconName } from './icons.tsx'
 import { fold, searchFolders } from './match.ts'
 import { navigate } from './router.ts'
 import { Thumb } from './thumbs.tsx'
-import type { DocSummary, FolderNode, SearchAnswer } from './types.ts'
+import type { ChatClientView, ChatView, DocSummary, FolderNode, SearchAnswer } from './types.ts'
 import { AreaTab, FolderName, QuarantineBadge, TierBadge } from './ui.tsx'
 import { vaultUrl } from './vault.ts'
 
@@ -18,16 +19,24 @@ type Item =
   | { kind: 'folder'; node: FolderNode }
   | { kind: 'page'; page: PageLink }
   | { kind: 'all'; q: string }
+  /** What was typed, as a question for a chat: [first] is the one Tab asks. */
+  | { kind: 'ask'; chat: ChatClientView; q: string; first: boolean }
 
 type Section = { title: string; items: Item[] }
 
 const ENTER_ALL = PALETTE_KEY.startsWith('⌘') ? '⌘↵' : 'Ctrl ↵'
+
+/** The most chats the palette offers to ask: the one used last and two more. The Chat page has them all. */
+const MOST_CHATS = 3
 
 /**
  * The search palette, from ⌘K or Ctrl+K anywhere, the search button in the navigation,
  * or on a phone the one in the top bar. As you type it finds folders, documents and pages; Enter
  * opens the one chosen, ⌘Enter shows every hit in the Vault with its facets. On a wide screen the
  * chosen document shows beside the list with its first page.
+ *
+ * Typing only searches: nothing goes to a model. What was typed becomes a question once you say
+ * so, with Tab or the row that names the chat and where its model runs; it opens a new chat.
  */
 export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: () => void }) {
   const [text, setText] = useState('')
@@ -62,6 +71,9 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
     () => (q ? api.get<SearchAnswer>(`/api/search${query({ q, limit: 8 })}`) : Promise.resolve(null)),
     [q],
   )
+  // The chats that could be asked. A chiro without a chat, or one that cannot say, offers none.
+  const chat = useLoad(() => api.get<ChatView>('/api/chat').catch(() => null), [])
+  const chats = askable(chat.data?.chats, remembered())
 
   const typed = text.trim()
   const sections: Section[] = []
@@ -77,6 +89,9 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
     const matching = pages.filter((p) => fold(p.label).split(/\s+/).some((w) => w.startsWith(words)))
     if (matching.length) sections.push({ title: 'Pages', items: matching.map((page) => ({ kind: 'page', page })) })
     sections.push({ title: 'Vault', items: [{ kind: 'all', q: typed }] })
+    if (chats.length) {
+      sections.push({ title: 'Ask', items: chats.slice(0, MOST_CHATS).map((c, i) => ({ kind: 'ask', chat: c, q: typed, first: i === 0 })) })
+    }
   }
   const items = sections.flatMap((s) => s.items)
   const sel = Math.min(selected, Math.max(0, items.length - 1))
@@ -97,6 +112,10 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
       navigate(vaultUrl({ folder: item.node.path }))
     } else if (item?.kind === 'page') {
       navigate(item.page.path)
+    } else if (item?.kind === 'ask') {
+      // The Chat page makes the conversation and sends the question, as if it were written there.
+      hand(item.chat.id, item.q)
+      navigate('/chat/new')
     } else {
       return
     }
@@ -105,7 +124,12 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
 
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
     const n = items.length
-    if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
+    const ask = items.find((i) => i.kind === 'ask' && i.first)
+    if (e.key === 'Tab' && !e.shiftKey && ask) {
+      // Tab asks what was typed; the arrows still walk the list.
+      e.preventDefault()
+      open(ask)
+    } else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
       e.preventDefault()
       if (n) setSelected((sel + 1) % n)
     } else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
@@ -133,8 +157,8 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
             ref={input}
             type="search"
             enterKeyHint="go"
-            placeholder="Search documents, folders and pages"
-            aria-label="Search documents, folders and pages"
+            placeholder={chats.length ? 'Search, or ask a chat' : 'Search documents, folders and pages'}
+            aria-label={chats.length ? 'Search documents, folders and pages, or ask a chat' : 'Search documents, folders and pages'}
             role="combobox"
             aria-expanded="true"
             aria-controls={`${id}-list`}
@@ -150,6 +174,21 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
             onKeyDown={onKey}
           />
           {searching && <span className="palette-busy" aria-hidden="true" />}
+          {typed && chats.length > 0 && (
+            // What was typed, as a question: the same as the Ask row below, in reach without scrolling.
+            <button
+              type="button"
+              className="palette-ask"
+              title={`Ask ${chats[0].name} in a new chat`}
+              onClick={() => open({ kind: 'ask', chat: chats[0], q: typed, first: true })}
+            >
+              <Icon name="chat" size={16} />
+              <span>
+                Ask<span className="palette-ask-name"> {chats[0].name}</span>
+              </span>
+              <kbd aria-hidden="true">tab</kbd>
+            </button>
+          )}
           <button type="button" className="link palette-cancel" onClick={onClose}>
             Cancel
           </button>
@@ -201,6 +240,11 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
             <span>
               <kbd>{ENTER_ALL}</kbd> all hits in the Vault
             </span>
+            {typed && chats.length > 0 && (
+              <span>
+                <kbd>tab</kbd> ask {chats[0].name}
+              </span>
+            )}
             <span>
               <kbd>esc</kbd> close
             </span>
@@ -221,7 +265,14 @@ function keyOf(item: Item): string {
       return `p:${item.page.path}`
     case 'all':
       return 'all'
+    case 'ask':
+      return `a:${item.chat.id}`
   }
+}
+
+/** Where a chat's model runs, as the row and the preview say it. */
+function runs(chat: ChatClientView): string {
+  return chat.trust === 'local' ? 'local' : 'cloud'
 }
 
 /** The folder's icon in its area's colour. */
@@ -302,6 +353,27 @@ function Row({ item }: { item: Item }) {
           </kbd>
         </>
       )
+    case 'ask':
+      return (
+        <>
+          <span className="palette-icon">
+            <Icon name="chat" size={20} />
+          </span>
+          <span className="palette-text">
+            <span className="palette-title">
+              <span className="palette-name">Ask {item.chat.name}</span>
+            </span>
+            <span className="palette-meta">
+              {item.chat.model} at {item.chat.providerName} · {runs(item.chat)} · opens a new chat
+            </span>
+          </span>
+          {item.first && (
+            <kbd className="palette-side palette-tab" aria-hidden="true">
+              tab
+            </kbd>
+          )}
+        </>
+      )
   }
 }
 
@@ -379,5 +451,40 @@ function Preview({ item }: { item: Item }) {
           The Vault shows every hit for “{item.q}”, where they lie in the folders, and filters by year, type and tier.
         </p>
       )
+    case 'ask': {
+      const c = item.chat
+      return (
+        <>
+          <span className="palette-icon palette-ask-icon">
+            <Icon name="chat" size={40} />
+          </span>
+          <h2 className="palette-preview-title">Ask {c.name}</h2>
+          <p className="palette-question">“{item.q}”</p>
+          <dl className="palette-facts">
+            <div>
+              <dt>Model</dt>
+              <dd>
+                {c.model} at {c.providerName}
+              </dd>
+            </div>
+            <div>
+              <dt>Runs</dt>
+              <dd>
+                {c.trust === 'local'
+                  ? 'Local: it gets text in clear up to its limit.'
+                  : 'Cloud: what it reads leaves this server, with personal data replaced where the tier asks for it.'}
+              </dd>
+            </div>
+            <div>
+              <dt>Sees up to</dt>
+              <dd>
+                <TierBadge tier={c.limit} />
+              </dd>
+            </div>
+          </dl>
+          <p className="palette-hint palette-ask-note">Nothing was sent while you typed. Asking opens a new chat with this question.</p>
+        </>
+      )
+    }
   }
 }
