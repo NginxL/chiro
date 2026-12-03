@@ -35,7 +35,7 @@ test('a handed question waits until it is taken, and tells who watches', () => {
   assert.equal(handed(), null)
   const asked = hand('a', 'Where is my contract?', 1_000)
   assert.equal(handed(), asked)
-  assert.deepEqual(asked, { chat: 'a', text: 'Where is my contract?', at: 1_000 })
+  assert.deepEqual(asked, { chat: 'a', text: 'Where is my contract?', attached: [], at: 1_000 })
   assert.equal(told, 1)
 
   // A later question takes its place; taking the earlier one changes nothing.
@@ -62,6 +62,14 @@ test('a question that waited too long is not sent any more', () => {
   assert.equal(fresh(asked, 5_000 + ASKED_FOR), true)
   assert.equal(fresh(asked, 5_001 + ASKED_FOR), false)
   take(asked)
+})
+
+test('a document or a folder is handed over with no question and no chat', () => {
+  const folder = { kind: 'folder' as const, target: '10-19 Finanzen/11 Bank & Depot' }
+  const asked = hand(null, '', 7_000, [folder])
+  assert.deepEqual(handed(), { chat: null, text: '', attached: [folder], at: 7_000 })
+  take(asked)
+  assert.equal(handed(), null)
 })
 
 test('without a browser there is no chat used last', () => {

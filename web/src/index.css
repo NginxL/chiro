@@ -6342,6 +6342,91 @@ button.tile[aria-pressed='true'] .tile-icon {
   color: var(--muted);
 }
 
+.chat-composer-note.warn {
+  color: var(--warn);
+}
+
+.chat-composer .chat-attach {
+  flex: none;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  padding: 0.5rem;
+}
+
+/* What a question points at: documents and folders as chips, above the field and under a question sent. */
+.chat-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.chat-chips.asked {
+  align-self: flex-end;
+  justify-content: flex-end;
+  max-width: min(88%, 36rem);
+  margin-top: -0.3rem;
+}
+
+.chat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.15rem 0.3rem 0.15rem 0.55rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: var(--fs-small);
+}
+
+.chat-chips.asked .chat-chip {
+  padding-right: 0.6rem;
+}
+
+.chat-chip > .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.chat-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-chip .flag {
+  flex: none;
+}
+
+.chat-chip.bad {
+  border-color: var(--warn);
+}
+
+.chat-chip.bad .flag {
+  color: var(--warn);
+}
+
+.chat-chip-remove {
+  flex: none;
+  display: inline-flex;
+  border: none;
+  background: none;
+  padding: 0.2rem;
+  border-radius: 999px;
+  color: var(--muted);
+}
+
+.chat-chip-remove:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
 @media (max-width: 760px) {
   .content:has(.chat-thread) {
     padding-bottom: var(--tabbar);

@@ -286,7 +286,9 @@ A **chat** is a client that does not connect: a model at one of your AI provider
 for you, on the web app's **Chat** page. Add the provider on **AI providers** if it is not
 Anthropic's API, put its key into `.env`, then add a chat in **Clients**: a name, the provider and
 a model. A new chat sees up to Ask (a document of that tier still waits for your approval) and
-proposes plans you approve; its card in **Clients** changes both.
+proposes plans you approve; its card in **Clients** changes both. You ask on the Chat page, from
+the search (⌘K or Ctrl+K, then Tab), or with "Ask in chat" on a document or a folder, which
+attaches it to your question.
 [operations.md](operations.md#chats) says what it sees and what leaves the server.
 
 ## 10. Updating

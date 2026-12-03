@@ -7,7 +7,7 @@ import { Icon, type IconName } from './icons.tsx'
 import { fold, searchFolders } from './match.ts'
 import { navigate } from './router.ts'
 import { Thumb } from './thumbs.tsx'
-import type { ChatClientView, ChatView, DocSummary, FolderNode, SearchAnswer } from './types.ts'
+import type { AttachedView, ChatClientView, ChatView, DocSummary, FolderNode, SearchAnswer } from './types.ts'
 import { AreaTab, FolderName, QuarantineBadge, TierBadge } from './ui.tsx'
 import { vaultUrl } from './vault.ts'
 
@@ -37,8 +37,19 @@ const MOST_CHATS = 3
  *
  * Typing only searches: nothing goes to a model. What was typed becomes a question once you say
  * so, with Tab or the row that names the chat and where its model runs; it opens a new chat.
+ *
+ * With [pick] it chooses instead of going anywhere: it finds filed documents and folders, and
+ * Enter hands the chosen one over, as the Chat page's Attach does.
  */
-export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: () => void }) {
+export function SearchPalette({
+  pages,
+  pick,
+  onClose,
+}: {
+  pages: PageLink[]
+  pick?: (one: AttachedView) => void
+  onClose: () => void
+}) {
   const [text, setText] = useState('')
   const [q, setQ] = useState('')
   const [selected, setSelected] = useState(0)
@@ -72,14 +83,22 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
     [q],
   )
   // The chats that could be asked. A chiro without a chat, or one that cannot say, offers none.
-  const chat = useLoad(() => api.get<ChatView>('/api/chat').catch(() => null), [])
-  const chats = askable(chat.data?.chats, remembered())
+  const chat = useLoad(() => (pick ? Promise.resolve(null) : api.get<ChatView>('/api/chat').catch(() => null)), [])
+  const chats = pick ? [] : askable(chat.data?.chats, remembered())
 
+  // What can be attached is what a chat could ever read: a filed document with its id, or a folder.
+  const offered = (docs: DocSummary[]) => (pick ? docs.filter((d) => d.id && d.zone === 'vault') : docs)
   const typed = text.trim()
   const sections: Section[] = []
   if (!typed) {
-    if (recent.data?.length) sections.push({ title: 'Filed lately', items: recent.data.map((doc) => ({ kind: 'doc', doc })) })
-    sections.push({ title: 'Go to', items: pages.map((page) => ({ kind: 'page', page })) })
+    const lately = offered(recent.data ?? [])
+    if (lately.length) sections.push({ title: 'Filed lately', items: lately.map((doc) => ({ kind: 'doc', doc })) })
+    if (!pick) sections.push({ title: 'Go to', items: pages.map((page) => ({ kind: 'page', page })) })
+  } else if (pick) {
+    const folders = searchFolders(tree.data, typed, 5, ['area', 'category', 'id', 'folder'])
+    if (folders.length) sections.push({ title: 'Folders', items: folders.map((node) => ({ kind: 'folder', node })) })
+    const docs = offered(found.data?.results.map((r) => r.doc) ?? [])
+    if (docs.length) sections.push({ title: 'Documents', items: docs.map((doc) => ({ kind: 'doc', doc })) })
   } else {
     const folders = searchFolders(tree.data, typed, 3, ['area', 'category', 'id', 'folder'])
     if (folders.length) sections.push({ title: 'Folders', items: folders.map((node) => ({ kind: 'folder', node })) })
@@ -104,7 +123,11 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
   }, [id, sel])
 
   function open(item: Item | null, all = false) {
-    if (all || item?.kind === 'all') {
+    if (pick) {
+      if (item?.kind === 'doc' && item.doc.id) pick({ kind: 'document', target: item.doc.id, title: item.doc.title })
+      else if (item?.kind === 'folder') pick({ kind: 'folder', target: item.node.path })
+      else return
+    } else if (all || item?.kind === 'all') {
       if (typed) navigate(vaultUrl({ q: typed }))
     } else if (item?.kind === 'doc') {
       navigate(item.doc.id ? `/documents/${item.doc.id}` : item.doc.zone === 'inbox' ? '/inbox' : vaultUrl({ folder: item.doc.folder }))
@@ -137,7 +160,7 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
       if (n) setSelected((sel - 1 + n) % n)
     } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      open(current, e.metaKey || e.ctrlKey)
+      open(current, !pick && (e.metaKey || e.ctrlKey))
     } else if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -150,15 +173,21 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
   return (
     <div className="palette-layer" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
       <div className="palette-scrim" aria-hidden="true" onClick={onClose} />
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Search">
+      <div className="palette" role="dialog" aria-modal="true" aria-label={pick ? 'Attach a document or a folder' : 'Search'}>
         <div className="palette-input">
           <Icon name="search" size={20} />
           <input
             ref={input}
             type="search"
             enterKeyHint="go"
-            placeholder={chats.length ? 'Search, or ask a chat' : 'Search documents, folders and pages'}
-            aria-label={chats.length ? 'Search documents, folders and pages, or ask a chat' : 'Search documents, folders and pages'}
+            placeholder={pick ? 'Attach a document or a folder' : chats.length ? 'Search, or ask a chat' : 'Search documents, folders and pages'}
+            aria-label={
+              pick
+                ? 'Find a document or a folder to attach'
+                : chats.length
+                  ? 'Search documents, folders and pages, or ask a chat'
+                  : 'Search documents, folders and pages'
+            }
             role="combobox"
             aria-expanded="true"
             aria-controls={`${id}-list`}
@@ -220,6 +249,9 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
                 })}
               </div>
             ))}
+            {pick && typed && !searching && !found.error && items.length === 0 && (
+              <p className="palette-note">No filed document and no folder fits “{typed}”.</p>
+            )}
             {typed && !searching && found.error && <p className="palette-note">The search failed: {found.error}</p>}
           </div>
           {wide && (
@@ -235,11 +267,13 @@ export function SearchPalette({ pages, onClose }: { pages: PageLink[]; onClose: 
               <kbd>↓</kbd> choose
             </span>
             <span>
-              <kbd>↵</kbd> open
+              <kbd>↵</kbd> {pick ? 'attach' : 'open'}
             </span>
-            <span>
-              <kbd>{ENTER_ALL}</kbd> all hits in the Vault
-            </span>
+            {!pick && (
+              <span>
+                <kbd>{ENTER_ALL}</kbd> all hits in the Vault
+              </span>
+            )}
             {typed && chats.length > 0 && (
               <span>
                 <kbd>tab</kbd> ask {chats[0].name}

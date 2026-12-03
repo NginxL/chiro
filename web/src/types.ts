@@ -539,10 +539,28 @@ export type ChatView = {
   editable: boolean
 }
 
+/** A document or a folder a question points at: a document by its id, a folder by its path. */
+export type Reference = { kind: 'document' | 'folder'; target: string }
+
+/** A [Reference] as you read it; asked for a chat, also what that chat may have of it. */
+export type AttachedView = Reference & {
+  /** A document's title; a folder's path is its name. */
+  title?: string | null
+  /** The archive has it no more. */
+  gone?: boolean
+  /** What the chat may have of it; `hidden` when it does not see it. */
+  access?: 'full' | 'redacted' | 'approval' | 'hidden' | null
+  /** For a folder: the documents in and below it, and how many of them the chat sees. */
+  documents?: number | null
+  seen?: number | null
+}
+
 /** Something a conversation shows: what you wrote, an answer, a tool call and what chiro decided, or a note of chiro's. */
 export type ChatItemView = {
   kind: string
   text?: string
+  /** For a question: the documents and folders attached to it. */
+  attached?: AttachedView[]
   /** For a tool call: its id, the tool and its arguments as the model gave them: data, shown as text. */
   call?: string | null
   tool?: string | null

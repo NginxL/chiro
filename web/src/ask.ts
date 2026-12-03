@@ -1,7 +1,8 @@
-// A question on its way to a new conversation: from where it was written (the search palette) to
-// the Chat page, which makes the conversation and sends it. It is handed over in memory and never
-// through an address: a link cannot make chiro ask a model.
-import type { ChatClientView } from './types.ts'
+// A question on its way to a new conversation: from where it was written (the search palette), or
+// from what it will be about (a document's page, a folder), to the Chat page, which makes the
+// conversation and sends it. It is handed over in memory and never through an address: a link
+// cannot make chiro ask a model.
+import type { AttachedView, ChatClientView } from './types.ts'
 
 /** The chat this browser used last: a new conversation starts with it. */
 const LAST_CHAT = 'chiro.chat'
@@ -28,8 +29,12 @@ export function askable(chats: ChatClientView[] | null | undefined, last: string
   return [...able.filter((c) => c.id === last), ...able.filter((c) => c.id !== last)]
 }
 
-/** A question for a new conversation with the chat [chat], and when it was handed over. */
-export type Asked = { chat: string; text: string; at: number }
+/**
+ * What a new conversation starts with, and when it was handed over: a question for the chat
+ * [chat], which is sent at once, or with no text only what is [attached], which waits in the
+ * field for the question. Without a [chat] the page picks one.
+ */
+export type Asked = { chat: string | null; text: string; attached: AttachedView[]; at: number }
 
 /** How long a handed question waits for the Chat page, in milliseconds: one that was not taken by then is not sent later. */
 export const ASKED_FOR = 10_000
@@ -42,10 +47,18 @@ function changed() {
 }
 
 /** Hands a question to the Chat page's new conversation. The page that is open at `/chat/new` takes it. */
-export function hand(chat: string, text: string, now = Date.now()): Asked {
-  waiting = { chat, text, at: now }
+export function hand(chat: string | null, text: string, now = Date.now(), attached: AttachedView[] = []): Asked {
+  waiting = { chat, text, attached, at: now }
   changed()
   return waiting
+}
+
+/**
+ * Hands [one], a document or a folder, to a new conversation: it waits in the field there for the
+ * question about it, and nothing is sent. The caller goes to `/chat/new`.
+ */
+export function askAbout(one: AttachedView): Asked {
+  return hand(null, '', Date.now(), [one])
 }
 
 /** The question that waits, if one does. */

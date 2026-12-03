@@ -221,6 +221,56 @@ class Gateway(
         }
     }
 
+    /**
+     * What [client] may have of each thing the owner points it at, in their order. The gate
+     * decides, as for a tool call: pointing at a document releases nothing of it, and what the
+     * client may not see has neither an id nor a name here.
+     */
+    fun referred(
+        client: ApiClient,
+        references: List<Reference>,
+    ): List<Referred> {
+        val snapshot = service.snapshot
+        val policies = snapshot?.let { runCatching { Policies.of(it) }.getOrNull() }
+        if (snapshot == null || policies == null) return references.map { Referred(it, Referred.HIDDEN) }
+        val view =
+            View(
+                snapshot,
+                policies,
+                Gate(policies, snapshot.folderNotes, client, redaction != null),
+                window(client),
+                Replaced(),
+            )
+        return references.map { reference ->
+            val hidden = Referred(reference, Referred.HIDDEN)
+            when (reference.kind) {
+                Reference.DOCUMENT -> {
+                    val (document, access) = view.byId(reference.target) ?: return@map hidden
+                    when (access) {
+                        is Access.Full ->
+                            Referred(
+                                reference,
+                                if (access.redacted) Referred.REDACTED else Referred.FULL,
+                                document.meta.id,
+                            )
+                        is Access.NeedsApproval -> Referred(reference, Referred.APPROVAL, document.meta.id)
+                        is Access.Hidden -> hidden
+                    }
+                }
+                Reference.FOLDER -> {
+                    val folder = reference.target.trim().trim('/')
+                    if (folder !in view.browsable) return@map hidden
+                    // Its number, where `browse` finds exactly this folder by it: a number is no
+                    // text from the archive. A folder without one goes by its path, as `browse` names it.
+                    val found = FolderLookup.Found(folder)
+                    val number = Location.of(folder).number?.takeIf { resolveFolder(view, it) == found }
+                    Referred(reference, Referred.FULL, number ?: view.name(folder, redaction), view.countBelow(folder))
+                }
+                else -> hidden
+            }
+        }
+    }
+
     /** A tool's name for the server log: a client's made-up name stays out of it. */
     private fun named(tool: String): String = if (tool in tools.map { it.name }) tool else "an unknown tool"
 

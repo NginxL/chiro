@@ -2,12 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { api, ApiError, CHANGED, message } from '../api.ts'
 import { fresh as unsent, handed, remember, remembered, take, watch, type Asked } from '../ask.ts'
 import {
+  MOST_ATTACHED,
   asks,
+  attach,
   keepChoices,
   keptFor,
   opened,
   planState,
   proposals,
+  references,
+  same,
+  seenAs,
   shortens,
   shown,
   sources,
@@ -22,11 +27,13 @@ import { count, relative, tierName } from '../format.ts'
 import { useFlight, useLoad, useMedia } from '../hooks.ts'
 import { Icon, type IconName } from '../icons.tsx'
 import { Markdown } from '../markdown.tsx'
+import { SearchPalette } from '../palette.tsx'
 import { PlanCard } from '../planview.tsx'
 import { navigate } from '../router.ts'
 import type {
   AppliedPlan,
   ApprovalView,
+  AttachedView,
   ChatClientView,
   ChatEvent,
   ChatItemView,
@@ -36,8 +43,9 @@ import type {
   Done,
   PlanView,
 } from '../types.ts'
-import { ActionBar, ConfirmButton, ConfirmDialog, Empty, ErrorBox, Link, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
+import { ActionBar, ConfirmButton, ConfirmDialog, Empty, ErrorBox, FolderName, Link, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
 import { estimate } from '../usage.ts'
+import { vaultUrl } from '../vault.ts'
 import { Payload } from './Requests.tsx'
 
 /** Sends a change; null when it went through, after telling [done] what the server said, else what went wrong. */
@@ -259,7 +267,8 @@ export function ChatThread({ id }: { id: string | null }) {
   const overview = useLoad(() => api.get<ChatView>('/api/chat'), [])
   const chats = overview.data?.chats
   const [picked, setPicked] = useState<string | null>(null)
-  // A question that comes with the page, from the search palette: for a new conversation only.
+  // What comes with the page, for a new conversation only: a question from the search palette, or
+  // a document or a folder from its own page.
   const handedOver = useSyncExternalStore(watch, handed)
   const asked = id === null ? handedOver : null
 
@@ -394,8 +403,11 @@ export function ChatThread({ id }: { id: string | null }) {
     )
   }
 
-  /** Sends [question], making the conversation first when it is new. Null when it is on its way, else what went wrong. */
-  async function send(question: string): Promise<string | null> {
+  /**
+   * Sends [question] with what is [attached], making the conversation first when it is new. Null
+   * when it is on its way, else what went wrong.
+   */
+  async function send(question: string, attached: AttachedView[]): Promise<string | null> {
     try {
       let to = shownId
       if (to === null) {
@@ -406,9 +418,9 @@ export function ChatThread({ id }: { id: string | null }) {
         navigate(`/chat/${made.id}`, { replace: true })
         to = made.id
       }
-      await api.post(`/api/chat/conversations/${to}/messages`, { text: question })
+      await api.post(`/api/chat/conversations/${to}/messages`, { text: question, attached: references(attached) })
       atEnd.current = true
-      dispatch({ type: 'sent', id: to, text: question })
+      dispatch({ type: 'sent', id: to, text: question, attached })
       return null
     } catch (e) {
       return message(e)
@@ -501,6 +513,7 @@ export function ChatThread({ id }: { id: string | null }) {
           key={state.page}
           running={flying}
           busy={busy}
+          chat={chat}
           asked={conversation ? null : asked}
           onSend={send}
           onStop={() => (shownId ? change(`/api/chat/conversations/${shownId}/stop`, {}, () => undefined) : Promise.resolve(null))}
@@ -688,6 +701,22 @@ function TurnView({
   return (
     <li className="chat-turn">
       {turn.question && <p className="chat-question">{turn.question.text}</p>}
+      {turn.question?.attached && turn.question.attached.length > 0 && (
+        <ul className="chat-chips asked" aria-label="Attached to this question">
+          {turn.question.attached.map((one) => (
+            <li key={`${one.kind}:${one.target}`} className="chat-chip">
+              <Icon name={one.kind === 'folder' ? 'folder' : 'fileText'} size={15} />
+              {one.gone ? (
+                <span className="chat-chip-name muted">{one.kind === 'folder' ? 'A folder' : 'A document'} no longer in the vault</span>
+              ) : (
+                <Link className="chat-chip-name" to={one.kind === 'folder' ? vaultUrl({ folder: one.target }) : `/documents/${one.target}`}>
+                  <Attached one={one} />
+                </Link>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {blocks}
       {streamed && (
         <div className="chat-answer streaming">
@@ -951,13 +980,20 @@ function toolWords(item: ChatItemView, plan: ReturnType<Plans['of']> | null): To
   }
 }
 
+/** What is attached, by its name as you read it: a document's title, a folder with its number. */
+function Attached({ one }: { one: AttachedView }) {
+  return one.kind === 'folder' ? <FolderName path={one.target} /> : <>{one.title ?? 'A document'}</>
+}
+
 /**
  * The field for the next question. Send is the way forward and stands at the right; while an
- * answer comes in, Stop stands there instead.
+ * answer comes in, Stop stands there instead. What is attached stands above it, each with what
+ * the chat may have of it: attaching releases nothing, the model reads through the gate.
  */
 function Composer({
   running,
   busy,
+  chat,
   asked,
   onSend,
   onStop,
@@ -967,13 +1003,17 @@ function Composer({
   running: boolean
   /** No question can be sent now: one is on its way or just ended. */
   busy: boolean
-  /** A question that came with the page: it is sent as if it were written here. */
+  /** The chat the question goes to. */
+  chat: ChatClientView | null
+  /** What came with the page: a question is sent as if it were written here, and what is attached waits here for one. */
   asked?: Asked | null
-  onSend: (text: string) => Promise<string | null>
+  onSend: (text: string, attached: AttachedView[]) => Promise<string | null>
   onStop: () => Promise<string | null>
   note: string | null
 }) {
   const [text, setText] = useState('')
+  const [attached, setAttached] = useState<AttachedView[]>([])
+  const [picking, setPicking] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sending, run] = useFlight()
   const field = useRef<HTMLTextAreaElement>(null)
@@ -988,21 +1028,53 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
   }, [text])
 
-  function submit(written = text) {
+  function submit(written = text, pointing = attached) {
     const question = written.trim()
     if (!question || busy || sending) return
     setError(null)
     void run(async () => {
-      const problem = await onSend(question)
+      const problem = await onSend(question, pointing)
       if (problem) {
         // What was not sent stands in the field, with the reason above it.
         setError(problem)
         setText(written)
       } else {
         setText('')
+        setAttached([])
       }
     })
   }
+
+  // What came with the page is attached here; nothing is sent by that.
+  const [came, setCame] = useState<Asked | null>(null)
+  if (asked && asked !== came) {
+    setCame(asked)
+    if (asked.attached.length > 0) setAttached(asked.attached.slice(0, MOST_ATTACHED))
+  }
+
+  // What the chat may have of each, asked before anything is sent.
+  const pointing = attached.map((a) => `${a.kind}:${a.target}`).join('\n')
+  const seen = useLoad(
+    () =>
+      chat && attached.length > 0
+        ? api
+            .post<AttachedView[]>('/api/chat/attached', { client: chat.id, attached: references(attached) })
+            .then((list) => ({ chat: chat.id, list }))
+        : Promise.resolve(null),
+    [chat?.id, pointing],
+  )
+  // An answer for another chat says nothing about this one: until this chat's comes, a chip says nothing.
+  const answered = seen.data && seen.data.chat === chat?.id ? seen.data.list : []
+  const chips = attached.map((a) => ({ ...a, ...answered.find((s) => same(s, a)) }))
+  const unseen = chips.filter((c) => c.gone || c.access === 'hidden').length
+
+  // After choosing something to attach, the question is written next.
+  const chose = useRef(false)
+  useEffect(() => {
+    if (picking || !chose.current) return
+    chose.current = false
+    field.current?.focus()
+  }, [picking])
 
   // A handed question is taken once and sent as one written here would be: should the chat refuse
   // it, it stands in the field with the reason. One that waited too long is only dropped.
@@ -1015,54 +1087,113 @@ function Composer({
     if (!asked || took.current === asked) return
     took.current = asked
     take(asked)
-    if (unsent(asked)) send.current(asked.text)
+    // With what is attached here by now: what came with the question, or what was already in the field.
+    if (asked.text && unsent(asked)) send.current(asked.text)
   }, [asked])
 
   return (
-    <form
-      className="chat-composer"
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-    >
-      {error && <ErrorBox error={error} />}
-      <div className="chat-composer-row">
-        <textarea
-          ref={field}
-          value={text}
-          rows={1}
-          maxLength={20000}
-          placeholder="Ask about your archive"
-          aria-label="Your question"
-          autoFocus={!touch}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !touch && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
-        {running ? (
+    <>
+      <form
+        className="chat-composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        {error && <ErrorBox error={error} />}
+        {chips.length > 0 && (
+          <ul className="chat-chips" aria-label="Attached">
+            {chips.map((one) => {
+              const says = chat ? seenAs(one, chat.name) : null
+              return (
+                <li key={`${one.kind}:${one.target}`} className={`chat-chip${says?.bad ? ' bad' : ''}`}>
+                  <Icon name={one.kind === 'folder' ? 'folder' : 'fileText'} size={15} />
+                  <span className="chat-chip-name">
+                    <Attached one={one} />
+                  </span>
+                  {says && (
+                    <span className="flag" title={says.why}>
+                      {says.words}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="chat-chip-remove"
+                    aria-label={`Remove ${one.kind === 'folder' ? one.target : (one.title ?? 'the document')}`}
+                    onClick={() => setAttached((list) => list.filter((a) => !same(a, one)))}
+                  >
+                    <Icon name="close" size={14} />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {unseen > 0 && chat && (
+          <p className="chat-composer-note warn">
+            {chat.name} does not see {unseen === chips.length ? (unseen === 1 ? 'this' : 'these') : `${unseen} of these`}. Its model is
+            told only that something is attached that it may not see.
+          </p>
+        )}
+        <div className="chat-composer-row">
           <button
             type="button"
-            onClick={() =>
-              void run(async () => {
-                setError(await onStop())
-              })
-            }
-            disabled={sending}
+            className="icon-button chat-attach"
+            aria-label="Attach a document or a folder"
+            title={attached.length >= MOST_ATTACHED ? `A question carries at most ${MOST_ATTACHED}.` : 'Attach a document or a folder'}
+            aria-haspopup="dialog"
+            disabled={attached.length >= MOST_ATTACHED}
+            onClick={() => setPicking(true)}
           >
-            Stop
+            <Icon name="plus" size={18} />
           </button>
-        ) : (
-          <button type="submit" className="primary" disabled={busy || sending || !text.trim()}>
-            Send
-          </button>
-        )}
-      </div>
-      {note && <p className="chat-composer-note">{note}</p>}
-    </form>
+          <textarea
+            ref={field}
+            value={text}
+            rows={1}
+            maxLength={20000}
+            placeholder="Ask about your archive"
+            aria-label="Your question"
+            autoFocus={!touch}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !touch && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                submit()
+              }
+            }}
+          />
+          {running ? (
+            <button
+              type="button"
+              onClick={() =>
+                void run(async () => {
+                  setError(await onStop())
+                })
+              }
+              disabled={sending}
+            >
+              Stop
+            </button>
+          ) : (
+            <button type="submit" className="primary" disabled={busy || sending || !text.trim()}>
+              Send
+            </button>
+          )}
+        </div>
+        {note && <p className="chat-composer-note">{note}</p>}
+      </form>
+      {picking && (
+        // Beside the form, not in it: the palette covers the page, and its field is no part of the question.
+        <SearchPalette
+          pages={[]}
+          pick={(one) => {
+            chose.current = true
+            setAttached((list) => attach(list, one))
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
+    </>
   )
 }

@@ -298,6 +298,16 @@ token: nothing connects with it. It is as local as its provider, and never more.
   you typed into a question and opens a new conversation with it; the row names the chat, its
   model and whether that is cloud or local. With several chats it offers the one you used last
   and two more.
+- **Attaching a document or a folder.** "Ask in chat" on a document's page or on a folder (under
+  More on a phone) opens a new conversation with it attached, and sends nothing until you write
+  your question. "+" beside the field attaches more: it finds filed documents and folders, up to
+  eight per question. Attaching releases nothing. The model is told which document or folder you
+  mean, by its id or its folder number, and reads it with the same tools behind the same gate: a
+  cloud model gets it redacted, a document that asks for approval still waits for yours. Each
+  chip says so before you send: "redacted", "asks you first", or "not visible" for something
+  above the tier the chat sees up to. Of that the model learns only that something is attached
+  that it may not see: no id, no title. A file that is not in the archive comes in through the
+  inbox first.
 - **Deciding in the conversation.** When the model asks for a document that needs your approval,
   the answer waits and the request stands in the conversation: which document, exactly what would
   be sent, and Deny, Not now or Approve. Approve gives the model the text for this one answer;

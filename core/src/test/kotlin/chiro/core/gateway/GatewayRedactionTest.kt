@@ -105,6 +105,30 @@ class GatewayRedactionTest {
     }
 
     @Test
+    fun `a document the owner points a client at is told as the gate decides, redacted for a cloud client`() {
+        val d = redactedDocs.first()
+        val folder = d.location.folder
+        val pointed = listOf(Reference(Reference.DOCUMENT, d.meta.id!!), Reference(Reference.FOLDER, folder))
+
+        // Without a detector a cloud client sees neither the document nor, by this pointer, its id.
+        val blind = Gateway(service).referred(cloud, pointed)
+        assertEquals(Referred.HIDDEN to null, blind[0].access to blind[0].handle)
+
+        val redacting = Gateway(service, redaction = redaction).referred(cloud, pointed)
+        assertEquals(Referred.REDACTED to d.meta.id, redacting[0].access to redacting[0].handle)
+        // Its folder goes by its number: no name that would have to be redacted.
+        assertEquals(Referred.FULL to Location.of(folder).number, redacting[1].access to redacting[1].handle)
+
+        val clear = Gateway(service, redaction = redaction).referred(local, pointed)
+        assertEquals(Referred.FULL to d.meta.id, clear[0].access to clear[0].handle)
+        // Anything else is nothing a client is pointed at.
+        assertEquals(
+            Referred.HIDDEN,
+            Gateway(service).referred(local, listOf(Reference("tag", "strom"))).single().access,
+        )
+    }
+
+    @Test
     fun `nothing of a Redacted document goes out before the detector has analysed it`() {
         val gateway = Gateway(service, redaction = redaction)
         val d = redactedDocs.first()

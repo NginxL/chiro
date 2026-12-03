@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, message, query } from '../api.ts'
+import { askAbout } from '../ask.ts'
 import { FacetStrip } from '../facets.tsx'
 import { Flight } from '../flight.ts'
 import { NewFolderForm, RenameFolderForm } from '../folderforms.tsx'
@@ -251,6 +252,14 @@ function VaultHeader({
     }
   }
 
+  // A new conversation with this folder attached: the chat lists what it may see of it.
+  const wide = useMedia('(min-width: 761px)')
+  const askable = !!node && p.folder !== ''
+  const ask = () => {
+    askAbout({ kind: 'folder', target: p.folder })
+    navigate('/chat/new')
+  }
+
   // A tier set here or above: a new folder's own tier can only be stricter.
   const setAbove = !!root && [...ancestors(p.folder), p.folder].some((path) => path !== '' && findNode(root, path)?.ownTier)
   return (
@@ -282,13 +291,19 @@ function VaultHeader({
         </h1>
         <div className="page-actions">
           {view}
+          {askable && wide && (
+            <button onClick={ask}>
+              <Icon name="chat" size={16} />
+              Ask in chat
+            </button>
+          )}
           {node && p.folder && (
             <button className={open ? 'on' : ''} onClick={() => setSettings(open ? null : p.folder)} aria-expanded={open}>
               <Icon name="settings" size={16} />
               {open ? 'Close settings' : 'Settings'}
             </button>
           )}
-          {(level || child) && (
+          {(level || child || (askable && !wide)) && (
             <Menu
               label={
                 <>
@@ -297,6 +312,13 @@ function VaultHeader({
                 </>
               }
             >
+              {askable && !wide && (
+                // On a phone the row of buttons is full: it is the first thing under More.
+                <button type="button" className="menu-item" onClick={ask}>
+                  <Icon name="chat" size={16} />
+                  Ask in chat
+                </button>
+              )}
               {child && (
                 <button type="button" className="menu-item" disabled={busy} onClick={() => setForm({ kind: 'create', folder: p.folder })}>
                   <Icon name="plus" size={16} />
