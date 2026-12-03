@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api, CHANGED, onSignedOut, setCsrf } from './api.ts'
+import Ai from './pages/Ai.tsx'
 import Backups from './pages/Backups.tsx'
 import Clients from './pages/Clients.tsx'
 import Connect from './pages/Connect.tsx'
@@ -65,6 +66,8 @@ const PAGES: Page[] = [
   },
   { path: '/trash', label: 'Trash', icon: 'trash', group: 'Archive', render: () => <Trash /> },
   { path: '/clients', label: 'Clients', icon: 'clients', group: 'Gate', render: () => <Clients /> },
+  // The models chiro calls itself, beside the clients that call chiro.
+  { path: '/ai', label: 'AI providers', icon: 'cloud', group: 'Gate', render: () => <Ai /> },
   { path: '/mirrors', label: 'Mirrors', icon: 'mirrors', group: 'Gate', render: () => <Mirrors /> },
   { path: '/policies', label: 'Policies', icon: 'policies', group: 'Gate', render: () => <Policies /> },
   { path: '/secrets', label: 'Known secrets', icon: 'secrets', group: 'Gate', render: () => <Secrets /> },

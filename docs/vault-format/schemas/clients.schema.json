@@ -20,6 +20,7 @@
           "write_mode": { "enum": ["none", "approve", "auto"] },
           "token_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "model": { "type": "string", "minLength": 1 },
+          "provider": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 32, "description": "For the cloud classifier: the id of the server's AI provider that runs its model; Anthropic's API (anthropic) when missing. A provider's address is the server's setting and its key the server's environment: neither is ever in this file." },
           "active": { "type": "boolean" },
           "excerpt": { "type": "boolean" },
           "redact": { "type": "array", "items": { "type": "string", "minLength": 1 } },

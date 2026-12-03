@@ -1,7 +1,6 @@
 package chiro.server.web
 
 import chiro.core.BuildInfo
-import chiro.core.config.Environment
 import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -47,7 +46,7 @@ internal fun serverView(
         vault = context.vault.vault.toString(),
         data = data?.toString(),
         companions = env.companions,
-        secrets = Environment.SECRETS.map { SecretSetting(it, env.source(it), env.problems[it]) },
+        secrets = env.secrets.map { SecretSetting(it, env.source(it), env.problems[it]) },
         problems = env.problems.values.toList(),
         services = services(context),
     )

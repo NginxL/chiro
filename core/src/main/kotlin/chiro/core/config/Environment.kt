@@ -21,6 +21,8 @@ class Environment private constructor(
     private val files: Map<String, Path>,
     /** The variables a companion gave their value, with the companion's name. */
     private val fromCompanion: Map<String, String>,
+    /** The AI providers' key variables that are named in this environment (`CHIRO_AI_<ID>_KEY`). */
+    val providerKeys: List<String> = emptyList(),
 ) {
     /** The variable's value, trimmed; null when unset, blank, or a secret with a problem. */
     operator fun get(name: String): String? = values[name]?.trim()?.ifEmpty { null }
@@ -50,8 +52,11 @@ class Environment private constructor(
     /** Every variable as chiro reads it, the `_FILE` ones of secrets read into their names. */
     val asMap: Map<String, String> get() = values
 
+    /** Every secret this environment could hold: the fixed ones, and the AI providers' keys named in it. */
+    val secrets: List<String> get() = SECRETS + providerKeys
+
     /** The secrets that are set, by name: what the app may show of them. */
-    val secretsSet: List<String> get() = SECRETS.filter { get(it) != null }
+    val secretsSet: List<String> get() = secrets.filter { get(it) != null }
 
     companion object {
         /**
@@ -72,6 +77,18 @@ class Environment private constructor(
                 "AWS_SECRET_ACCESS_KEY",
             )
 
+        /**
+         * An AI provider's key: `CHIRO_AI_<ID>_KEY`, the provider's id in capitals with `_` for `-`.
+         * A secret like the fixed ones, so also read as `CHIRO_AI_<ID>_KEY_FILE`.
+         */
+        val PROVIDER_KEY = Regex("CHIRO_AI_[A-Z0-9]+(?:_[A-Z0-9]+)*_KEY")
+
+        /** Whether [name] holds a secret: a fixed one, an AI provider's key, or either's `_FILE`. */
+        fun isSecret(name: String): Boolean {
+            val base = name.removeSuffix("_FILE")
+            return base in SECRETS || PROVIDER_KEY.matches(base)
+        }
+
         /** A companion's variable and its address in the reference compose file's network. */
         val COMPANIONS =
             mapOf(
@@ -90,7 +107,13 @@ class Environment private constructor(
             val values = raw.toMutableMap()
             val problems = linkedMapOf<String, String>()
             val files = linkedMapOf<String, Path>()
-            for (name in SECRETS) {
+            val providerKeys =
+                raw.keys
+                    .map { it.removeSuffix("_FILE") }
+                    .filter { PROVIDER_KEY.matches(it) }
+                    .distinct()
+                    .sorted()
+            for (name in SECRETS + providerKeys) {
                 val file = raw["${name}_FILE"]?.trim()?.ifEmpty { null } ?: continue
                 values.remove("${name}_FILE")
                 if (!raw[name].isNullOrBlank()) {
@@ -135,7 +158,7 @@ class Environment private constructor(
                 }
                 companions[companion] = own ?: address
             }
-            return Environment(values, problems, companions, files, fromCompanion)
+            return Environment(values, problems, companions, files, fromCompanion, providerKeys)
         }
 
         /**

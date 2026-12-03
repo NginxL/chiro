@@ -435,8 +435,33 @@ export type ClientView = {
   connects: boolean
   active?: boolean | null
   model?: string | null
+  /** For the classifier: whether its provider can be called now. */
   apiKey?: boolean | null
+  /** For the classifier: its AI provider's id, that provider's name, and why it cannot be called. */
+  provider?: string | null
+  providerName?: string | null
+  providerProblem?: string | null
 }
+
+/** An AI provider as the AI providers page shows it; never its key, only where that comes from. */
+export type ProviderView = {
+  id: string
+  name: string
+  type: 'anthropic' | 'openai'
+  baseUrl?: string | null
+  trust: 'cloud' | 'local'
+  builtIn: boolean
+  keyVariables: string[]
+  keyFrom?: string | null
+  needsKey: boolean
+  unusable?: string | null
+  warnings: string[]
+  usedBy: string[]
+}
+
+export type AiView = { providers: ProviderView[]; editable: boolean }
+
+export type ProviderCheck = { ok: boolean; message: string; models: string[] }
 
 export type ClientsAnswer = { clients: ClientView[]; tiers: string[]; redacts: boolean }
 

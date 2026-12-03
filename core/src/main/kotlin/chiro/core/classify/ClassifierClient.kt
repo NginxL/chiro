@@ -1,5 +1,6 @@
 package chiro.core.classify
 
+import chiro.core.ai.Provider
 import chiro.core.journal.AuditLog
 import chiro.core.vault.VaultSnapshot
 import org.snakeyaml.engine.v2.api.Load
@@ -9,12 +10,15 @@ import kotlin.io.path.readText
 /**
  * The cloud classifier's entry in `clients.yaml`: a client
  * chiro calls itself, with no token, that sees only the classifier view. Off unless you set
- * `active: true`; the API key comes from the environment, never from the vault.
+ * `active: true`. Its model runs at one of the server's AI providers; a key comes from the
+ * environment, never from the vault.
  */
 data class ClassifierClient(
     val id: String,
     val name: String,
     val model: String = DEFAULT_MODEL,
+    /** The provider that runs [model]: one of the server's AI providers; Anthropic's API when none is named. */
+    val provider: String = Provider.ANTHROPIC,
     val active: Boolean = false,
     /**
      * Send about 300 characters of each document's text too, with personal data replaced (the
@@ -46,6 +50,7 @@ data class ClassifierClient(
                 id = entry["id"].toString(),
                 name = entry["name"]?.toString() ?: "Cloud classifier",
                 model = entry["model"]?.toString() ?: DEFAULT_MODEL,
+                provider = entry["provider"]?.toString()?.trim()?.ifEmpty { null } ?: Provider.ANTHROPIC,
                 active = entry["active"] == true,
                 excerpt = entry["excerpt"] != false,
                 redact = (entry["redact"] as? List<*>)?.map { it.toString() }.orEmpty(),

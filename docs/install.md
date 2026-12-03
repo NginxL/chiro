@@ -254,7 +254,7 @@ elsewhere, or one several instances share), set its address instead.
 | PII detection | redacted text for cloud AI clients beyond Open documents | profile `pii` (3.5 GB of memory; its models download at the first start) | `CHIRO_PII_URL` to a container of `ghcr.io/verbindolai/chiro-pii`, such as `http://chiro-pii:3000` |
 | Pushes | approvals, failed backups and paused mirrors reach your phone | profile `ntfy`, with `NTFY_BASE_URL`, `CHIRO_NTFY_TOKEN` and `NTFY_PHONE_HASH` (`.env.example` says how) | `CHIRO_NTFY_URL`, `CHIRO_NTFY_TOKEN` ([ntfy](https://ntfy.sh), your own or the public one) |
 | Known secrets | your names, IBANs, addresses are replaced before anything leaves | `CHIRO_SECRETS_KEY` (from `docker compose exec chiro chiro known-secrets keygen`), then entries in the web app | the same |
-| Cloud classifier | Claude reviews where new inbox files belong | `ANTHROPIC_API_KEY`, then turn it on in **Clients** | the same |
+| Cloud classifier | a model reviews where new inbox files belong | `ANTHROPIC_API_KEY` for Claude, or another provider on **AI providers**; then turn it on in **Clients** | the same |
 
 The PII service is built and measured for German documents: names, addresses, IBANs, German tax and
 insurance numbers. Other languages are found less reliably. Your own names and numbers are caught

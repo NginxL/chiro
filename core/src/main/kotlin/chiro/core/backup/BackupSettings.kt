@@ -1,15 +1,14 @@
 package chiro.core.backup
 
 import chiro.core.config.DataDir
+import chiro.core.config.SettingsFile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import kotlin.io.path.exists
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 
 /**
  * When backups run, how long snapshots stay, and how often they are checked: one
@@ -92,11 +91,7 @@ class BackupSettingsStore(
             prettyPrint = true
         }
 
-    private fun all(): JsonObject =
-        file
-            .takeIf { it.exists() }
-            ?.let { runCatching { json.parseToJsonElement(it.readText()) as? JsonObject }.getOrNull() }
-            ?: JsonObject(emptyMap())
+    private fun all(): JsonObject = SettingsFile.read(file)
 
     /** The settings; a part with one repository (an older file) read as its one target. */
     @Synchronized
@@ -117,11 +112,7 @@ class BackupSettingsStore(
 
     @Synchronized
     fun save(settings: BackupSettings) {
-        val next = JsonObject(all() + (KEY to json.encodeToJsonElement(BackupSettings.serializer(), settings)))
-        Files.createDirectories(file.parent)
-        val temp = file.resolveSibling(".${file.fileName}.tmp")
-        temp.writeText(json.encodeToString(JsonObject.serializer(), next))
-        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        SettingsFile.write(file, KEY, json.encodeToJsonElement(BackupSettings.serializer(), settings))
     }
 
     /**
@@ -140,9 +131,7 @@ class BackupSettingsStore(
             val text = runCatching { old.readText() }.getOrNull()
             if (all()[KEY] == null && text != null) {
                 runCatching { json.parseToJsonElement(text) as JsonObject }.getOrNull()?.let {
-                    Files.createDirectories(file.parent)
-                    val next = JsonObject(all() + (KEY to it))
-                    file.writeText(json.encodeToString(JsonObject.serializer(), next))
+                    SettingsFile.write(file, KEY, it)
                     log("Backups: moved $OLD into ${file.fileName}")
                 }
             }

@@ -63,7 +63,8 @@ whether a secret is set.
 |---|---|
 | `CHIRO_SECRETS_KEY` (`_FILE`) | The age key of the known-secrets list. Make one with `chiro known-secrets keygen`, and keep a copy offline. If it cannot be used, nothing that needs the list is sent. |
 | `CHIRO_NTFY_TOKEN` (`_FILE`) | The access token for the ntfy topic. With the `ntfy` companion it must be in `.env` (`tk_` and 29 letters or digits). |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` (`_FILE`) | Used by the cloud classifier, which you turn on in Clients. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` (`_FILE`) | The key of the built-in AI provider, Anthropic's API. The cloud classifier, which you turn on in Clients, uses it unless you give it another provider. |
+| `CHIRO_AI_<ID>_KEY` (`_FILE`) | The key of an AI provider you added on the AI providers page: its id in capitals, with `_` for `-`. For the provider `openrouter` it is `CHIRO_AI_OPENROUTER_KEY`, for `lm-studio` `CHIRO_AI_LM_STUDIO_KEY`. A model on your own machine, such as Ollama, usually needs none. |
 | `CHIRO_BACKUP_PASSWORD` (`_FILE`) | The password of every backup repository. Set it before the first backup; without it, backups are not encrypted. Keep a copy away from the server. |
 | `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD` | The account of the REST server backup target. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The keys of the S3 backup target. Its region is a field on the Backups page. For Backblaze B2 through its S3 API: the application key's ID and the key. |
@@ -119,11 +120,12 @@ own settings open the repository.
 | Setting | Page | Stored in |
 |---|---|---|
 | Tiers, the default tier, rules, trash, bulk brake, `search_model` | Policies | `00-09 System/01 Chiro/policies.yaml` |
-| AI clients and their limits; the cloud classifier, its model, on or off | Clients | `00-09 System/01 Chiro/clients.yaml` (tokens only as SHA-256) |
+| AI clients and their limits; the cloud classifier, its provider and model, on or off | Clients | `00-09 System/01 Chiro/clients.yaml` (tokens only as SHA-256) |
 | Mirrors: name, tier, areas, sync tool | Mirrors | `00-09 System/01 Chiro/mirrors.yaml` |
 | A folder's tier, `ocr: off`, `backup: exclude` | Vault, the folder's settings | the folder note |
 | What backups leave out | (a text file) | `00-09 System/01 Chiro/backup.ignore` |
 | Backups: the targets, and for all of them the times, how long snapshots stay, the checks | Backups | the `backup` part of `/data/settings.json` |
+| AI providers: name, kind, address, trust | AI providers | the `ai` part of `/data/settings.json` (never a key) |
 | Your names, IBANs, addresses | Known secrets | `/data/known-secrets.age`, encrypted with `CHIRO_SECRETS_KEY` |
 | Passkeys and signed-in browsers | Passkeys | `/data/passkeys/`, `/data/sessions/` |
 | How far the first setup has come | Setup | `/data/setup.json` |

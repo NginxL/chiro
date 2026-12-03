@@ -365,6 +365,8 @@ open class Restic(
             env.remove(name)
             env.remove("${name}_FILE")
         }
+        // The AI providers' keys are no business of a backup tool either.
+        env.keys.removeAll { Environment.isSecret(it) }
         // rclone reads every RCLONE_ variable as a remote or a flag: a run gets only what chiro sets for its target.
         env.keys.removeAll { it.startsWith(Rclone.PREFIX) }
         if (repository) {

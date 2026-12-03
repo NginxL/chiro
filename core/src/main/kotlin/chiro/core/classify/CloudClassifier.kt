@@ -1,5 +1,6 @@
 package chiro.core.classify
 
+import chiro.core.ai.ModelCallFailed
 import chiro.core.config.Environment
 import chiro.core.journal.AuditLog
 import chiro.core.journal.AuditRecord
@@ -54,8 +55,15 @@ data class ModelReply(
     val inputTokens: Long? = null,
     val outputTokens: Long? = null,
 ) {
-    /** [text] as a JSON object; null when it is none, as when the model was cut off. */
-    fun json(): JsonObject? = runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+    /**
+     * [text] as a JSON object; null when it is none, as when the model was cut off. A model
+     * without structured output often wraps its JSON in a code fence, which is read through.
+     */
+    fun json(): JsonObject? =
+        runCatching { Json.parseToJsonElement(text).jsonObject }.getOrNull()
+            ?: FENCED.matchEntire(text.trim())?.let {
+                runCatching { Json.parseToJsonElement(it.groupValues[1]).jsonObject }.getOrNull()
+            }
 
     companion object {
         /** The stop reason of a model that declined to answer. */
@@ -63,6 +71,8 @@ data class ModelReply(
 
         /** The stop reason of an answer cut off at the call's token limit. */
         const val MAX_TOKENS = "max_tokens"
+
+        private val FENCED = Regex("```(?:json)?\\s*\\n(.*)\\n```", RegexOption.DOT_MATCHES_ALL)
 
         /** A finished reply holding [json], as a model that keeps to the schema gives it. */
         fun of(json: JsonObject): ModelReply = ModelReply(json.toString(), "end_turn")
@@ -72,23 +82,35 @@ data class ModelReply(
 /**
  * Claude through the Anthropic API, with the official Java SDK. The key comes from the
  * environment (`ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, or either's `_FILE`); chiro
- * never stores or asks for it.
+ * never stores or asks for it. With a [baseUrl], an API of the same kind at another address,
+ * with the [key] of that provider.
  */
 class AnthropicModel(
     private val model: String,
     private val env: Environment = Environment.current,
+    private val baseUrl: String? = null,
+    private val key: String? = null,
 ) : ClassifierModel,
     AutoCloseable {
     private val lazyClient =
         lazy {
-            AnthropicOkHttpClient
-                .builder()
-                .fromEnv()
-                .apply {
-                    // As chiro read them, a key from a file included.
-                    env["ANTHROPIC_API_KEY"]?.let { apiKey(it) }
-                    env["ANTHROPIC_AUTH_TOKEN"]?.let { authToken(it) }
-                }.build()
+            if (baseUrl != null) {
+                // Another address gets only its own key, never Anthropic's.
+                AnthropicOkHttpClient
+                    .builder()
+                    .baseUrl(baseUrl)
+                    .apply { key?.let { apiKey(it) } }
+                    .build()
+            } else {
+                AnthropicOkHttpClient
+                    .builder()
+                    .fromEnv()
+                    .apply {
+                        // As chiro read them, a key from a file included.
+                        env["ANTHROPIC_API_KEY"]?.let { apiKey(it) }
+                        env["ANTHROPIC_AUTH_TOKEN"]?.let { authToken(it) }
+                    }.build()
+            }
         }
     private val client: AnthropicClient by lazyClient
 
@@ -132,6 +154,20 @@ class AnthropicModel(
             outputTokens = usage.outputTokens(),
         )
     }
+
+    /** The ids of the models this API offers, which sends no document text: a check of address and key. */
+    fun models(): List<String> =
+        try {
+            client
+                .models()
+                .list()
+                .data()
+                .map { it.id() }
+        } catch (e: AnthropicServiceException) {
+            throw ModelCallFailed("HTTP ${e.statusCode()}", e.statusCode(), e)
+        } catch (e: AnthropicIoException) {
+            throw ModelCallFailed("network error (${(e.cause ?: e)::class.simpleName})", cause = e)
+        }
 
     override fun close() {
         if (lazyClient.isInitialized()) client.close()
@@ -517,6 +553,7 @@ class CloudClassifier(
         internal fun reason(e: Exception): String =
             when (e) {
                 is NoAnswer -> e.message!!
+                is ModelCallFailed -> e.reason
                 is AnthropicServiceException -> "HTTP ${e.statusCode()} (${e::class.simpleName})"
                 is AnthropicIoException -> "network error (${(e.cause ?: e)::class.simpleName})"
                 else -> e::class.simpleName ?: "error"

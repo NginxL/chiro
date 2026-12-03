@@ -3533,6 +3533,11 @@ iframe.pdf.small {
   grid-column: 1 / -1;
 }
 
+/* Fields with help lines of different lengths under them: the labels line up, not the last lines. */
+.form-grid.hinted {
+  align-items: start;
+}
+
 .request pre.extracted {
   max-height: none;
   background: none;

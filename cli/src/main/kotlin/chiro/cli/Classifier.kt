@@ -1,5 +1,7 @@
 package chiro.cli
 
+import chiro.core.ai.AiSettingsStore
+import chiro.core.ai.Providers
 import chiro.core.classify.ClassifierClient
 import chiro.core.classify.ClassifierSource
 import chiro.core.classify.CloudClassifier
@@ -24,5 +26,12 @@ internal fun classifier(
         }
         return null
     }
-    return ClassifierSource(service, say = echo, secrets = KnownSecretsSource.fromEnvironment()).current()
+    // The server's AI providers, when this run shares its data folder; else Anthropic's API alone.
+    val settings = AiSettingsStore(AiSettingsStore.locate(service.vault))
+    return ClassifierSource(
+        service,
+        say = echo,
+        providers = Providers(settings = settings::get),
+        secrets = KnownSecretsSource.fromEnvironment(),
+    ).current()
 }
