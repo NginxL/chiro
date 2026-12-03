@@ -20,7 +20,9 @@ import io.ktor.http.contentType
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -32,6 +34,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readBytes
+import kotlin.io.path.readText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -228,6 +231,101 @@ class SetupTest {
             assertEquals(HttpStatusCode.OK, made.status, made.bodyAsText())
             assertEquals(listOf("00-09 System"), fresh.toFile().list()!!.filter { !it.startsWith(".") })
             assertEquals(HttpStatusCode.OK, browser.get("/api/overview").status)
+        }
+
+    @Test
+    fun `the answers to the starter questions choose the folders the preview shows and the vault gets`() =
+        testApplication {
+            start(fresh)
+            val browser = browser()
+            assertEquals(HttpStatusCode.OK, browser.enroll(SoftAuthenticator("http://localhost"), code()).status)
+            val csrf = browser.session()["csrf"]!!.jsonPrimitive.content
+            val questions =
+                browser
+                    .get("/api/setup")
+                    .json()["questions"]!!
+                    .jsonArray
+                    .map { it.jsonObject }
+            assertEquals(listOf("use", "form", "staff", "country"), questions.map { it["id"]!!.jsonPrimitive.content })
+            assertEquals(
+                listOf("private", "employee"),
+                questions.first()["default"]!!.jsonArray.map { it.jsonPrimitive.content },
+            )
+
+            val business =
+                buildJsonObject {
+                    put("use", JsonArray(listOf("private", "business").map { JsonPrimitive(it) }))
+                    put("form", "vat")
+                    put("staff", true)
+                    put("country", "at")
+                }
+            val shown =
+                browser.get(
+                    "/api/setup/preview?language=en&use=private,business&form=vat&staff=true&country=at",
+                )
+            assertEquals(HttpStatusCode.OK, shown.status, shown.bodyAsText())
+            val view = shown.json()
+            val areas = view["areas"]!!.jsonArray.map { it.jsonObject["folder"]!!.jsonPrimitive.content }
+            assertTrue("30-39 Business" in areas, "$areas")
+            assertFalse("20-29 Work" in areas, "$areas")
+            val categories =
+                view["areas"]!!.jsonArray.flatMap { a ->
+                    a.jsonObject["categories"]!!.jsonArray.map { it.jsonObject }
+                }
+            assertEquals(
+                "sealed",
+                categories
+                    .single {
+                        it["folder"]!!.jsonPrimitive.content == "39 Staff"
+                    }["tier"]!!
+                    .jsonPrimitive.content,
+            )
+            assertTrue(categories.any { it["folder"]!!.jsonPrimitive.content == "54 ORF fee" })
+            assertEquals(
+                listOf("10", "null", "8"),
+                view["rules"]!!.jsonArray.map { it.jsonObject["holdYears"]?.jsonPrimitive?.content ?: "null" },
+            )
+            // The preview changes nothing: the folder is still empty.
+            assertEquals(
+                "blank",
+                browser
+                    .get("/api/setup")
+                    .json()["vault"]!!
+                    .jsonPrimitive.content,
+            )
+
+            // A wrong answer is refused with the reason, and leaves the folder empty.
+            val refused = browser.get("/api/setup/preview?language=de&country=fr")
+            assertEquals(HttpStatusCode.BadRequest, refused.status)
+            assertContains(refused.bodyAsText(), "fr")
+            assertEquals(HttpStatusCode.BadRequest, browser.get("/api/setup/preview?language=de&pets=true").status)
+            val wrong = buildJsonObject { put("country", "fr") }
+            val create =
+                buildJsonObject {
+                    put("structure", "starter")
+                    put("language", "de")
+                    put("answers", wrong)
+                }
+            assertEquals(HttpStatusCode.BadRequest, browser.postJson("/api/setup/vault", create, csrf).status)
+            assertFalse(VaultInitializer.isVault(fresh))
+
+            val made =
+                browser.postJson(
+                    "/api/setup/vault",
+                    buildJsonObject {
+                        put("structure", "starter")
+                        put("language", "de")
+                        put("answers", business)
+                    },
+                    csrf,
+                )
+            assertEquals(HttpStatusCode.OK, made.status, made.bodyAsText())
+            assertTrue(fresh.resolve("30-39 Geschäft/39 Personal/39 Personal.md").exists())
+            assertTrue(fresh.resolve("50-59 Zuhause/54 ORF-Beitrag").exists())
+            assertFalse(fresh.resolve("20-29 Arbeit").exists())
+            val policies = fresh.resolve("00-09 System/01 Chiro/policies.yaml").readText()
+            assertContains(policies, "Geschäftsunterlagen, 7 Jahre ab Jahresende")
+            assertContains(policies, "hold_years: 8")
         }
 
     @Test

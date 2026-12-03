@@ -334,6 +334,7 @@ internal fun setupView(context: OwnerContext): SetupView {
     return SetupView(
         vault = if (context.setup.blank) "blank" else "ready",
         structures = LANGUAGES.map { structure(it) },
+        questions = questions(),
         steps = steps,
         card = record?.made != null && !record.dismissed && steps.any { !it.done },
         hidden = record?.dismissed == true,
