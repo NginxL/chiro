@@ -6,11 +6,9 @@ import chiro.core.clients.ClientAdmin
 import chiro.core.clients.ClientLimits
 import chiro.core.clients.Trust
 import chiro.core.clients.WriteMode
-import chiro.core.config.Environment
 import chiro.core.journal.JournalEvent
 import chiro.core.plan.RestoreFolder
 import chiro.core.vault.Location
-import chiro.core.vault.VaultSnapshot
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
@@ -77,10 +75,15 @@ data class ClientView(
     /** `classifier` for chiro's own cloud classifier, which never connects. */
     val kind: String? = null,
     val connects: Boolean,
-    /** For the classifier: whether it is on, its model, and whether the server has an API key for it. */
+    /** For the classifier: whether it is on, its model, and whether its provider can be called now. */
     val active: Boolean? = null,
     val model: String? = null,
     val apiKey: Boolean? = null,
+    /** For the classifier: the id of the AI provider that runs [model], and that provider's name when it is set up. */
+    val provider: String? = null,
+    val providerName: String? = null,
+    /** For the classifier: why its provider cannot be called now, as a sentence; null when it can. */
+    val providerProblem: String? = null,
 )
 
 @Serializable
@@ -123,6 +126,12 @@ data class LimitPreview(
 @Serializable
 data class ActiveRequest(
     val active: Boolean,
+)
+
+@Serializable
+data class ClassifierModelRequest(
+    val provider: String,
+    val model: String,
 )
 
 @Serializable
@@ -235,7 +244,7 @@ internal fun Route.trashAndClientRoutes(context: OwnerContext) {
         call.respond(
             ClientsAnswer(
                 admin.list().sortedWith(compareBy({ it.revoked != null }, { it.kind != null }, { it.name })).map {
-                    view(it, admin, context.snapshot())
+                    view(it, admin, context)
                 },
                 policies.tiers.dropLast(1).map { it.id },
                 admin.redacts,
@@ -313,6 +322,25 @@ internal fun Route.trashAndClientRoutes(context: OwnerContext) {
         val what = if (active) "on: new inbox files' names and redacted excerpts go to its model" else "off"
         call.respond(Done(message = "${client.name} is $what."))
     }
+    // The cloud classifier's model, at one of the server's AI providers.
+    post("/clients/{id}/model") {
+        val r = call.receive<ClassifierModelRequest>()
+        val provider =
+            context.providers.find(r.provider.trim())
+                ?: throw ApiException(
+                    HttpStatusCode.BadRequest,
+                    "\"${r.provider}\" is not one of this chiro's AI providers.",
+                )
+        val model = r.model.trim()
+        if (model.isEmpty() || model.length > 120 || model.any { it.isISOControl() || it.isWhitespace() }) {
+            throw ApiException(
+                HttpStatusCode.BadRequest,
+                "A model is named by its id, without spaces, as the provider lists it.",
+            )
+        }
+        val client = admin(context).setClassifierModel(clientId(call.parameters["id"]), provider.id, model)
+        call.respond(Done(message = "${client.name} now asks $model at ${provider.name}."))
+    }
     activityRoutes(context)
 }
 
@@ -325,10 +353,17 @@ internal fun clientId(value: String?): String =
 private fun view(
     client: ApiClient,
     admin: ClientAdmin,
-    snapshot: VaultSnapshot? = null,
+    context: OwnerContext? = null,
 ): ClientView {
     val policies = admin.policies()
-    val classifier = snapshot?.let { ClassifierClient.of(it) }?.takeIf { it.id == client.id }
+    val classifier = context?.snapshot()?.let { ClassifierClient.of(it) }?.takeIf { it.id == client.id }
+    val provider = classifier?.let { context.providers.find(it.provider) }
+    val problem =
+        when {
+            classifier == null -> null
+            provider == null -> "Its provider \"${classifier.provider}\" is not one of this chiro's AI providers."
+            else -> context.providers.unusable(provider)?.let { sentence("${provider.name} cannot be called: $it") }
+        }
     return ClientView(
         id = client.id,
         name = client.name,
@@ -344,12 +379,9 @@ private fun view(
         connects = client.connects,
         active = classifier?.active,
         model = classifier?.model,
-        apiKey =
-            classifier?.let {
-                listOf("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN").any {
-                    Environment.current[it] !=
-                        null
-                }
-            },
+        apiKey = classifier?.let { problem == null },
+        provider = classifier?.provider,
+        providerName = provider?.name,
+        providerProblem = problem,
     )
 }

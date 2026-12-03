@@ -159,6 +159,26 @@ object ClientsFile {
         return written
     }
 
+    /** Sets the cloud classifier [id]'s `provider` and `model`, every other line as it was. */
+    fun setClassifierModel(
+        text: String,
+        id: String,
+        provider: String,
+        model: String,
+    ): String {
+        val before = ClientRegistry.parse(text).clients
+        val withProvider = setScalar(text, id, "provider", provider).joinToString("\n")
+        val written = checked(setScalar(withProvider, id, "model", quoted(model)), before)
+        val classifier =
+            chiro.core.classify.ClassifierClient
+                .parse(written)
+                ?.takeIf { it.id == id }
+        check(classifier?.provider == provider && classifier.model == model) {
+            "clients.yaml: the edit did not come out as intended; nothing was changed"
+        }
+        return written
+    }
+
     private fun setScalar(
         text: String,
         id: String,

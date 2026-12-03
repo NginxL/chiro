@@ -214,13 +214,37 @@ CHIRO_OLLAMA_URL=http://127.0.0.1:11435 ./gradlew :core:test --tests '*SemanticS
 
 ### The cloud classifier
 
-Filing suggestions can be reviewed by Claude Haiku.
-It is off until you turn it on in the web app (Clients, its entry), and it needs
-`ANTHROPIC_API_KEY` in chiro's environment; chiro never asks for the key. Put your own names into the
+Filing suggestions can be reviewed by a model: Claude Haiku at Anthropic's API unless you choose
+another. It is off until you turn it on in the web app (Clients, its entry), and it needs
+`ANTHROPIC_API_KEY` in chiro's environment; chiro never asks for the key. Its entry in Clients also
+chooses another model, at any of your AI providers (below). Put your own names into the
 known-secrets list (below) first. `chiro import --no-cloud` and `chiro inbox --intake --no-cloud`
 keep one run local. Every call is in `01 Chiro/audit/`. What a call sent and what came back, word
 for word, stay in `.chiro/sent/` for 30 days (`keep_sent` in its entry in `clients.yaml`; 0 keeps
 nothing), and unfold under its activity in Clients, checked against the SHA-256 in the log.
+
+### AI providers
+
+A provider is an API chiro calls itself. Anthropic's API is built in. On the AI providers page you
+add others: anything that speaks the OpenAI chat-completions API (OpenAI, OpenRouter, Mistral, Groq,
+Ollama, LM Studio), or an Anthropic API at another address. A provider has an id, a name, an address
+and a trust:
+
+- **Address.** For an OpenAI-compatible API, up to and including its version:
+  `https://openrouter.ai/api/v1`, or `http://ollama:11434/v1` for the `ollama` companion. chiro only
+  ever calls the addresses you enter here, and follows no redirect from them.
+- **Key.** Never entered in the web app: provider `<id>` reads `CHIRO_AI_<ID>_KEY` from chiro's
+  environment (`.env`, then `docker compose up -d`), or its `_FILE`. The page shows whether it is
+  set, never the key. A server that asks for no key gets none.
+- **Trust.** `cloud`, unless you say `local` for a model on your own machines. chiro cannot check
+  which it is; it warns when a local provider's address does not look like your own network.
+
+"Check it answers" asks the provider for its list of models. That sends the key and nothing else.
+
+The classifier asks its model for JSON by a schema. An OpenAI-compatible provider that does not
+take a schema is asked for a JSON object instead, with the schema in the prompt; one that takes
+neither fails the call, and the files keep the rules' suggestions. Whatever comes back is checked
+the same way for every provider.
 
 ### Known secrets
 

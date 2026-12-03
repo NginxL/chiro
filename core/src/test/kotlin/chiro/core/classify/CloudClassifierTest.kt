@@ -1,5 +1,7 @@
 package chiro.core.classify
 
+import chiro.core.ai.Providers
+import chiro.core.config.Environment
 import chiro.core.intake.ImportMapping
 import chiro.core.intake.Importer
 import chiro.core.intake.Inbox
@@ -508,14 +510,21 @@ class CloudClassifierTest {
         val clients = vault.resolve("00-09 System/01 Chiro/clients.yaml")
         val said = mutableListOf<String>()
         val env = mutableMapOf<String, String>()
-        val source = ClassifierSource(service, say = { said += it }, env = { env[it] }, model = { FakeModel { null } })
+        val providers = Providers(env = { Environment.of(env) })
+        val source =
+            ClassifierSource(service, say = { said += it }, providers = providers, model = {
+                _,
+                _,
+                ->
+                FakeModel { null }
+            })
 
         assertNull(source.current()) // the sample's classifier is not active
         assertEquals(emptyList(), said)
         clients.writeText(clients.readText().replace("active: false", "active: true"))
         service.sync()
         assertNull(source.current())
-        assertTrue("no ANTHROPIC_API_KEY" in said.single(), said.toString())
+        assertTrue("no ANTHROPIC_API_KEY in the environment" in said.single(), said.toString())
         env["ANTHROPIC_API_KEY"] = "test"
         val classifier = assertNotNull(source.current())
         assertTrue(source.current() === classifier)

@@ -1,6 +1,9 @@
 package chiro.server
 
 import chiro.core.BuildInfo
+import chiro.core.ai.AiSettings
+import chiro.core.ai.AiSettingsStore
+import chiro.core.ai.Providers
 import chiro.core.approval.Approvals
 import chiro.core.approval.Notifier
 import chiro.core.backup.BackupControl
@@ -292,6 +295,10 @@ fun Application.chiroModule(
         }
     }
 
+    // The AI providers chiro calls itself: Anthropic's API, and the ones set on the AI providers page.
+    val aiSettings = vault?.let { v -> AiSettingsStore(backupSettings ?: AiSettingsStore.locate(v.vault, data)) }
+    val providers = Providers(settings = { aiSettings?.get() ?: AiSettings() }, env = { environment })
+
     // The opt-in cloud classifier, once the vault has been read.
     val cloud = AtomicReference<ClassifierSource?>()
 
@@ -386,7 +393,14 @@ fun Application.chiroModule(
                 }
         }
         // The opt-in cloud classifier reviews the suggestions for new inbox files.
-        val classifiers = ClassifierSource(vault, say = { log.info(it) }, warn = { log.warn(it) }, secrets = secrets)
+        val classifiers =
+            ClassifierSource(
+                vault,
+                say = { log.info(it) },
+                warn = { log.warn(it) },
+                providers = providers,
+                secrets = secrets,
+            )
         cloud.set(classifiers)
         val watcher =
             VaultWatcher(
@@ -551,6 +565,8 @@ fun Application.chiroModule(
                     mirrors = mirrors,
                     environment = environment,
                     doctor = doctor,
+                    providers = providers,
+                    aiSettings = aiSettings,
                 ),
             )
         } else {

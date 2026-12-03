@@ -175,6 +175,27 @@ class ClientAdmin(
         return client
     }
 
+    /**
+     * Gives the cloud classifier [id] another [model], at [provider], one of the server's AI
+     * providers. What it sends stays the same: the classifier view, redacted.
+     */
+    fun setClassifierModel(
+        id: String,
+        provider: String,
+        model: String,
+    ): ApiClient {
+        val client = ClientRegistry.of(snapshot).find(id) ?: throw IllegalArgumentException("no client $id")
+        require(client.kind == ClassifierClient.KIND && client.revoked == null) {
+            "${client.name} is not chiro's cloud classifier"
+        }
+        val was = ClassifierClient.of(snapshot)?.takeIf { it.id == client.id }
+        service.changeSystemFile(ClientRegistry.FILE) { text, _ ->
+            ClientsFile.setClassifierModel(text!!, client.id, provider, model) to
+                listOf(event(client, "model ${was?.provider}/${was?.model} -> $provider/$model"))
+        }
+        return client
+    }
+
     private fun connectable(id: String): ApiClient {
         val client = ClientRegistry.of(snapshot).find(id) ?: throw IllegalArgumentException("no client $id")
         require(client.kind == null) { "${client.name} is chiro's own ${client.kind}; it has no token or limit" }

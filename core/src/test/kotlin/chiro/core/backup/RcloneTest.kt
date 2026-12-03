@@ -57,6 +57,8 @@ class RcloneTest {
             "RESTIC_REST_USERNAME" to "chiro",
             "RESTIC_REST_PASSWORD" to "rest-pass-" + UUID.randomUUID(),
             "CHIRO_SECRETS_KEY" to "AGE-SECRET-KEY-INVENTED",
+            "CHIRO_AI_ROUTER_KEY" to "sk-invented-" + UUID.randomUUID(),
+            "CHIRO_AI_LM_STUDIO_KEY_FILE" to "/run/secrets/lm-studio",
         )
 
     private fun rclone(
@@ -184,6 +186,9 @@ class RcloneTest {
             "RESTIC_REST_PASSWORD",
             "CHIRO_SECRETS_KEY",
             "B2_ACCOUNT_KEY",
+            // An AI provider's key is no business of a backup tool.
+            "CHIRO_AI_ROUTER_KEY",
+            "CHIRO_AI_LM_STUDIO_KEY_FILE",
         )) {
             assertFalse(name in pcloud, name)
         }

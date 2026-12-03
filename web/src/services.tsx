@@ -102,10 +102,11 @@ const SERVICES: Record<SetupService['id'], { name: string; does: string; how: Re
   },
   classifier: {
     name: 'Cloud classifier',
-    does: 'Claude reviews where new inbox files belong; your known secrets are replaced first. Opt-in.',
+    does: 'A model reviews where new inbox files belong; your known secrets are replaced first. Opt-in.',
     how: (
       <>
-        Set <code>ANTHROPIC_API_KEY</code> in <code>.env</code>, then turn it on in <Link to="/clients">Clients</Link>.
+        Set <code>ANTHROPIC_API_KEY</code> in <code>.env</code> for Claude, or add another provider in{' '}
+        <Link to="/ai">AI providers</Link>; then turn it on in <Link to="/clients">Clients</Link>.
       </>
     ),
   },

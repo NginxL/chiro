@@ -5,13 +5,15 @@ import { useFlight, useLoad } from '../hooks.ts'
 import { ServiceHow } from '../services.tsx'
 import { Activity } from '../activity.tsx'
 import { ClientConfigs } from '../clientconfig.tsx'
-import type { ClientView, ClientsAnswer, Done, LimitPreview } from '../types.ts'
+import type { AiView, ClientView, ClientsAnswer, Done, LimitPreview, ProviderView } from '../types.ts'
 import { Icon } from '../icons.tsx'
-import { ActionBar, ConfirmButton, Empty, ErrorBox, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
+import { ActionBar, ConfirmButton, Empty, ErrorBox, Link, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
 
 /** The client registry: AI clients with their own token, tier limit, trust and write mode. */
 export default function Clients() {
   const clients = useLoad(() => api.get<ClientsAnswer>('/api/clients'), [])
+  // The classifier's model runs at one of the server's AI providers.
+  const ai = useLoad(() => api.get<AiView>('/api/ai'), [])
   const [notice, setNotice] = useState<string | null>(null)
   const [token, setToken] = useState<{ name: string; token: string } | null>(null)
   const [open, setOpen] = useState<string | null>(null)
@@ -73,6 +75,7 @@ export default function Clients() {
           key={c.id}
           c={c}
           tiers={clients.data!.tiers}
+          providers={ai.data?.providers ?? []}
           open={open === c.id}
           onToggle={() => setOpen(open === c.id ? null : c.id)}
           onChanged={(msg) => {
@@ -88,12 +91,14 @@ export default function Clients() {
 function ClientCard({
   c,
   tiers,
+  providers,
   open,
   onToggle,
   onChanged,
 }: {
   c: ClientView
   tiers: string[]
+  providers: ProviderView[]
   open: boolean
   onToggle: () => void
   onChanged: (message: string) => void
@@ -140,6 +145,7 @@ function ClientCard({
             <div className="muted">
               {c.active ? 'On' : 'Off'} · reads folder names and a short redacted excerpt of new inbox files, never Sealed
               {c.model && <> · {c.model}</>}
+              {c.model && c.provider !== 'anthropic' && <> at {c.providerName ?? c.provider}</>}
               {c.created && <> · added {formatDate(c.created)}</>}
             </div>
           ) : (
@@ -266,14 +272,15 @@ function ClientCard({
                 <Notice kind="warn">
                   {/* One span: a notice lays out each child as its own line. */}
                   <span>
-                    The server has no <code>ANTHROPIC_API_KEY</code>: even turned on it sends nothing. Set it in{' '}
-                    <code>.env</code> beside <code>compose.yaml</code>, then run <code>docker compose up -d</code>.
+                    {c.providerProblem ?? 'Its provider cannot be called.'} Even turned on it sends nothing.{' '}
+                    <Link to="/ai">AI providers</Link> says what is missing.
                   </span>
                 </Notice>
               )}
               <p className="muted">
-                {c.active ? 'On' : 'Off'} · {c.model}
+                {c.active ? 'On' : 'Off'} · {c.model} at {c.providerName ?? c.provider}
               </p>
+              <ClassifierModel c={c} providers={providers} busy={busy} onSave={(body) => act(`/api/clients/${c.id}/model`, body)} />
               <ActionBar>
                 {c.active ? (
                   <button type="button" disabled={busy} onClick={() => void act(`/api/clients/${c.id}/active`, { active: false })}>
@@ -299,6 +306,60 @@ function ClientCard({
         </div>
       )}
     </article>
+  )
+}
+
+/** The classifier's model and the provider that runs it. What it sends stays the same. */
+function ClassifierModel({
+  c,
+  providers,
+  busy,
+  onSave,
+}: {
+  c: ClientView
+  providers: ProviderView[]
+  busy: boolean
+  onSave: (body: { provider: string; model: string }) => Promise<void>
+}) {
+  const [provider, setProvider] = useState(c.provider ?? 'anthropic')
+  const [model, setModel] = useState(c.model ?? '')
+  const changed = provider !== (c.provider ?? 'anthropic') || model.trim() !== (c.model ?? '')
+  // An entry may name a provider this chiro does not have (any more): it stays choosable, as it is written.
+  const known = providers.some((p) => p.id === provider)
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        void onSave({ provider, model: model.trim() })
+      }}
+    >
+      <div className="form-grid hinted">
+        <label>
+          Provider
+          <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+            {!known && <option value={provider}>{provider} (not set up)</option>}
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <span className="setting-help">
+            One of your <Link to="/ai">AI providers</Link>. What the classifier sends is redacted for every one of them.
+          </span>
+        </label>
+        <label>
+          Model
+          <input value={model} onChange={(e) => setModel(e.target.value)} spellCheck={false} maxLength={120} />
+          <span className="setting-help">Its id, as the provider lists it.</span>
+        </label>
+      </div>
+      <ActionBar>
+        <button type="submit" disabled={busy || !changed || !model.trim()}>
+          Save model
+        </button>
+      </ActionBar>
+    </form>
   )
 }
 
