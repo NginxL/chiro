@@ -1,9 +1,9 @@
 package chiro.server.web
 
 import chiro.core.approval.ApprovalRequest
+import chiro.core.clients.ClientRegistry
+import chiro.core.intake.Capture
 import chiro.core.intake.Filing
-import chiro.core.intake.ImportMapping
-import chiro.core.intake.Importer
 import chiro.core.intake.Inbox
 import chiro.core.vault.JohnnyDecimal
 import chiro.core.vault.Location
@@ -44,6 +44,10 @@ data class InboxDoc(
     val ocr: Boolean? = null,
     val pages: Int? = null,
     val size: Long? = null,
+    /** Its `source`, such as `upload`, `mirror:laptop` or `client:<id>`. */
+    val source: String? = null,
+    /** Who brought it in, by name, for a client or a mirror; null for the owner's own. */
+    val addedBy: String? = null,
 )
 
 @Serializable
@@ -116,6 +120,7 @@ internal fun Route.inboxRoutes(context: OwnerContext) {
         val snapshot = context.snapshot()
         val policies = context.policies(snapshot)
         val resolver = context.resolver(snapshot)
+        val clients = runCatching { ClientRegistry.of(snapshot).clients.associateBy { it.by } }.getOrDefault(emptyMap())
         val documents =
             snapshot.documents
                 .filter { it.location.zone == Location.Zone.INBOX }
@@ -149,6 +154,15 @@ internal fun Route.inboxRoutes(context: OwnerContext) {
                         ocr = d.meta.ocr,
                         pages = (d.meta.raw["pages"] as? Number)?.toInt(),
                         size = runCatching { Files.size(context.vault.vault.resolve(d.path)) }.getOrNull(),
+                        source = d.meta.source,
+                        addedBy =
+                            d.meta.source?.let { source ->
+                                when {
+                                    source.startsWith("client:") -> clients[source]?.name ?: "a removed client"
+                                    source.startsWith("mirror:") -> "mirror ${source.removePrefix("mirror:")}"
+                                    else -> null
+                                }
+                            },
                     )
                 }
         val folders = folderPaths(snapshot)
@@ -295,90 +309,52 @@ data class CaptureAnswer(
     val message: String,
 )
 
-/** At most this much per captured file. */
-private const val MAX_CAPTURE = 200L shl 20
-
-private val CAPTURE_TYPES =
-    setOf("pdf", "png", "jpg", "jpeg", "heic", "heif", "webp", "tif", "tiff", "gif", "txt", "md")
-
 /** What `POST /inbox/upload` does: the file received into a staging folder, imported into the inbox. */
 private suspend fun capture(
     context: OwnerContext,
     call: io.ktor.server.application.ApplicationCall,
     name: String,
 ): CaptureAnswer {
-    val root = context.imports.root.also { Files.createDirectories(it) }
-    val staging = Files.createTempDirectory(root, "capture-")
-    try {
-        val file = staging.resolve(name)
-        val size = receiveFile(call, file, MAX_CAPTURE)
-        if (size == 0L) throw ApiException(HttpStatusCode.BadRequest, "The file is empty.")
-        val hash = ImportSessions.sha256(file)
-        val snapshot = context.snapshot()
-        snapshot.hashes.entries.firstOrNull { it.value == hash }?.let { (path, _) ->
-            val there = snapshot.documents.firstOrNull { it.path == path }
-            throw ApiException(
-                HttpStatusCode.Conflict,
-                "chiro has this file already: ${there?.meta?.title ?: path.substringAfterLast('/')}" +
-                    if (there?.location?.zone == Location.Zone.INBOX) ", in the inbox." else ".",
-            )
+    val capture = Capture(context.vault, context.imports.root, context.classifier)
+    val captured =
+        capturing {
+            capture.staged { staging ->
+                receiveFile(call, staging.resolve(name), Capture.MAX)
+                proposing { capture.take(staging, name) }
+            }
         }
-        // The import engine's way into the inbox: a suggestion from the text, flags from the check, a plan.
-        val importer = Importer(context.vault, staging, ImportMapping(), classifier = context.classifier())
-        val preview = importer.preview()
-        val item =
-            preview.items.singleOrNull()
-                ?: throw ApiException(
-                    HttpStatusCode.UnprocessableEntity,
-                    preview.skipped.values
-                        .firstOrNull()
-                        ?.let { "chiro does not take this file: $it" } ?: "chiro does not take this kind of file.",
-                )
-        val plans = proposing { importer.propose(preview) }
-        plans.forEach { context.vault.apply(it.id) }
-        context.vault.sync()
-        val doc =
-            context.vault.snapshot
-                ?.documents
-                ?.firstOrNull { it.location.zone == Location.Zone.INBOX && it.fileName == item.name }
-        return CaptureAnswer(
-            id = doc?.meta?.id,
-            name = item.name,
-            folder = item.suggestion?.folder,
-            notes = item.warnings,
-            message =
-                "In the inbox: ${item.name}" +
-                    (item.suggestion?.folder?.let { ", suggested for ${it.substringAfterLast('/')}." } ?: "."),
-        )
-    } finally {
-        staging.toFile().deleteRecursively()
-    }
+    return CaptureAnswer(
+        id = captured.id,
+        name = captured.name,
+        folder = captured.folder,
+        notes = captured.notes,
+        message = captured.message,
+    )
 }
+
+/** [block], with a file chiro does not take answered as the web app shows it. */
+internal inline fun <T> capturing(block: () -> T): T =
+    try {
+        block()
+    } catch (e: Capture.Refused) {
+        throw ApiException(status(e.reason), e.message ?: "chiro does not take this file.")
+    }
+
+/** The HTTP status for a file chiro does not take. */
+internal fun status(reason: Capture.Reason): HttpStatusCode =
+    when (reason) {
+        Capture.Reason.NAME, Capture.Reason.EMPTY -> HttpStatusCode.BadRequest
+        Capture.Reason.TYPE -> HttpStatusCode.UnsupportedMediaType
+        Capture.Reason.TOO_LARGE -> HttpStatusCode.PayloadTooLarge
+        Capture.Reason.DUPLICATE -> HttpStatusCode.Conflict
+        Capture.Reason.NOT_TAKEN -> HttpStatusCode.UnprocessableEntity
+    }
 
 /** The file's own name, as the browser gives it: no folder, no hidden file, a type chiro files. */
-private fun captureName(raw: String): String {
-    val name =
-        chiro.core.vault.FileNames
-            .nfc(raw.replace('\\', '/').substringAfterLast('/'))
-            .trim()
-    val ext = name.substringAfterLast('.', "").lowercase()
-    if (name.isEmpty() || name.startsWith(".") || name.length > 200 || name.any { it.isISOControl() }) {
-        throw ApiException(
-            HttpStatusCode.BadRequest,
-            "The file needs a name of at most 200 characters that does not start with a dot.",
-        )
-    }
-    if (ext !in CAPTURE_TYPES) {
-        throw ApiException(
-            HttpStatusCode.UnsupportedMediaType,
-            "chiro takes PDFs, images and text files, not .$ext files.",
-        )
-    }
-    return name
-}
+private fun captureName(raw: String): String = capturing { Capture.name(raw) }
 
 /** Streams the request's body into [file], at most [max] bytes; how many it wrote. */
-private suspend fun receiveFile(
+internal suspend fun receiveFile(
     call: io.ktor.server.application.ApplicationCall,
     file: java.nio.file.Path,
     max: Long,
@@ -391,11 +367,7 @@ private suspend fun receiveFile(
                 val n = input.read(buffer)
                 if (n < 0) break
                 written += n
-                if (written >
-                    max
-                ) {
-                    throw ApiException(HttpStatusCode.PayloadTooLarge, "A file may have at most ${max shr 20} MiB.")
-                }
+                if (written > max) throw Capture.tooLarge(max)
                 out.write(buffer, 0, n)
             }
         }

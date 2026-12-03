@@ -260,6 +260,7 @@ class VaultWriter(
             |    trust: local
             |    tier_limit: redacted
             |    write_mode: approve
+            |    add_to_inbox: true
             |    token_sha256: ${sha256Hex("sample-token-local-agent".toByteArray())}
             |    created: ${created.plusDays(3).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)}
             |  - id: ${deterministicUlid(created.plusDays(4).toInstant(), "client:classifier")}

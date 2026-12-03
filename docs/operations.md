@@ -117,6 +117,35 @@ it never applies one. `chiro clients list /vault`
 shows the clients, `chiro clients revoke /vault <id>` stops a token with its next request, and
 `chiro clients limit /vault <id> <tier> --yes` raises a limit.
 
+### Adding to the inbox
+
+A client adds documents to the inbox once you set **May add to the inbox** on its card in
+**Clients** (`add_to_inbox: true` in `clients.yaml`). It is off for a new client, and independent
+of whether the client may propose plans. The client is then offered the tool `add_to_inbox`, in two
+forms:
+
+- **Text**: a title and Markdown, up to about 1 MB, for what the model already has (a summary,
+  notes, a mail's text). It becomes a Markdown document.
+- **File**: chiro answers with a one-time upload link and the command that sends the file, such as
+  `curl --fail-with-body -T invoice.pdf "https://<server>:8443/upload/<key>"`. Only a client that
+  can run a command on a machine that holds the file and reaches chiro can use it: Claude Code, or
+  a script. A link takes one file, works for 10 minutes, and accepts what the web app's upload
+  accepts: PDFs, images, `.txt` and `.md`, up to 200 MiB.
+
+The link is `/upload/<key>` on chiro's usual port, the one route outside your sign-in that takes a
+file: its key (256 random bits, kept only as a hash) is its only protection, it is bound to its
+client, and the request log leaves it out. Its address comes from `CHIRO_PUBLIC_URL`, or else from
+the address the client reached chiro at. Revoking the client or turning its switch off ends its
+open links. chiro never fetches a URL a client names.
+
+Either way the document gets the same checks and filing suggestion as an upload in the web app, its
+notes say `source: client:<id>`, and a file chiro has already is refused. It waits in the inbox for
+you: the client never files it, though a client that may propose plans can propose filing it. It
+reads it back only as its limit allows. A client adds at most 20 documents a day; past that it is
+told so, in words it can pass on to you. Every add and every refusal is on the client's activity in
+**Clients**, the inbox shows who added a document and filters by it, and with pushes set up you
+get one notice for what came in within two minutes ("Claude Code added 2 documents to the inbox").
+
 ## Approvals and pushes
 
 Documents at Ask, flagged documents and a client past the bulk brake wait for your approval.

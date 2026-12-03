@@ -49,6 +49,7 @@ private val JSON = McpJsonDefaults.getMapper()
 private const val CLIENT_KEY = "chiro.client"
 private const val HANDLED_KEY = "chiro.handled"
 private const val OFFERED_KEY = "chiro.offered"
+private const val ADDRESS_KEY = "chiro.address"
 
 /** Requests other than tool calls that chiro answers: everything else is logged as failed. */
 private val SERVED = setOf("initialize", "ping", "server/discover", "tools/list")
@@ -158,7 +159,12 @@ fun Route.mcpGateway(
             val handled = AtomicBoolean(false)
             val context =
                 McpTransportContext.create(
-                    mapOf(CLIENT_KEY to client, HANDLED_KEY to handled, OFFERED_KEY to Offered(gateway, client)),
+                    mapOf(
+                        CLIENT_KEY to client,
+                        HANDLED_KEY to handled,
+                        OFFERED_KEY to Offered(gateway, client),
+                        ADDRESS_KEY to address(call),
+                    ),
                 )
             if (isModern(call, probe)) {
                 val message = McpTransport.parse(call, JSON, body) ?: return@post
@@ -174,6 +180,14 @@ fun Route.mcpGateway(
             }
         }
     }
+}
+
+/** Where [call] reached chiro, as `https://host:port`: the base of an upload link without `CHIRO_PUBLIC_URL`. */
+private fun address(call: ApplicationCall): String {
+    val origin = call.request.origin
+    val port = origin.serverPort
+    val default = (origin.scheme == "https" && port == 443) || (origin.scheme == "http" && port == 80)
+    return "${origin.scheme}://${origin.serverHost}" + if (default) "" else ":$port"
 }
 
 /**
@@ -225,7 +239,7 @@ private fun runTool(
 ): ToolOutput {
     (context.get(HANDLED_KEY) as? AtomicBoolean)?.set(true)
     val client = context.get(CLIENT_KEY) as? ApiClient ?: throw IllegalStateException("no signed-in client")
-    return gateway.call(client, name, arguments.toJson())
+    return gateway.call(client, name, arguments.toJson(), context.get(ADDRESS_KEY) as? String)
 }
 
 /** chiro's tools as the repository the SDK asks on every request. */
@@ -276,6 +290,8 @@ private class ChiroTools(
             .annotations(
                 when (spec.name) {
                     Gateway.PLAN_CHANGES -> ToolAnnotations(spec.title, false, false, false, false)
+                    // Adds to the inbox, never changes what is there; each call adds once more.
+                    Gateway.ADD_TO_INBOX -> ToolAnnotations(spec.title, false, false, false, false)
                     // Not idempotent: an approval releases one answer.
                     Gateway.REVEAL -> ToolAnnotations(spec.title, true, false, false, false)
                     else -> ToolAnnotations(spec.title, true, false, true, false)

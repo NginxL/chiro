@@ -68,6 +68,9 @@ Your own notes. chiro never edits this section.
   order.
 - A Markdown document carries the same frontmatter itself, instead of a notes file beside it.
 - In the inbox, `suggested_*` keys hold chiro's suggestion of where the document belongs.
+- `source` says how a document came in: `upload`, `import`, `scanner`, `cli`, `external` (put
+  into the vault outside chiro), `mirror:<name>` from a mirror's inbox, or `client:<id>` from an
+  AI client, for a document it added to the inbox or a note it proposed.
 - `flags` (`hidden_text`, `javascript`, `injection_suspect`) are set by chiro's checks of what a
   PDF hides from a reader; only you take one out.
 

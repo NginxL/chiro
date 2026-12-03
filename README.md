@@ -29,7 +29,8 @@ one gate that limits what it sees and turns every change it wants into a plan yo
 - **An AI gateway (MCP)** for Claude Desktop, Claude Code or a local agent. Each client has a tier
   limit: it sees Open documents in full, Redacted ones with names, IBANs and addresses replaced,
   Ask ones only after you approve on your phone, and Sealed ones never. Clients only read; what
-  they want to change becomes a plan.
+  they want to change becomes a plan. One you allow can drop a text or a file into the inbox for
+  you to file.
 - **Plans for every change.** Filing, renaming, OCR, a client's or a device's edits: each change is
   a plan you review, applied all or nothing, journalled and undoable.
 - **Backups and mirrors.** Nightly [restic](https://restic.net) backups to a disk, a server or a
