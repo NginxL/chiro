@@ -82,7 +82,7 @@ class BackupsTest {
     @Test
     fun `a backup takes the vault, without the cache and what is excluded, and records it`() {
         resticHere()
-        val area = vault.resolve("30-39 Freizeit/30-39 Freizeit.md")
+        val area = vault.resolve("80-89 Freizeit/80-89 Freizeit.md")
         area.writeText(area.readText().replace("chiro: 0\n", "chiro: 0\nbackup: exclude\n"))
         vault.resolve("50-59 Zuhause/scratch.tmp").writeText("left out by backup.ignore")
         service.sync()
@@ -100,7 +100,7 @@ class BackupsTest {
         val saved = paths()
         assertTrue(saved.any { it.startsWith("$root/10-19 Finanzen/") })
         assertTrue(saved.any { it == "$root/00-09 System/01 Chiro/policies.yaml" })
-        assertFalse(saved.any { it.startsWith("$root/30-39 Freizeit") }, "the excluded area")
+        assertFalse(saved.any { it.startsWith("$root/80-89 Freizeit") }, "the excluded area")
         assertFalse(saved.any { it.endsWith(".tmp") }, "backup.ignore")
         assertFalse(saved.any { it == "$root/.chiro" || it.startsWith("$root/.chiro/") }, "the cache")
         assertTrue(pushes.isEmpty())

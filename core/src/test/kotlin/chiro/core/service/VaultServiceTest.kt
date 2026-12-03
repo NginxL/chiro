@@ -57,7 +57,7 @@ class VaultServiceTest {
     fun `the first sync is the baseline, later syncs journal what changed, also across restarts`() {
         val service = VaultService(vault)
         assertEquals(emptyList(), service.sync())
-        assertEquals(54, service.filedDocuments)
+        assertEquals(59, service.filedDocuments)
         assertTrue(service.index.exists)
 
         vault

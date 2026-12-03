@@ -37,7 +37,7 @@ class SearchIndexTest {
     @Test
     fun `indexes filed documents only`() {
         val snapshot = VaultScanner(vault).scan()
-        assertEquals(54, SearchIndex(vault).rebuild(snapshot))
+        assertEquals(59, SearchIndex(vault).rebuild(snapshot))
         assertTrue(titles("Zahlungserinnerung Inkasso").none { it.contains("Zahlungserinnerung") }) // inbox
         assertTrue(titles("Abschlagsplan 2025").none { it == "Abschlagsplan 2025" }) // trash
     }
@@ -179,7 +179,7 @@ class SearchIndexTest {
         // The level reached with full text alone and the sample's scans as they come, without a
         // text layer: the two misses need OCR (see the next test). Raise this as search improves,
         // so a regression fails the build.
-        assertTrue(report.passed >= 33, "only ${report.passed} of ${report.results.size} passed")
+        assertTrue(report.passed >= 35, "only ${report.passed} of ${report.results.size} passed")
     }
 
     /**

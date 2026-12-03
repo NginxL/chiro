@@ -22,13 +22,22 @@ tiers:
     cloud: deny
 
 rules:
-  - name: Steuerunterlagen, 10 Jahre
+  - name: "Steuerunterlagen, 10 Jahre"
     match: { tags: ["steuer/*"] }
     tier: ask
     hold_years: 10
-  - name: Gehaltsabrechnungen
+  - name: "Gehaltsabrechnungen"
     match: { type: payslip }
     tier: ask
+  - name: "Buchungsbelege, 8 Jahre ab Jahresende"
+    match: { path: ["30-39 */32 */**", "30-39 */33 */**", "30-39 */34 */**"] }
+    hold_years: 9
+  - name: "Bücher, Abschlüsse, Steuern: 10 Jahre ab Jahresende"
+    match: { path: ["30-39 */35 */**", "30-39 */36 */**"] }
+    hold_years: 11
+  - name: "Geschäftsbriefe, 6 Jahre ab Jahresende"
+    match: { path: ["30-39 */37 */**"] }
+    hold_years: 7
 
 ask_search_metadata: minimal   # minimal: id, type, date, folder | title: and its title | full
 ask_search: text

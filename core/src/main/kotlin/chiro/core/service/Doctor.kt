@@ -313,7 +313,8 @@ class Doctor(
                 Kind(
                     Problem.Code.NUMBER_GAP,
                     "Numbers below the highest one in a category or an area that no folder has: a folder was " +
-                        "deleted or moved, or the number was never used. Johnny.Decimal allows that.",
+                        "deleted or moved, or the number was never used. Johnny.Decimal allows that. Numbers " +
+                        "the starter structure keeps for other answers, and those below an area's x9, are left out.",
                     "Nothing. A new ID or category can take a free number: type it into New ID… or New category…. " +
                         "Close number gaps… in a category's More menu renumbers its IDs as a plan.",
                 ),

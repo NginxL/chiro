@@ -221,6 +221,21 @@ questions:
     kind: keyword
     expect: [password-manager-recovery]
 
+  # --- Business on the side (Kleinunternehmer)
+  - q: Rechnung Bäckerei Sonnenkorn
+    lang: de
+    kind: keyword
+    expect: [sales-invoice-2026-003]
+    also: [offer-sonnenkorn]
+    answer: 570,00 €, ohne Umsatzsteuer (Kleinunternehmer).
+
+  - q: Welche Steuernummer hat meine Webentwicklung?
+    lang: de
+    kind: fact
+    expect: [business-tax-number]
+    also: [sales-invoice-2026-003]
+    answer: "12/345/67890"
+
   # --- Must find nothing
   - q: Hundesteuer
     lang: de

@@ -53,7 +53,7 @@ class CliTest {
         val sampleVault = copyOfSampleVault("doctor").toString()
         val result = chiro().test(listOf("doctor", sampleVault))
         assertEquals(1, result.statusCode)
-        assertContains(result.stdout, "59 documents, 80 folder notes")
+        assertContains(result.stdout, "64 documents, 92 folder notes")
         assertContains(result.stdout, "2 problems:")
         assertContains(result.stdout, "Tier loosening (1)")
         // A Markdown note without chiro frontmatter is valid: listed, but not a failure.
@@ -335,7 +335,7 @@ class CliTest {
         val first = chiro().test(listOf("search", vault, "Strom"))
         assertEquals(0, first.statusCode)
         assertContains(first.stderr, "No search index yet; building it")
-        assertContains(chiro().test(listOf("reindex", vault)).stdout, "Indexed 54 filed documents")
+        assertContains(chiro().test(listOf("reindex", vault)).stdout, "Indexed 59 filed documents")
         val search = chiro().test(listOf("search", vault, "Nachzahlung", "Nebenkosten", "-n", "3"))
         assertEquals(0, search.statusCode)
         assertContains(search.stdout.lines().first(), "Betriebskostenabrechnung 2025")

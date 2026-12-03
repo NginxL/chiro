@@ -549,7 +549,7 @@ class PolicyFormTest {
             val ok = f.copy(tiers = null, rules = f.rules!!.map { it.copy(holdYears = 12) })
             assertEquals(HttpStatusCode.OK, browser.put("/api/policies/form", body(ok)).status)
             assertContains(policiesFile.readText(), TIERS_IN_ONE_LINE)
-            assertEquals(listOf(12, 12), Policies.load(policiesFile).rules.map { it.holdYears })
+            assertEquals(List(f.rules!!.size) { 12 }, Policies.load(policiesFile).rules.map { it.holdYears })
 
             // A rule that tests something the form does not show keeps the rules to the text editor.
             policiesFile.writeText(
