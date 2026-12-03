@@ -145,7 +145,7 @@ goes:
 |---|---|---|
 | `00-09 System/01 Chiro/` | `policies.yaml`, `clients.yaml`, `mirrors.yaml`, `backup.ignore`; the journal, undo and audit logs | the archive's rules and history: restore it from a backup |
 | `/data` | `settings.json` (backups), `known-secrets.age`, `passkeys/`, `sessions/`, `cli-keys/`, `setup.json`, `backup.json`; the folders `mirrors/`, `imports/`, `restic-cache/`, `restore-check/` | You are signed out until you run `chiro passkeys enroll` in the container. You set backups again on the Backups page. You copy the known-secrets list back, or enter it again. Mirrors fill themselves again. The archive is not touched. |
-| `.chiro/` | the search index, embeddings, extracted text, thumbnails, the PII and injection results, plans and approvals that wait, OCR results that wait for their plan, what the classifier sent (30 days) | Time: chiro builds it again. Waiting plans and approvals end as if they had expired. |
+| `.chiro/` | the search index, embeddings, extracted text, thumbnails, the PII and injection results, plans and approvals that wait, OCR results that wait for their plan, what the classifier sent and got back (30 days) | Time: chiro builds it again. Waiting plans and approvals end as if they had expired. |
 
 Deleting `.chiro/` never signs you out and never forgets a setting.
 

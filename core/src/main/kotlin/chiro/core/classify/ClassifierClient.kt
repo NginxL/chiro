@@ -23,7 +23,7 @@ data class ClassifierClient(
     val excerpt: Boolean = true,
     /** Names replaced by `<NAME>` before anything is sent: yours, your family's. */
     val redact: List<String> = emptyList(),
-    /** Days `.chiro/sent/` keeps what each call sent; 0 keeps nothing. */
+    /** Days `.chiro/sent/` keeps what each call sent and what came back; 0 keeps nothing. */
     val keepSent: Int = AuditLog.KEEP_SENT_DAYS,
 ) {
     /** How the logs name it. */

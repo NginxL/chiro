@@ -3,6 +3,7 @@ package chiro.core.ocr
 import chiro.core.classify.ClassifierClient
 import chiro.core.classify.ClassifierModel
 import chiro.core.classify.CloudClassifier
+import chiro.core.classify.ModelReply
 import chiro.core.intake.Importer
 import chiro.core.intake.Inbox
 import chiro.core.plan.Ocr
@@ -144,21 +145,23 @@ class VaultOcrTest {
         val model =
             ClassifierModel { _, user, _ ->
                 sent += user
-                buildJsonObject {
-                    put(
-                        "answers",
-                        buildJsonArray {
-                            if ("Fahrradwerkstatt" in user) {
-                                add(
-                                    buildJsonObject {
-                                        put("n", 1)
-                                        put("id", "12.01")
-                                    },
-                                )
-                            }
-                        },
-                    )
-                }
+                ModelReply.of(
+                    buildJsonObject {
+                        put(
+                            "answers",
+                            buildJsonArray {
+                                if ("Fahrradwerkstatt" in user) {
+                                    add(
+                                        buildJsonObject {
+                                            put("n", 1)
+                                            put("id", "12.01")
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    },
+                )
             }
         val client = ClassifierClient("01M9GHX1E0VWM8DPPA46AAT04D", "Cloud classifier", active = true)
         val classifier = CloudClassifier(client, model, service.audit())
