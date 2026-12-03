@@ -34,7 +34,7 @@ class ObsidianExitTest {
     fun `every filed document is reachable and every property is showable`() {
         val snapshot = VaultScanner(sample, verifyHashes = false).scan()
         val filed = snapshot.documents.filter { it.location.zone == Location.Zone.VAULT }
-        assertEquals(54, filed.size)
+        assertEquals(59, filed.size)
 
         for (document in filed) {
             val note = sample.resolve(document.notesPath ?: document.path)

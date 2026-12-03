@@ -178,7 +178,8 @@ class InboxTest {
         assertEquals(2, filed.documents.count { it.location.folder == inkasso })
         assertTrue(
             filed.documents.any {
-                it.location.folder == "30-39 Freizeit/33 Hobbys/33.02 Fahrrad" && "Rechnung Inspektion" in it.fileName
+                it.location.folder == "80-89 Freizeit/83 Hobbys & Vereine/83.02 Fahrrad" &&
+                    "Rechnung Inspektion" in it.fileName
             },
         )
         assertTrue(filed.documents.filter { it.location.folder == inkasso }.all { it.meta.status == null })
@@ -206,7 +207,7 @@ class InboxTest {
             )
         }
         // The plan files by path: the scan first, then the bill (the sample's 12.04 Paketdienst Express).
-        // The scan suggests 33.02; here it suggests a new 12.04 of its own, as OCR may.
+        // The scan suggests 83.02; here it suggests a new 12.04 of its own, as OCR may.
         suggest("2026.11.20-091512-Scan_rechnung.pdf.md", bikes)
         // A document after the bill, for the same new folder, goes where the bill goes.
         suggest("Zahlungserinnerung_2026-11.pdf.md", parcel)

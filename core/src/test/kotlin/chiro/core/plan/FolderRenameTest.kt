@@ -243,10 +243,10 @@ class FolderRenameTest {
 
     @Test
     fun `areas, categories and IDs are made where their number fits and is free`() {
-        val clubs = "$personal/95 Vereine"
-        val events = applied(CreateFolder(clubs, tier = null), CreateFolder("$clubs/95.01 Sportverein", tier = null))
-        assertEquals(listOf(clubs, "$clubs/95.01 Sportverein"), events.map { it.path })
-        assertEquals("---\nchiro: 0\n---\n# 95 Vereine\n", note(clubs).readText())
+        val clubs = "$personal/96 Vereine"
+        val events = applied(CreateFolder(clubs, tier = null), CreateFolder("$clubs/96.01 Sportverein", tier = null))
+        assertEquals(listOf(clubs, "$clubs/96.01 Sportverein"), events.map { it.path })
+        assertEquals("---\nchiro: 0\n---\n# 96 Vereine\n", note(clubs).readText())
 
         assertEquals(
             "operation 1: 91 is 91 Ausweise already; one number names one folder",
@@ -257,7 +257,7 @@ class FolderRenameTest {
                 "is named like \"91 Name\", from 90 to 99",
             refused(CreateFolder("$personal/82 Vereine", tier = null)),
         )
-        assertContains(refused(CreateFolder("$clubs/95.00 Allgemein", tier = null)), "from 95.01 to 95.99")
+        assertContains(refused(CreateFolder("$clubs/96.00 Allgemein", tier = null)), "from 96.01 to 96.99")
         assertContains(
             refused(CreateFolder("$personal/93 Ehrenamt/93.01 Verein", tier = null)),
             "category \"$personal/93 Ehrenamt\" does not exist",
@@ -279,28 +279,28 @@ class FolderRenameTest {
 
     @Test
     fun `an empty area or category is deleted, a full one is refused, and undo brings it back`() {
-        val clubs = "$personal/95 Vereine"
-        applied(CreateFolder(clubs, tier = null), CreateFolder("$clubs/95.01 Sportverein", tier = null))
+        val clubs = "$personal/96 Vereine"
+        applied(CreateFolder(clubs, tier = null), CreateFolder("$clubs/96.01 Sportverein", tier = null))
         assertEquals(
-            "operation 1: 95 Vereine still holds 95.01 Sportverein; delete it first",
+            "operation 1: 96 Vereine still holds 96.01 Sportverein; delete it first",
             refused(RemoveFolder(clubs)),
         )
         assertContains(refused(RemoveFolder(personal)), "90-99 Persönlich still holds")
 
-        applied(RemoveFolder("$clubs/95.01 Sportverein"))
+        applied(RemoveFolder("$clubs/96.01 Sportverein"))
         val removal = service.propose(listOf(RemoveFolder(clubs)), "user")
         assertEquals(
-            listOf("delete empty folder 95 Vereine; its folder note goes to the trash"),
+            listOf("delete empty folder 96 Vereine; its folder note goes to the trash"),
             removal.effects.map {
                 it.summary
             },
         )
         service.apply(removal.id)
         assertFalse(vault.resolve(clubs).exists())
-        assertEquals(listOf("95", "95.01"), scan().trashedFolderNotes.mapNotNull { it.number }.sorted())
+        assertEquals(listOf("96", "96.01"), scan().trashedFolderNotes.mapNotNull { it.number }.sorted())
 
         service.apply(service.undo(removal.id).id)
-        assertEquals("---\nchiro: 0\n---\n# 95 Vereine\n", note(clubs).readText())
+        assertEquals("---\nchiro: 0\n---\n# 96 Vereine\n", note(clubs).readText())
     }
 
     @Test
@@ -323,7 +323,7 @@ class FolderRenameTest {
     fun `filing from the inbox makes a new category and its first ID in one plan`() {
         val box = Inbox(service)
         val document = service.snapshot!!.documents.first { it.path.endsWith("Rechnung_8817.pdf") }
-        val folder = "$personal/95 Vereine/95.01 Sportverein"
+        val folder = "$personal/96 Vereine/96.01 Sportverein"
         val plan =
             box.file(
                 document.meta.id!!,
@@ -333,7 +333,7 @@ class FolderRenameTest {
             listOf("create_folder", "create_folder", "move", "rename", "set_metadata"),
             plan.ops.map { opName(it) },
         )
-        assertEquals("$personal/95 Vereine", (plan.ops[0] as CreateFolder).path)
+        assertEquals("$personal/96 Vereine", (plan.ops[0] as CreateFolder).path)
         assertEquals(null, (plan.ops[0] as CreateFolder).tier, "the new category inherits")
         service.apply(plan.id)
         assertEquals(folder, scan().document(document.meta.id!!)!!.location.folder)

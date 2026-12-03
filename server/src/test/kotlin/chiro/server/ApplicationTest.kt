@@ -121,7 +121,7 @@ class ApplicationTest {
                     body = client.get("/api/status").bodyAsText()
                 }
                 assertContains(body, "\"vault\":true")
-                assertContains(body, "\"filedDocuments\":54")
+                assertContains(body, "\"filedDocuments\":59")
                 assertContains(body, "\"inboxDocuments\":4")
                 assertFalse(body.contains(".pdf"))
             }

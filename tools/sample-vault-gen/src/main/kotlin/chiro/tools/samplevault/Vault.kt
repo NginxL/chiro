@@ -42,7 +42,7 @@ class VaultWriter(
             tier = "sealed",
             text = "chiros Regeln, Mirrors, Clients und Protokolle. Immer nur auf dem Server.",
         )
-        text("$chiro/policies.yaml", POLICIES)
+        text("$chiro/policies.yaml", POLICIES.replace(RULES, rules()))
         text("$chiro/mirrors.yaml", mirrors())
         text("$chiro/clients.yaml", clients())
         text("$chiro/backup.ignore", "# Backup exclusions, gitignore syntax\n*.tmp\n")
@@ -69,6 +69,24 @@ class VaultWriter(
             }
         }
     }
+
+    /** The starter scheme's rules for the sample owner's answers, as `chiro init` writes them. */
+    private fun rules(): String =
+        buildString {
+            append("rules:")
+            for (rule in scheme.rules) {
+                append("\n  - name: ").append(Yaml.quoted(rule.name))
+                append("\n    match: { ")
+                append(
+                    rule.match.entries.joinToString(", ") { (key, value) ->
+                        "$key: " + if (value is List<*>) Yaml.list(value.map { "$it" }) else "$value"
+                    },
+                )
+                append(" }")
+                rule.tier?.let { append("\n    tier: ").append(it) }
+                rule.holdYears?.let { append("\n    hold_years: ").append(it) }
+            }
+        }
 
     private fun writeIdFolder(id: String) {
         folderNote(scheme.idPath(id), tier = null, text = ID_NOTES[id])
@@ -321,6 +339,9 @@ class VaultWriter(
         /** Not allowed on Windows, plus what breaks Obsidian links. */
         private const val FORBIDDEN = "\\/:*?\"<>|#^[]"
 
+        /** Where [POLICIES] gets the starter scheme's rules. */
+        private const val RULES = "rules: []"
+
         private val POLICIES =
             """
             chiro: 0
@@ -346,14 +367,7 @@ class VaultWriter(
                 local: deny
                 cloud: deny
 
-            rules:
-              - name: Steuerunterlagen, 10 Jahre
-                match: { tags: ["steuer/*"] }
-                tier: ask
-                hold_years: 10
-              - name: Gehaltsabrechnungen
-                match: { type: payslip }
-                tier: ask
+            $RULES
 
             ask_search_metadata: minimal   # minimal: id, type, date, folder | title: and its title | full
             ask_search: text
