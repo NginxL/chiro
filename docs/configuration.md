@@ -39,7 +39,7 @@ ignores them.
 
 | Variable | Default | What |
 |---|---|---|
-| `CHIRO_PUBLIC_URL` | – | Where browsers reach chiro: https with a name. Passkeys need it, and so do the links in pushes and `/connect`. |
+| `CHIRO_PUBLIC_URL` | – | Where browsers reach chiro: https with a name. Passkeys need it, and so do the links in pushes and `/connect`. Clients' upload links use it too; without it, the address the client reached chiro at. |
 | `CHIRO_COMPANIONS` | compose sets it from `COMPOSE_PROFILES` | The companions that run beside chiro. chiro then uses `http://ollama:11434`, `http://pii:3000` and `http://ntfy/chiro`, unless the variable below names another address. |
 | `CHIRO_OLLAMA_URL` | the `ollama` companion, else off | Ollama, for search by meaning. chiro pulls its model into it. |
 | `CHIRO_EMBED_MODEL` | `embeddinggemma` | The embedding model. Changing it embeds the vault again. |
@@ -120,7 +120,7 @@ own settings open the repository.
 | Setting | Page | Stored in |
 |---|---|---|
 | Tiers, the default tier, rules, trash, bulk brake, `search_model` | Policies | `00-09 System/01 Chiro/policies.yaml` |
-| AI clients and their limits; the cloud classifier, its provider and model, on or off | Clients | `00-09 System/01 Chiro/clients.yaml` (tokens only as SHA-256) |
+| AI clients: their limits, whether they propose plans or add to the inbox; the cloud classifier, its provider and model, on or off | Clients | `00-09 System/01 Chiro/clients.yaml` (tokens only as SHA-256) |
 | Mirrors: name, tier, areas, sync tool | Mirrors | `00-09 System/01 Chiro/mirrors.yaml` |
 | A folder's tier, `ocr: off`, `backup: exclude` | Vault, the folder's settings | the folder note |
 | What backups leave out | (a text file) | `00-09 System/01 Chiro/backup.ignore` |

@@ -47,7 +47,7 @@ depend on them; texts explain them in the words above.
 - **Environment variables**: `CHIRO_SECRETS`, `CHIRO_SECRETS_KEY` and the others.
 - **API paths and JSON fields**: `/api/secrets`, `/api/cli/keys`, `/api/passkeys/login`,
   `/api/backup` and the fields they carry.
-- **MCP tools and keys**: `vault_info`, `plan_changes`, `get_plan`, `sees_up_to`,
+- **MCP tools and keys**: `vault_info`, `plan_changes`, `get_plan`, `add_to_inbox`, `sees_up_to`,
   `waiting_for_approval` and the others. Clients save their permissions per tool name.
 - **Renamed CLI commands and options** keep their old name as a hidden alias: `chiro secrets` for
   `chiro known-secrets`, `--scheme` for `import --structure`.

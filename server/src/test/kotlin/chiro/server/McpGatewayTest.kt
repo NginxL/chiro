@@ -262,13 +262,15 @@ class McpGatewayTest {
                 }
             val reads = listOf("search", "browse", "recent", "vault_info", "get_metadata", "get_document")
             assertEquals(reads, listed[DESKTOP])
-            assertEquals(reads + listOf("plan_changes", "get_plan"), listed[AGENT]!! - "reveal")
-            // The local agent may propose plans; get_plan only reads.
+            assertEquals(reads + listOf("plan_changes", "get_plan", "add_to_inbox"), listed[AGENT]!! - "reveal")
+            // The local agent may propose plans and add to the inbox; get_plan only reads.
             val plans = tools(legacy("tools/list", token = AGENT).bodyAsText()).associateBy { it.name() }
             assertEquals(false, plans.getValue("plan_changes").readOnly())
             assertEquals(true, plans.getValue("get_plan").readOnly())
+            assertEquals(false, plans.getValue("add_to_inbox").readOnly())
             val modern = tools(mcp("tools/list", token = AGENT).bodyAsText()).associateBy { it.name() }
             assertEquals(true, modern.getValue("get_plan").readOnly())
+            assertEquals(false, modern.getValue("add_to_inbox").readOnly())
 
             // A tool the client is not offered is still chiro's to refuse, in both revisions.
             val propose = """{"operations":[{"op":"trash","id":"$card"}]}"""
@@ -282,6 +284,20 @@ class McpGatewayTest {
             for (refusal in listOf(modernRefusal, legacyRefusal)) {
                 assertTrue(refusal.isError())
                 assertContains(refusal.text(), "may not propose changes")
+            }
+            val note = """{"title":"Notiz","text":"Ein Satz."}"""
+            val inboxRefusals =
+                listOf(
+                    callTool("add_to_inbox", note),
+                    Json
+                        .parseToJsonElement(
+                            legacy("tools/call", """{"name":"add_to_inbox","arguments":$note}""").bodyAsText(),
+                        ).jsonObject["result"]!!
+                        .jsonObject,
+                )
+            for (refusal in inboxRefusals) {
+                assertTrue(refusal.isError())
+                assertContains(refusal.text(), "may not add documents to the inbox")
             }
             assertTrue(service.pendingPlans().isEmpty())
             val refused = service.audit()!!.read().filter { it.tool == "plan_changes" }

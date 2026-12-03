@@ -60,6 +60,8 @@ data class ApiClient(
     val created: String? = null,
     val revoked: String? = null,
     val kind: String? = null,
+    /** Whether it may add documents to the inbox (`add_to_inbox`); off unless the owner turns it on. */
+    val addToInbox: Boolean = false,
 ) {
     /** How the logs name it. */
     val by: String get() = "client:$id"
@@ -153,6 +155,7 @@ class ClientRegistry(
                         created = e["created"]?.toString(),
                         revoked = e["revoked"]?.toString(),
                         kind = e["kind"]?.toString(),
+                        addToInbox = e["add_to_inbox"]?.toString() == "true",
                     )
                 },
             )

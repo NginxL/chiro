@@ -68,6 +68,8 @@ data class ClientView(
     /** The highest limit chiro can serve this trust now (redaction needs a PII detector). */
     val maxLimit: String? = null,
     val writeMode: String,
+    /** Whether it may add documents to the inbox (`add_to_inbox`). */
+    val addToInbox: Boolean = false,
     val created: String? = null,
     val revoked: String? = null,
     /** `classifier` for chiro's own cloud classifier, which never connects. */
@@ -135,6 +137,11 @@ data class ClassifierModelRequest(
 @Serializable
 data class WritesRequest(
     val mode: String,
+)
+
+@Serializable
+data class InboxSwitchRequest(
+    val on: Boolean,
 )
 
 /** "3 document(s)", and the deleted folders' notes the purge took with them. */
@@ -296,6 +303,18 @@ internal fun Route.trashAndClientRoutes(context: OwnerContext) {
         val what = if (mode == WriteMode.NONE) "proposes nothing" else "may propose plans, which wait for you"
         call.respond(Done(message = "${client.name} $what."))
     }
+    // Whether a client may add documents to the inbox; off ends its open upload links too.
+    post("/clients/{id}/inbox") {
+        val on = call.receive<InboxSwitchRequest>().on
+        val client = admin(context).setAddToInbox(clientId(call.parameters["id"]), on)
+        val what =
+            if (on) {
+                "may add up to ${chiro.core.gateway.ClientInbox.PER_DAY} documents a day to the inbox, which you file"
+            } else {
+                "adds nothing to the inbox"
+            }
+        call.respond(Done(message = "${client.name} $what."))
+    }
     // The cloud classifier's switch: what leaves is its classifier view, redacted.
     post("/clients/{id}/active") {
         val active = call.receive<ActiveRequest>().active
@@ -353,6 +372,7 @@ private fun view(
         limit = if (client.kind == null) client.limit(policies, admin.redacts) else null,
         maxLimit = if (client.kind == null) ClientLimits.servable(policies, client.trust, admin.redacts) else null,
         writeMode = client.writeMode.wire,
+        addToInbox = client.addToInbox,
         created = client.created,
         revoked = client.revoked,
         kind = client.kind,

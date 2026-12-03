@@ -139,6 +139,7 @@ internal class LegacyMcp(
             .annotations(
                 when (spec.name) {
                     Gateway.PLAN_CHANGES -> ToolAnnotations(spec.title, false, false, false, false, null)
+                    Gateway.ADD_TO_INBOX -> ToolAnnotations(spec.title, false, false, false, false, null)
                     // Not idempotent: an approval releases one answer.
                     Gateway.REVEAL -> ToolAnnotations(spec.title, true, false, false, false, null)
                     else -> ToolAnnotations(spec.title, true, false, true, false, null)

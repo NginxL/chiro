@@ -30,17 +30,22 @@ export default function Inbox() {
   // Quarantine first among what to look at: `?show=quarantine` lists only those.
   const { query: params } = useLocation()
   const onlyQuarantine = params.get('show') === 'quarantine'
+  // Who brought them: `?from=client:<id>`, `mirror:<name>`, or `you` for the owner's own.
+  const from = params.get('from')
   const all = inbox.data?.documents ?? []
   const quarantined = all.filter((d) => isQuarantined(d.doc)).length
-  const docs = onlyQuarantine && quarantined > 0 ? all.filter((d) => isQuarantined(d.doc)) : all
+  const origins = originsOf(all)
+  const docs = all.filter(
+    (d) => (!onlyQuarantine || quarantined === 0 || isQuarantined(d.doc)) && (!from || origins.length === 0 || originOf(d) === from),
+  )
   const current = docs.find((d) => d.doc.id === selected) ?? docs.find((d) => d.adopted) ?? null
   // On a phone the list and the open document take turns. The address names the open one, so
   // Back (the gesture too) returns to the list; on a wide screen they stand side by side.
   const narrow = useMedia('(max-width: 900px)')
   // On a phone the header keeps two buttons beside the title; the rest go into More.
   const phone = useMedia('(max-width: 640px)')
-  const listUrl = onlyQuarantine ? '/inbox?show=quarantine' : '/inbox'
-  const itemUrl = (id: string) => `${listUrl}${onlyQuarantine ? '&' : '?'}item=${encodeURIComponent(id)}`
+  const listUrl = inboxUrl(onlyQuarantine, from)
+  const itemUrl = (id: string) => inboxUrl(onlyQuarantine, from, id)
   const opened = params.get('item')
   const shown = narrow ? (opened ? (docs.find((d) => d.doc.id === opened) ?? null) : null) : current
   const single = narrow && shown !== null
@@ -268,18 +273,31 @@ export default function Inbox() {
           <div className="inbox-side" hidden={single}>
             {quarantined > 0 && (
               <div className="segmented inbox-filter" role="group" aria-label="Show">
-                <button className={onlyQuarantine ? '' : 'active'} aria-pressed={!onlyQuarantine} onClick={() => navigate('/inbox', { replace: true })}>
+                <button className={onlyQuarantine ? '' : 'active'} aria-pressed={!onlyQuarantine} onClick={() => navigate(inboxUrl(false, from), { replace: true })}>
                   All <span className="chip-count">{all.length}</span>
                 </button>
                 <button
                   className={`quarantine-filter${onlyQuarantine ? ' active' : ''}`}
                   aria-pressed={onlyQuarantine}
-                  onClick={() => navigate('/inbox?show=quarantine', { replace: true })}
+                  onClick={() => navigate(inboxUrl(true, from), { replace: true })}
                 >
                   <Icon name="quarantine" size={14} />
                   Quarantine <span className="chip-count">{quarantined}</span>
                 </button>
               </div>
+            )}
+            {origins.length > 0 && (
+              <label className="inbox-from">
+                From
+                <select value={from ?? ''} onChange={(e) => navigate(inboxUrl(onlyQuarantine, e.target.value || null), { replace: true })}>
+                  <option value="">Everyone ({all.length})</option>
+                  {origins.map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.name} ({o.count})
+                    </option>
+                  ))}
+                </select>
+              </label>
             )}
             {suspects.length > 1 && (
               <button type="button" className="inbox-naa" aria-expanded={clearing} disabled={busy} onClick={() => setClearing(!clearing)}>
@@ -298,6 +316,7 @@ export default function Inbox() {
                     <span className="inbox-text">
                       <span className="doc-title">{d.suggestion?.title ?? d.doc.title}</span>
                       <span className="doc-meta">{d.doc.fileName}</span>
+                      {d.addedBy && <span className="doc-meta inbox-origin">added by {d.addedBy}</span>}
                       {isQuarantined(d.doc) ? (
                         <span className="doc-meta">
                           <QuarantineBadge flags={d.doc.flags} />
@@ -346,6 +365,36 @@ export default function Inbox() {
       )}
     </>
   )
+}
+
+/** The inbox's address with its filters and the open document. */
+function inboxUrl(quarantine: boolean, from: string | null, item?: string): string {
+  const q = new URLSearchParams()
+  if (quarantine) q.set('show', 'quarantine')
+  if (from) q.set('from', from)
+  if (item) q.set('item', item)
+  const query = q.toString()
+  return query ? `/inbox?${query}` : '/inbox'
+}
+
+/** Who brought a document in, as the filter names it: its client's or mirror's source, or `you`. */
+function originOf(d: InboxDoc): string {
+  return d.addedBy && d.source ? d.source : 'you'
+}
+
+/** The filter's choices: each client and mirror with documents waiting, then yours; none when all are yours. */
+function originsOf(docs: InboxDoc[]): { key: string; name: string; count: number }[] {
+  const byKey = new Map<string, { key: string; name: string; count: number }>()
+  for (const d of docs) {
+    const key = originOf(d)
+    const entry = byKey.get(key) ?? { key, name: key === 'you' ? 'You' : (d.addedBy ?? key), count: 0 }
+    entry.count++
+    byKey.set(key, entry)
+  }
+  const others = [...byKey.values()].filter((o) => o.key !== 'you').sort((a, b) => a.name.localeCompare(b.name))
+  if (others.length === 0) return []
+  const yours = byKey.get('you')
+  return yours ? [...others, yours] : others
 }
 
 function FileForm({

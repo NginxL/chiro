@@ -126,6 +126,19 @@ object ClientsFile {
         )
     }
 
+    /** Sets [id]'s `add_to_inbox`, every other line as it was. */
+    fun setAddToInbox(
+        text: String,
+        id: String,
+        on: Boolean,
+    ): String {
+        val before = ClientRegistry.parse(text).clients
+        return checked(
+            setScalar(text, id, "add_to_inbox", on.toString()),
+            before.map { if (it.id == id) it.copy(addToInbox = on) else it },
+        )
+    }
+
     /** Sets the cloud classifier [id]'s `active`, every other line as it was. */
     fun setActive(
         text: String,

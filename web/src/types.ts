@@ -358,6 +358,10 @@ export type InboxDoc = {
   ocr?: boolean | null
   pages?: number | null
   size?: number | null
+  /** Its `source`: `upload`, `mirror:laptop`, `client:<id>`… */
+  source?: string | null
+  /** Who brought it in, for a client or a mirror; null for the owner's own. */
+  addedBy?: string | null
 }
 
 export type InboxAnswer = {
@@ -429,6 +433,8 @@ export type ClientView = {
   limit?: string | null
   maxLimit?: string | null
   writeMode: string
+  /** Whether it may add documents to the inbox. */
+  addToInbox?: boolean
   created?: string | null
   revoked?: string | null
   kind?: string | null

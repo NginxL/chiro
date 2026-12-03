@@ -18,6 +18,7 @@
           "trust": { "enum": ["local", "cloud"] },
           "tier_limit": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
           "write_mode": { "enum": ["none", "approve", "auto"] },
+          "add_to_inbox": { "type": "boolean", "description": "Whether the client may add documents to the inbox (texts, and files through one-time upload links). Off when missing." },
           "token_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "model": { "type": "string", "minLength": 1 },
           "provider": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 32, "description": "For the cloud classifier: the id of the server's AI provider that runs its model; Anthropic's API (anthropic) when missing. A provider's address is the server's setting and its key the server's environment: neither is ever in this file." },

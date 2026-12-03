@@ -40,8 +40,11 @@ import java.io.IOException
  * transport context for the request (the signed-in client).
  */
 internal object McpTransport {
-    /** chiro's requests are small; anything bigger is not a client chiro knows. */
-    private const val MAX_REQUEST_BYTES = 1024 * 1024
+    /**
+     * chiro's requests are small, but for a text `add_to_inbox` adds: up to 1 MB, which JSON's
+     * escapes can make twice as long. Anything bigger is not a client chiro knows.
+     */
+    private const val MAX_REQUEST_BYTES = 2 * 1024 * 1024
 
     /** The body of [call], or null after answering it: not JSON, or too big. */
     suspend fun readBody(call: ApplicationCall): String? {

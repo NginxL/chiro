@@ -140,6 +140,22 @@ class ClientAdmin(
     }
 
     /**
+     * Lets [id] add documents to the inbox (`add_to_inbox`), or not. Turned off, its upload links
+     * that are still open stop working too: each is checked against `clients.yaml` when it is used.
+     */
+    fun setAddToInbox(
+        id: String,
+        on: Boolean,
+    ): ApiClient {
+        val client = connectable(id)
+        service.changeSystemFile(ClientRegistry.FILE) { text, _ ->
+            ClientsFile.setAddToInbox(text!!, client.id, on) to
+                listOf(event(client, "add_to_inbox ${client.addToInbox} -> $on"))
+        }
+        return client.copy(addToInbox = on)
+    }
+
+    /**
      * Turns the cloud classifier [id] on or off: with it on, new inbox
      * files' names and redacted excerpts go to the model in its entry, given an API key in the
      * server's environment.

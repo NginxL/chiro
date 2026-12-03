@@ -4721,6 +4721,18 @@ details summary {
   align-self: flex-start;
 }
 
+.inbox-from {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.inbox-from select {
+  flex: 1;
+  min-width: 0;
+}
+
 .inbox-filter .quarantine-filter.active {
   background: var(--quarantine-bg);
   color: var(--quarantine);
