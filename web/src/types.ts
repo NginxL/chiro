@@ -521,6 +521,8 @@ export type ChatItemView = {
   results?: number | null
   plan?: string | null
   approval?: string | null
+  /** For a tool call of a running turn: the turn waits for your answer to `approval` now. */
+  waits?: boolean
   /** For a note: `stopped`, `failed` or `limit`. */
   note?: string | null
 }

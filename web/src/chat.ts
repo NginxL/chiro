@@ -116,6 +116,33 @@ export function turns(items: ChatItemView[]): Turn[] {
   return all
 }
 
+/** Whether the running turn waits at [item] for your answer: the page asks you there. */
+export function asks(item: ChatItemView): boolean {
+  return item.kind === 'tool' && item.waits === true && !!item.approval
+}
+
+/** The plans the model proposed in [items] and chiro took, each once, in the order they came. */
+export function proposals(items: ChatItemView[]): string[] {
+  const all: string[] = []
+  for (const item of items) {
+    if (item.kind !== 'tool' || item.tool !== 'plan_changes' || item.decision !== 'proposed' || !item.plan) continue
+    if (!all.includes(item.plan)) all.push(item.plan)
+  }
+  return all
+}
+
+/**
+ * Where a plan the model proposed stands: it `waits` for you, you `applied` it, or it is `gone`
+ * (rejected, or expired unanswered). `unknown` until chiro said which plans wait and which were applied.
+ */
+export type PlanState = 'waits' | 'applied' | 'gone' | 'unknown'
+
+export function planState(id: string, waiting: { id: string }[] | undefined, applied: { plan: string }[] | undefined): PlanState {
+  if (!waiting || !applied) return 'unknown'
+  if (waiting.some((p) => p.id === id)) return 'waits'
+  return applied.some((p) => p.plan === id) ? 'applied' : 'gone'
+}
+
 /** The decisions with which a document's text went to the model. */
 const READ = ['released', 'redacted', 'approved', 'revealed']
 

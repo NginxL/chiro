@@ -79,6 +79,8 @@ data class ChatItemView(
     val plan: String? = null,
     val approval: String? = null,
     val note: String? = null,
+    /** The turn waits for your decision on [approval] now. */
+    val waits: Boolean = false,
 )
 
 @Serializable
@@ -114,6 +116,12 @@ data class ChatMessageRequest(
 @Serializable
 data class ChatRetention(
     val days: Int,
+)
+
+@Serializable
+data class ChatSkip(
+    /** The approval request the turn waits for. */
+    val approval: String,
 )
 
 /** A turn's event as the page gets it: the item with its document's title. */
@@ -214,6 +222,13 @@ internal fun Route.chatRoutes(context: OwnerContext) {
         val turns = turns(context)
         val conversation = conversation(turns, call)
         call.respond(Done(message = if (turns.stop(conversation.id)) "Stopping." else "It is not answering."))
+    }
+    // "Not now" on a request the turn waits for: it goes on, and the request stays on Approvals.
+    post("/chat/conversations/{id}/skip") {
+        val turns = turns(context)
+        val conversation = conversation(turns, call)
+        val went = turns.skip(conversation.id, call.receive<ChatSkip>().approval)
+        call.respond(Done(message = if (went) "It goes on without that document." else "It is not answering."))
     }
     post("/chat/conversations/{id}/remove") {
         val turns = turns(context)
@@ -390,4 +405,5 @@ private fun item(
         plan = item.plan,
         approval = item.approval,
         note = item.note,
+        waits = item.waits,
     )
