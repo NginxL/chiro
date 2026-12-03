@@ -2,7 +2,7 @@
 
 This guide installs chiro on a home server with Docker Compose, or with plain `docker run`. It
 assumes you know your server's shell and its Docker, not chiro. What you do with it
-once it runs (passkeys, AI clients, approvals, restores, mirrors) is in
+once it runs (passkeys, AI clients, chats, approvals, restores, mirrors) is in
 [operations.md](operations.md).
 
 What you get: one container that serves the web app, the AI gateway (`/mcp`) and the approval
@@ -255,6 +255,7 @@ elsewhere, or one several instances share), set its address instead.
 | Pushes | approvals, failed backups and paused mirrors reach your phone | profile `ntfy`, with `NTFY_BASE_URL`, `CHIRO_NTFY_TOKEN` and `NTFY_PHONE_HASH` (`.env.example` says how) | `CHIRO_NTFY_URL`, `CHIRO_NTFY_TOKEN` ([ntfy](https://ntfy.sh), your own or the public one) |
 | Known secrets | your names, IBANs, addresses are replaced before anything leaves | `CHIRO_SECRETS_KEY` (from `docker compose exec chiro chiro known-secrets keygen`), then entries in the web app | the same |
 | Cloud classifier | a model reviews where new inbox files belong | `ANTHROPIC_API_KEY` for Claude, or another provider on **AI providers**; then turn it on in **Clients** | the same |
+| Chat | you ask a model about your archive in the web app | a provider's key in `.env` (`ANTHROPIC_API_KEY` for Claude, `CHIRO_AI_<ID>_KEY` for one you add on **AI providers**; a model on your own machines usually needs none); then add a chat in **Clients** | the same |
 
 The PII service is built and measured for German documents: names, addresses, IBANs, German tax and
 insurance numbers. Other languages are found less reliably. Your own names and numbers are caught
@@ -280,6 +281,13 @@ and Claude Code. Clients read. One you allow to propose plans (on its card in **
 suggest changes, which become a plan you review and apply; a client never applies one itself, and
 sees only the tools it may use. One you let add to the inbox can drop a text or a file there,
 which you file like any other.
+
+A **chat** is a client that does not connect: a model at one of your AI providers that chiro asks
+for you, on the web app's **Chat** page. Add the provider on **AI providers** if it is not
+Anthropic's API, put its key into `.env`, then add a chat in **Clients**: a name, the provider and
+a model. A new chat sees up to Ask (a document of that tier still waits for your approval) and
+proposes plans you approve; its card in **Clients** changes both.
+[operations.md](operations.md#chats) says what it sees and what leaves the server.
 
 ## 10. Updating
 

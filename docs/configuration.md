@@ -63,7 +63,7 @@ whether a secret is set.
 |---|---|
 | `CHIRO_SECRETS_KEY` (`_FILE`) | The age key of the known-secrets list. Make one with `chiro known-secrets keygen`, and keep a copy offline. If it cannot be used, nothing that needs the list is sent. |
 | `CHIRO_NTFY_TOKEN` (`_FILE`) | The access token for the ntfy topic. With the `ntfy` companion it must be in `.env` (`tk_` and 29 letters or digits). |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` (`_FILE`) | The key of the built-in AI provider, Anthropic's API. The cloud classifier, which you turn on in Clients, uses it unless you give it another provider. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` (`_FILE`) | The key of the built-in AI provider, Anthropic's API. The cloud classifier, which you turn on in Clients, uses it unless you give it another provider, and so does a chat at Anthropic. |
 | `CHIRO_AI_<ID>_KEY` (`_FILE`) | The key of an AI provider you added on the AI providers page: its id in capitals, with `_` for `-`. For the provider `openrouter` it is `CHIRO_AI_OPENROUTER_KEY`, for `lm-studio` `CHIRO_AI_LM_STUDIO_KEY`. A model on your own machine, such as Ollama, usually needs none. |
 | `CHIRO_BACKUP_PASSWORD` (`_FILE`) | The password of every backup repository. Set it before the first backup; without it, backups are not encrypted. Keep a copy away from the server. |
 | `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD` | The account of the REST server backup target. |
