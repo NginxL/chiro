@@ -123,6 +123,64 @@ class MailAccountTest {
     }
 
     @Test
+    fun `a list of senders holds addresses and domains, and needs the provider's name`() {
+        val listed =
+            account.copy(
+                senders = listOf("rechnung@stadtwerke-musterstadt.example", "@musterbank.example"),
+                authserv = "mx.postfach.example",
+            )
+        assertEquals(emptyList(), listed.problems())
+        assertEquals(emptyList(), account.copy(authserv = "postfach.example").problems(), "a name without a list")
+        assertTrue(listed.copy(authserv = null).problems().any { "needs the name" in it })
+        assertTrue(listed.copy(authserv = " ").problems().any { "needs the name" in it })
+        for (name in listOf("mx", "mx postfach.example", "https://mx.postfach.example", "mx.postfach.example/")) {
+            assertTrue(listed.copy(authserv = name).problems().any { "is a host name" in it }, name)
+        }
+        for (sender in listOf(
+            "",
+            "stadtwerke-musterstadt.example",
+            "Rechnung@stadtwerke-musterstadt.example",
+            "rechnung@stadtwerke",
+            "re chnung@stadtwerke-musterstadt.example",
+            "rechnung@@stadtwerke-musterstadt.example",
+            "*@stadtwerke-musterstadt.example",
+            "@",
+            "rechnung@stadtwerke-musterstadt.example ",
+        )) {
+            assertTrue(listed.copy(senders = listOf(sender)).problems().any { "A sender is" in it }, sender)
+        }
+        val many = (1..201).map { "a$it@beispiel.example" }
+        assertTrue(listed.copy(senders = many).problems().any { "at most 200" in it })
+    }
+
+    @Test
+    fun `a sender is on the list by the address or by its domain, never by a part of either`() {
+        val listed =
+            account.copy(
+                senders = listOf("rechnung@stadtwerke-musterstadt.example", "@musterbank.example"),
+                authserv = "mx.postfach.example",
+            )
+        assertTrue(account.allows("irgendwer@beispiel.example") && account.allows(null), "no list lets everyone in")
+        assertTrue(listed.allows("rechnung@stadtwerke-musterstadt.example"))
+        assertTrue(listed.allows("Rechnung@Stadtwerke-Musterstadt.example"))
+        assertTrue(listed.allows("service@musterbank.example"))
+        for (other in listOf(
+            null,
+            "",
+            "service@stadtwerke-musterstadt.example",
+            "rechnung@post.stadtwerke-musterstadt.example",
+            "service@post.musterbank.example",
+            "service@keinemusterbank.example",
+            "service@musterbank.example.evil.example",
+            "service@musterbank.example@evil.example",
+            "musterbank.example",
+            "@musterbank.example",
+        )) {
+            assertFalse(listed.allows(other), other.toString())
+        }
+    }
+
+    @Test
     fun `the accounts are one part of the settings file, and no password is in it`() {
         val file = createTempDirectory("chiro-mail-settings").resolve("settings.json")
         try {

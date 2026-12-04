@@ -31,6 +31,12 @@ data class MailTest(
     val folders: List<String>,
     /** Whether the server can move a mail into a done folder. */
     val canMove: Boolean,
+    /**
+     * The name the provider writes in front of its `Authentication-Results` header, as the newest
+     * mails of the account's first folder have it: a proposal for [MailAccount.authserv]. Null
+     * when they name none.
+     */
+    val authserv: String? = null,
 )
 
 /**
@@ -147,7 +153,34 @@ class MailControl(
     fun test(
         account: MailAccount,
         secret: String,
-    ): MailTest = connect(account, secret).use { session -> MailTest(session.folders(), session.canMove) }
+    ): MailTest =
+        connect(account, secret).use { session ->
+            // The folders are the test; the provider's name is a proposal, and a folder without mail has none.
+            val folders = session.folders()
+            MailTest(folders, session.canMove, runCatching { provider(account, session) }.getOrNull())
+        }
+
+    /** The name most of the newest mails in [account]'s first folder carry in front of their topmost header of checks. */
+    private fun provider(
+        account: MailAccount,
+        session: ImapSession,
+    ): String? {
+        val name =
+            account.folders
+                .firstOrNull()
+                ?.folder
+                ?.trim() ?: return null
+        return session.open(name, write = false) { folder ->
+            val (newest, _) = folder.after((folder.highestUid - SAMPLE).coerceAtLeast(0), SAMPLE)
+            newest
+                .mapNotNull { mail -> folder.head(mail.uid, limits.maxHeaderBytes.toInt()) }
+                .mapNotNull { MailAuth.authserv(MailIntake.authResults(it)) }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+        }
+    }
 
     /** Forgets what chiro knew of [id]'s folders: the account was removed. */
     fun forget(id: String) = states.remove(id)
@@ -382,6 +415,12 @@ class MailControl(
         room: Int,
     ): Boolean {
         val id = account.id
+        val listed = account.senders.isNotEmpty()
+        if (listed) {
+            // Who the mail says it is from, by its first bytes: a stranger's mail is not even fetched.
+            val head = folder.head(waiting.uid, limits.maxHeaderBytes.toInt()) ?: return true
+            if (!account.allows(MailIntake.sender(head))) return unlisted(id)
+        }
         val tooLarge = "larger than ${limits.maxBytes shr 20} MiB"
         if (waiting.size > limits.maxBytes) {
             refused(account, rule, null, null, null, MailRefused.Why.TOO_LARGE.wire, tooLarge)
@@ -395,6 +434,26 @@ class MailControl(
             } catch (e: MailRefused) {
                 refused(account, rule, null, null, null, e.why.wire, tooLarge)
                 return true
+            }
+            if (listed) {
+                // Asked again of the mail as it now lies here, and then of the provider: an address
+                // on the list is only a claim until the provider that took the mail in confirms it.
+                val from = MailIntake.sender(raw, limits.maxHeaderBytes)
+                if (from == null || !account.allows(from)) return unlisted(id)
+                val checks = MailIntake.authResults(raw, limits.maxHeaderBytes)
+                if (!MailAuth.verified(checks, account.authserv.orEmpty(), from)) {
+                    val key = MailIntake.key(MailIntake.messageId(raw, limits.maxHeaderBytes), raw)
+                    refused(
+                        account,
+                        rule,
+                        from,
+                        null,
+                        key,
+                        NOT_VERIFIED,
+                        "your mail provider did not confirm the sender",
+                    )
+                    return true
+                }
             }
             // The mail's name in the audit log: the hash of its Message-ID.
             val key = MailIntake.key(MailIntake.messageId(raw, limits.maxHeaderBytes), raw)
@@ -447,6 +506,15 @@ class MailControl(
         } finally {
             intake.done(workspace)
         }
+    }
+
+    /**
+     * A mail from a sender who is not on the account's list: left as it is, and counted. Not
+     * named on the page and not in the audit log, which would otherwise list all the owner's mail.
+     */
+    private fun unlisted(id: String): Boolean {
+        states.update(id) { it.copy(unlisted = it.unlisted + 1) }
+        return true
     }
 
     /**
@@ -581,5 +649,11 @@ class MailControl(
 
         /** A look that fails this often in a row is pushed to the owner's phone, once. */
         const val FAILURES_BEFORE_PUSH = 3
+
+        /** The audit record's `error` for a mail from a listed address that the provider did not confirm. */
+        const val NOT_VERIFIED = "sender not verified"
+
+        /** How many of the newest mails a test of an account reads the provider's name from. */
+        private const val SAMPLE = 10
     }
 }

@@ -150,6 +150,26 @@ class ImapSession private constructor(
                 true
             }
 
+        /**
+         * The first bytes of the mail [uid], [max] at most, without marking it read: its headers,
+         * to decide on a mail before all of it is asked for. Null when the mail is gone.
+         */
+        fun head(
+            uid: Long,
+            max: Int,
+        ): ByteArray? =
+            guarded {
+                val message = folder.getMessageByUID(uid) as? IMAPMessage ?: return@guarded null
+                message.peek = true
+                val head = Head(max)
+                try {
+                    message.writeTo(head)
+                } catch (e: Head.Full) {
+                    // Enough: the mail is fetched piece by piece, and no further piece is asked for.
+                }
+                head.bytes()
+            }
+
         fun markRead(uid: Long) {
             guarded { folder.getMessageByUID(uid)?.setFlag(Flags.Flag.SEEN, true) }
         }
@@ -236,6 +256,32 @@ class ImapSession private constructor(
         override fun flush() = out.flush()
 
         override fun close() = out.close()
+    }
+
+    /** Keeps the first [max] bytes written to it, and then says that it is full. */
+    private class Head(
+        private val max: Int,
+    ) : OutputStream() {
+        class Full : java.io.IOException()
+
+        private val kept = java.io.ByteArrayOutputStream()
+
+        fun bytes(): ByteArray = kept.toByteArray()
+
+        override fun write(b: Int) {
+            if (kept.size() >= max) throw Full()
+            kept.write(b)
+        }
+
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) {
+            val room = max - kept.size()
+            kept.write(b, off, minOf(len, room.coerceAtLeast(0)))
+            if (len >= room) throw Full()
+        }
     }
 
     companion object {
