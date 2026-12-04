@@ -72,7 +72,10 @@ class AiApiTest {
             assertEquals("true", builtIn["builtIn"]!!.jsonPrimitive.content)
             assertEquals("cloud", builtIn.str("trust"))
             assertEquals(null, builtIn.str("keyFrom"))
-            assertEquals("No ANTHROPIC_API_KEY in the environment.", builtIn.str("unusable"))
+            assertEquals(
+                "No key is set (on the AI providers page, or as ANTHROPIC_API_KEY in chiro's environment).",
+                builtIn.str("unusable"),
+            )
             assertEquals(
                 listOf("Cloud classifier (Claude Haiku)", "Claude (Chat)"),
                 builtIn["usedBy"]!!.jsonArray.map { it.jsonPrimitive.content },
@@ -91,13 +94,16 @@ class AiApiTest {
             assertEquals(null, router.str("unusable"))
             assertEquals(0, router["warnings"]!!.jsonArray.size)
 
-            // A local server: no key, and the page says which variable would set one.
+            // A local server: no key, and the page says where one would be set.
             val local =
                 owner.postJson(
                     "/api/ai/providers",
                     """{"id":"ollama","name":"Ollama","type":"openai","baseUrl":"http://ollama:11434/v1","trust":"local"}""",
                 )
-            assertTrue(local.str("message")!!.contains("set CHIRO_AI_OLLAMA_KEY"), local.toString())
+            assertTrue(
+                local.str("message")!!.contains("set it on this page (or as CHIRO_AI_OLLAMA_KEY"),
+                local.toString(),
+            )
             val ollama = owner.providers().getValue("ollama")
             assertEquals("local", ollama.str("trust"))
             assertEquals(null, ollama.str("unusable"))
@@ -276,7 +282,7 @@ class AiApiTest {
             assertEquals("Anthropic", classifier.str("providerName"))
             assertEquals("false", classifier.obj["apiKey"]!!.jsonPrimitive.content)
             assertEquals(
-                "Anthropic cannot be called: no ANTHROPIC_API_KEY in the environment.",
+                "Anthropic cannot be called: no key is set (on the AI providers page, or as ANTHROPIC_API_KEY in chiro's environment).",
                 classifier.str("providerProblem"),
             )
 
@@ -350,7 +356,7 @@ class AiApiTest {
                 // Anthropic's API without a key: nothing is called.
                 val builtIn = owner.postJson("/api/ai/providers/anthropic/check")
                 assertEquals(
-                    "Anthropic did not answer the check: no ANTHROPIC_API_KEY in the environment.",
+                    "Anthropic did not answer the check: no key is set (on the AI providers page, or as ANTHROPIC_API_KEY in chiro's environment).",
                     builtIn.str("message"),
                 )
                 assertEquals(HttpStatusCode.NotFound, owner.post("/api/ai/providers/nobody/check").status)

@@ -36,22 +36,28 @@ fun interface Notifier {
     ) = Unit
 
     companion object {
+        /** The ntfy topic's access token: in the environment, or set in the web app. */
+        const val TOKEN = "CHIRO_NTFY_TOKEN"
+
         /**
          * ntfy (https://ntfy.sh, or your own server) when `CHIRO_NTFY_URL` names a topic URL (or the `ntfy` companion
-         * runs), with `CHIRO_NTFY_TOKEN` (or `_FILE`) as its access token if
-         * the topic needs one; null otherwise. A token that cannot be read means no pushes, said in [log].
+         * runs), with `CHIRO_NTFY_TOKEN` as its access token if the topic needs one; null otherwise. The
+         * token comes from [secrets], read again for every push, so one set in the web app counts at once;
+         * by default from [env] alone. A token variable that cannot be read means no pushes, said in [log].
          */
         fun fromEnvironment(
             env: Map<String, String> = System.getenv(),
             log: (String) -> Unit = {},
+            secrets: (() -> Environment)? = null,
         ): Notifier? {
             val e = Environment.of(env)
             val url = e["CHIRO_NTFY_URL"] ?: return null
-            e.problems["CHIRO_NTFY_TOKEN"]?.let {
+            val tokens = secrets ?: { e }
+            tokens().problems[TOKEN]?.let {
                 log("Pushes: off: $it")
                 return null
             }
-            return NtfyNotifier(url, e["CHIRO_NTFY_TOKEN"], log)
+            return NtfyNotifier(url, { tokens()[TOKEN] }, log)
         }
     }
 }
@@ -63,9 +69,12 @@ fun interface Notifier {
  */
 class NtfyNotifier(
     private val topicUrl: String,
-    private val token: String? = null,
+    /** The topic's access token, asked for every push; null for a topic that needs none. */
+    private val tokenOf: () -> String? = { null },
     private val log: (String) -> Unit = {},
 ) : Notifier {
+    constructor(topicUrl: String, token: String?, log: (String) -> Unit = {}) : this(topicUrl, { token }, log)
+
     private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
 
     override fun approvalWaiting(
@@ -95,7 +104,7 @@ class NtfyNotifier(
                         "${ascii(request.clientName)} $why. Tap to see exactly what it would get.",
                     ),
                 )
-        token?.let { builder.header("Authorization", "Bearer $it") }
+        tokenOf()?.let { builder.header("Authorization", "Bearer $it") }
         try {
             val status = http.send(builder.build(), HttpResponse.BodyHandlers.discarding()).statusCode()
             if (status !in
@@ -124,7 +133,7 @@ class NtfyNotifier(
                         "${ascii(clientName)} proposes ${plan.ops.size} change(s). Review: chiro plans",
                     ),
                 )
-        token?.let { builder.header("Authorization", "Bearer $it") }
+        tokenOf()?.let { builder.header("Authorization", "Bearer $it") }
         try {
             http.send(builder.build(), HttpResponse.BodyHandlers.discarding())
         } catch (e: Exception) {
@@ -141,7 +150,7 @@ class NtfyNotifier(
                 .header("Title", "chiro: test push")
                 .header("Tags", "white_check_mark")
                 .POST(HttpRequest.BodyPublishers.ofString("Pushes from ${ascii(instance)} reach you."))
-        token?.let { builder.header("Authorization", "Bearer $it") }
+        tokenOf()?.let { builder.header("Authorization", "Bearer $it") }
         return try {
             val status = http.send(builder.build(), HttpResponse.BodyHandlers.discarding()).statusCode()
             if (status !in 200..299) log("ntfy answered HTTP $status")
@@ -166,7 +175,7 @@ class NtfyNotifier(
                 .header("Priority", if (urgent) "high" else "default")
                 .header("Tags", if (urgent) "warning" else "information_source")
                 .POST(HttpRequest.BodyPublishers.ofString(message))
-        token?.let { builder.header("Authorization", "Bearer $it") }
+        tokenOf()?.let { builder.header("Authorization", "Bearer $it") }
         try {
             val status = http.send(builder.build(), HttpResponse.BodyHandlers.discarding()).statusCode()
             if (status !in 200..299) log("ntfy answered HTTP $status")

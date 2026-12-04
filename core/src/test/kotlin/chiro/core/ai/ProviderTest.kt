@@ -149,7 +149,10 @@ class ProviderTest {
 
         // A local server asks for no key; Anthropic's API does.
         assertNull(providers.unusable(openai(id = "ollama", url = "http://ollama:11434/v1")))
-        assertEquals("no ANTHROPIC_API_KEY in the environment", providers.unusable(Provider.BUILT_IN))
+        assertEquals(
+            "no key is set (on the AI providers page, or as ANTHROPIC_API_KEY in chiro's environment)",
+            providers.unusable(Provider.BUILT_IN),
+        )
         val withToken = Providers(env = { Environment.of(mapOf("ANTHROPIC_AUTH_TOKEN" to "t")) })
         assertEquals("ANTHROPIC_AUTH_TOKEN", withToken.key(Provider.BUILT_IN).via)
         assertNull(withToken.unusable(Provider.BUILT_IN))

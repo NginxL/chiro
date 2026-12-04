@@ -417,6 +417,7 @@ fun chiro() =
         TrashCommand(),
         clientsCommand(),
         knownSecretsCommand(),
+        Keygen(),
         approvalsCommand(),
         passkeysCommand(),
         EvalRedactionCommand(),

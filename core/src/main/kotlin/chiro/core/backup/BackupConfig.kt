@@ -10,10 +10,10 @@ import java.time.format.DateTimeParseException
 
 /**
  * How chiro backs the vault up to one target: one restic
- * repository, set on the Backups page. Secrets only from the environment, as `NAME` or `NAME_FILE`:
- * the repositories' password (`CHIRO_BACKUP_PASSWORD`; none for now, restic's
- * `--insecure-no-password`) and the target's credentials under restic's own names. chiro hands them
- * to restic in its environment and never shows them: [Secret] prints `***`.
+ * repository, set on the Backups page. Its secrets come from the environment (`NAME` or
+ * `NAME_FILE`), or else from the web app: the repositories' password (`CHIRO_BACKUP_PASSWORD`; none:
+ * restic's `--insecure-no-password`) and the target's credentials under restic's own names. chiro
+ * hands them to restic in its environment and never shows them: [Secret] prints `***`.
  */
 data class BackupConfig(
     /** restic's repository: a folder, or `rest:…`, `s3:…`, `rclone:<remote>:…` without credentials. */
@@ -143,6 +143,12 @@ data class BackupConfig(
             env: Map<String, String> = System.getenv(),
         ): List<SecretRead> = secrets(vault, Environment.of(env), VARIABLES)
 
+        /** The password and the credentials as [env] gives them, the web app's values read in. */
+        fun secrets(
+            vault: Path,
+            env: Environment,
+        ): List<SecretRead> = secrets(vault, env, VARIABLES)
+
         /**
          * [Environment] reads `NAME` and `NAME_FILE`; a backup's secret must not come from a file in
          * the vault besides, where every backup and mirror would carry it.
@@ -160,9 +166,9 @@ data class BackupConfig(
                             "${name}_FILE lies inside the vault, so every backup and mirror would carry it"
                         }
                 if (problem != null) {
-                    SecretRead(name, problem = problem)
+                    SecretRead(name, problem = problem, state = env.state(name).copy(problem = problem))
                 } else {
-                    SecretRead(name, env[name]?.let(::Secret), env.via(name))
+                    SecretRead(name, env[name]?.let(::Secret), env.via(name), state = env.state(name))
                 }
             }
         }
@@ -178,15 +184,23 @@ data class BackupConfig(
             schedule: BackupSchedule,
             vault: Path,
             env: Map<String, String> = System.getenv(),
+        ): BackupConfig = of(target, schedule, vault, Environment.of(env))
+
+        /** As above, with [e] the environment as chiro reads it, the web app's values read in. */
+        fun of(
+            target: BackupTarget,
+            schedule: BackupSchedule,
+            vault: Path,
+            e: Environment,
         ): BackupConfig {
+            val env = e.asMap
             val t = target.normalized()
             val problems = (t.problems() + schedule.problems()).toMutableList()
-            val e = Environment.of(env)
             val secrets = secrets(vault, e, listOf(PASSWORD) + t.kind.variables)
             problems += secrets.mapNotNull { it.problem }
             val missing = secrets.filter { it.name != PASSWORD && it.secret == null && it.problem == null }
             if (missing.isNotEmpty()) problems += missingSentence(missing.map { it.name })
-            // An rclone target's remote is defined in the environment, by its own variables.
+            // An rclone target's remote is defined by its own variables, in the environment or the web app.
             val remote = Rclone.remotes(env).firstOrNull { t.kind == TargetKind.RCLONE && it.name == t.remote }
             // A known option that is no secret (pCloud's host) may show in what rclone says.
             val open = remote?.let { Rclone.open(it.name, it.type) }.orEmpty()
@@ -194,8 +208,7 @@ data class BackupConfig(
                 when {
                     remote == null -> problems += undefinedRemote(t.remote)
                     remote.missing.isNotEmpty() ->
-                        problems +=
-                            "set ${remote.missing.joinToString(" and ")} in chiro's environment and restart chiro"
+                        problems += missingSentence(remote.missing)
                     else -> problems += remote.problems.values
                 }
             }
@@ -238,14 +251,14 @@ data class BackupConfig(
             return config.copy(problem = problems.distinct().joinToString("; ").ifEmpty { null })
         }
 
-        /** What to do about an rclone remote the environment does not define. */
+        /** What to do about an rclone remote that nothing defines. */
         fun undefinedRemote(name: String): String =
-            "define the rclone remote $name in chiro's environment, ${Rclone.typeVariable(name)} and its options " +
-                "as ${Rclone.prefix(name)}<OPTION>, and restart chiro"
+            "define the rclone remote $name on the Backups page (or in chiro's environment, as " +
+                "${Rclone.typeVariable(name)} and its options as ${Rclone.prefix(name)}<OPTION>)"
 
-        /** What to do about variables a target needs and the environment lacks. */
+        /** What to do about secrets a target needs and nothing sets. */
         fun missingSentence(names: List<String>): String =
-            "set ${names.joinToString(" and ")} in chiro's environment (or as …_FILE) and restart chiro"
+            "set ${names.joinToString(" and ")} on the Backups page (or in chiro's environment)"
 
         /** restic's cache: `RESTIC_CACHE_DIR`, else `restic-cache/` in the data folder, else restic's own. */
         private fun cacheDir(env: Environment): Path? =
@@ -296,8 +309,8 @@ data class BackupConfig(
         val root = vault.toAbsolutePath().normalize()
         if (USERINFO.containsMatchIn(repository)) {
             problems +=
-                "the address holds an account; set it in chiro's environment as RESTIC_REST_USERNAME and " +
-                "RESTIC_REST_PASSWORD (or …_FILE), and give the address without it"
+                "the address holds an account; set it on the Backups page as RESTIC_REST_USERNAME and " +
+                "RESTIC_REST_PASSWORD, and give the address without it"
         }
         localPath(repository)?.let { local ->
             when {
@@ -324,5 +337,5 @@ data class BackupConfig(
 /** A restic backend prefix (`sftp:`, `rest:`, `s3:` …), as opposed to a plain path. */
 private val BACKEND = Regex("^(sftp|rest|s3|b2|azure|gs|swift|rclone):")
 
-/** An account in a URL's authority (`://user@`, `://user:password@`): it belongs in the environment. */
+/** An account in a URL's authority (`://user@`, `://user:password@`): it belongs with the secrets. */
 private val USERINFO = Regex("://[^/\\s]*@")

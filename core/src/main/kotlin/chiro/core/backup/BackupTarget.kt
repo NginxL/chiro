@@ -172,7 +172,8 @@ data class BackupTarget(
         const val AMAZON_S3 = "s3.amazonaws.com"
 
         private const val ACCOUNT_IN_ADDRESS =
-            "the address holds an account; set it in chiro's environment, and give the address without it"
+            "the address holds an account; set it with the target's account on the Backups page, and give the " +
+                "address without it"
 
         /**
          * The target an older single address becomes: a folder, or `rest:` and `s3:`
@@ -231,7 +232,7 @@ data class BackupTarget(
 /** A `scheme:` in front of a path: not a folder. */
 private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]+:")
 
-/** An account in a URL's authority (`://user@`, `://user:password@`): it belongs in the environment. */
+/** An account in a URL's authority (`://user@`, `://user:password@`): it belongs with the secrets. */
 private val USERINFO = Regex("://[^/\\s]*@")
 
 private val BUCKET_S3 = Regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")

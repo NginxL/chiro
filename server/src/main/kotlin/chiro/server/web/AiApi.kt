@@ -28,10 +28,12 @@ data class ProviderView(
     val trust: String,
     /** The provider chiro has without any setting; it cannot be changed or removed. */
     val builtIn: Boolean,
-    /** The variables its key may come from (each also as `NAME_FILE`). */
+    /** The names its key may have (each also as `NAME_FILE` in the environment); the web app sets the first. */
     val keyVariables: List<String>,
-    /** `NAME` or `NAME_FILE` of the variable that set the key; null while none does. */
+    /** `NAME` or `NAME_FILE` of the variable that set the key; null while none does, or the web app did. */
     val keyFrom: String? = null,
+    /** Where its key comes from, never the key: the environment, the web app, or nowhere yet. */
+    val key: KeyView,
     /** Whether calls need a key: an OpenAI-compatible address may be a local server that asks for none. */
     val needsKey: Boolean,
     /** Why it has no key to be called with, as a sentence; null when it has one or needs none. */
@@ -160,7 +162,15 @@ internal fun Route.aiRoutes(context: OwnerContext) {
         }
         val verb = if (chats.size == 1) "is" else "are"
         val followed = if (moves) " $names $verb ${provider.trusted.wire} now." else ""
-        call.respond(Done(message = "Saved ${provider.name}.$followed"))
+        // A key set in the web app goes to the address it was set for: a session that points the
+        // provider elsewhere does not take the key along.
+        val cleared =
+            if (provider.address != before.address && forgetKey(context, provider)) {
+                " Its key was set here for the old address and is cleared: set it again for the new one."
+            } else {
+                ""
+            }
+        call.respond(Done(message = "Saved ${provider.name}.$followed$cleared"))
     }
     // A monthly budget in tokens, and prices for the estimate: for every provider, Anthropic's own
     // API too, which takes nothing else. Its setting is an entry with its id that holds only these.
@@ -215,7 +225,8 @@ internal fun Route.aiRoutes(context: OwnerContext) {
             )
         }
         store.save(store.get().let { s -> s.copy(providers = s.providers.filterNot { it.id == provider.id }) })
-        call.respond(Done(message = "Removed ${provider.name}."))
+        val cleared = if (forgetKey(context, provider)) " Its key in the web app is cleared too." else ""
+        call.respond(Done(message = "Removed ${provider.name}.$cleared"))
     }
     // Asks the provider for its list of models: its address answers and its key is taken, and no
     // document text is sent.
@@ -283,7 +294,7 @@ private fun cleaned(
     return provider
 }
 
-/** Which variable to set for a provider that was just added, when it has no key yet. */
+/** What to do for a provider that was just added, when it has no key yet. */
 private fun keyHint(
     context: OwnerContext,
     provider: Provider,
@@ -291,8 +302,18 @@ private fun keyHint(
     if (context.providers.key(provider).set) {
         ""
     } else {
-        " If it needs a key, set ${provider.keyVariables.first()} in chiro's environment and restart chiro."
+        " If it needs a key, set it on this page (or as ${provider.keyVariables.first()} in chiro's environment)."
     }
+
+/** Clears [provider]'s key in the web app, with an audit record and a push; false when it had none there. */
+private fun forgetKey(
+    context: OwnerContext,
+    provider: Provider,
+): Boolean {
+    val name = provider.keyVariables.first()
+    if (name !in context.secretResolver.stored()) return false
+    return runCatching { changeSecret(context, name, null) != null }.getOrDefault(false)
+}
 
 /** The names of the clients in `clients.yaml` that use each provider: the classifier and the chats. */
 private fun usedBy(context: OwnerContext): Map<String, List<String>> {
@@ -322,6 +343,7 @@ private fun view(
         builtIn = provider.builtIn,
         keyVariables = provider.keyVariables,
         keyFrom = key.via,
+        key = KeyView.of(key.state),
         needsKey = provider.needsKey,
         unusable = context.providers.keyless(provider)?.let(::sentence),
         warnings =

@@ -15,6 +15,9 @@ import chiro.core.chat.Conversations
 import chiro.core.classify.ClassifierSource
 import chiro.core.config.DataDir
 import chiro.core.config.Environment
+import chiro.core.config.SecretResolver
+import chiro.core.config.SecretStore
+import chiro.core.config.StoreStatus
 import chiro.core.gateway.ClientInbox
 import chiro.core.gateway.Gateway
 import chiro.core.init.NotAVault
@@ -174,8 +177,8 @@ fun Application.chiroModule(
     data: java.nio.file.Path? = DataDir.locate(),
     /** Where the Backups page keeps its settings: `settings.json` in the data folder, unless given. */
     backupSettings: java.nio.file.Path? = null,
-    /** The environment backups read their secrets and paths from; tests give their own. */
-    backupEnv: Map<String, String> = System.getenv(),
+    /** The environment backups read their secrets and paths from, before the web app's; tests give their own. */
+    backupEnv: Map<String, String>? = null,
     /** Where mirrors live: `CHIRO_MIRRORS`, or `/data/mirrors`; null: none. */
     mirrorsRoot: java.nio.file.Path? = Mirrors.locate(),
     ocrTools: OcrTools? = OcrTools.fromEnvironment(),
@@ -299,13 +302,22 @@ fun Application.chiroModule(
         }
     }
 
+    // The one place a secret is looked up by name: the environment first, then the keys and
+    // passwords set in the web app, in the data folder's secrets.age under the master key.
+    val secretResolver = SecretResolver(environment, data?.let { SecretStore(it.resolve(DataDir.STORED_SECRETS)) })
+    if (vault != null) {
+        secretResolver.status().takeIf { it.state == StoreStatus.LOCKED }?.let {
+            LoggerFactory.getLogger("chiro.setup").warn("Keys and passwords: {}", it.message)
+        }
+    }
+
     // The AI providers chiro calls itself: Anthropic's API, and the ones set on the AI providers page.
     val aiSettings = vault?.let { v -> AiSettingsStore(backupSettings ?: AiSettingsStore.locate(v.vault, data)) }
     // What their calls use is counted per month, beside the settings: a provider's budget is held against it.
     val providers =
         Providers(
             settings = { aiSettings?.get() ?: AiSettings() },
-            env = { environment },
+            env = { secretResolver.environment() },
             usage = aiSettings?.let { AiUsage.beside(it.file) },
         )
 
@@ -313,7 +325,11 @@ fun Application.chiroModule(
     val cloud = AtomicReference<ClassifierSource?>()
 
     val publicUrl = System.getenv("CHIRO_PUBLIC_URL")?.trim()?.ifEmpty { null }
-    val notifier = Notifier.fromEnvironment(log = { LoggerFactory.getLogger("chiro.approvals").warn(it) })
+    val notifier =
+        Notifier.fromEnvironment(
+            log = { LoggerFactory.getLogger("chiro.approvals").warn(it) },
+            secrets = { secretResolver.environment() },
+        )
     // Where passkeys work, and whether approval requests reach the owner's phone.
     if (vault != null) {
         val log = LoggerFactory.getLogger("chiro.setup")
@@ -338,7 +354,9 @@ fun Application.chiroModule(
                 v,
                 BackupSettingsStore(backupSettings ?: BackupSettingsStore.locate(v.vault, data)),
                 notifier,
-                env = backupEnv,
+                env = {
+                    (backupEnv?.let { Environment.of(it) } ?: environment).withStored(secretResolver.stored())
+                },
                 log = { log.info(it) },
                 warn = { log.warn(it) },
             )
@@ -589,6 +607,7 @@ fun Application.chiroModule(
                     providers = providers,
                     aiSettings = aiSettings,
                     chat = chat,
+                    secretResolver = secretResolver,
                 ),
             )
         } else {

@@ -524,7 +524,10 @@ class CloudClassifierTest {
         clients.writeText(clients.readText().replace("active: false", "active: true"))
         service.sync()
         assertNull(source.current())
-        assertTrue("no ANTHROPIC_API_KEY in the environment" in said.single(), said.toString())
+        assertTrue(
+            "no key is set (on the AI providers page, or as ANTHROPIC_API_KEY in chiro's environment)" in said.single(),
+            said.toString(),
+        )
         env["ANTHROPIC_API_KEY"] = "test"
         val classifier = assertNotNull(source.current())
         assertTrue(source.current() === classifier)
