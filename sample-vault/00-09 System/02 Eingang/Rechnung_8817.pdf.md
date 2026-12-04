@@ -8,7 +8,9 @@ date: 2026-11-27
 date_source: received
 type: unknown
 added: 2026-11-27T22:41:09+01:00
-source: upload
+source: mail:post
+mail_from: zoll@paketdienst-express.example
+mail_subject: "Ihre Sendung wartet: Zollgebühren fällig"
 pages: 1
 lang: [de]
 flags: [javascript]

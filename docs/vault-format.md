@@ -76,8 +76,12 @@ Your own notes. chiro never edits this section.
   `_tags` (the tags it added), whether chiro took it or not; where it took the rules' place, the
   rules' value is in `suggested_rules_type`, `_title` or `_correspondent`. Filing clears them all.
 - `source` says how a document came in: `upload`, `import`, `scanner`, `cli`, `external` (put
-  into the vault outside chiro), `mirror:<name>` from a mirror's inbox, or `client:<id>` from an
-  AI client, for a document it added to the inbox or a note it proposed.
+  into the vault outside chiro), `mirror:<name>` from a mirror's inbox, `mail:<id>` from a mail
+  account, or `client:<id>` from an AI client, for a document it added to the inbox or a note it
+  proposed.
+- A document from a mail account also has `mail_from`, the one address the mail said it was from,
+  and `mail_subject`, its subject. Both are what the mail claimed, not what chiro verified, and
+  they are for your review: no AI client is shown them.
 - `flags` (`hidden_text`, `javascript`, `injection_suspect`) are set by chiro's checks of what a
   PDF hides from a reader; only you take one out.
 

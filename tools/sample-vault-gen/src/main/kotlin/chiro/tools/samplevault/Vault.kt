@@ -159,6 +159,8 @@ class VaultWriter(
                 "added" to added.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
                 "filed" to doc.filed?.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
                 "source" to doc.source,
+                "mail_from" to doc.mailFrom,
+                "mail_subject" to doc.mailSubject?.let { Yaml.str(it) },
                 "pages" to if (isPdf && bytes != null) Pdf.pageCount(bytes).toString() else null,
                 "lang" to Yaml.list(listOf(doc.lang)),
                 // An image whose text is in its notes file, as chiro's OCR leaves it.

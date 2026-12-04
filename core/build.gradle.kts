@@ -22,7 +22,11 @@ dependencies {
     implementation(libs.jagged.framework)
     // chiro doctor: frontmatter and system files against the vault format's JSON schemas.
     implementation(libs.json.schema.validator)
+    // Mail intake: IMAP and MIME.
+    implementation(libs.angus.mail)
     testImplementation(kotlin("test"))
+    // An IMAP server in the test's own process, for the mail intake.
+    testImplementation(libs.greenmail)
 }
 
 testing {

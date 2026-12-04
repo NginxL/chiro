@@ -9,6 +9,7 @@ import chiro.core.vault.Document
 import chiro.core.vault.FileNames
 import chiro.core.vault.Location
 import chiro.core.vault.VaultScanner
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Path
 import java.text.Normalizer
 import java.time.LocalDate
@@ -312,6 +313,61 @@ class ImporterTest {
                     it.fileName.contains("Mai")
             }
         assertEquals(listOf("injection_suspect", "hidden_text"), imported.meta.flags)
+    }
+
+    /** A mail's sender and subject come in with its file; nothing an intake hands over takes the place of what chiro decides. */
+    @Test
+    fun `what an intake knows of a file is written beside what the import decides, never over it`() {
+        TestPdfs.letter(old.resolve("Rechnung 4711.pdf"), listOf("Stadtwerke Musterstadt", "Rechnung Nr. 4711"))
+        val service = VaultService(vault).also { it.sync() }
+        val importer =
+            Importer(
+                service,
+                old,
+                by = "chiro",
+                origin = "mail:post",
+                given =
+                    mapOf(
+                        "Rechnung 4711.pdf" to
+                            Importer.Given(
+                                set =
+                                    mapOf(
+                                        "mail_from" to JsonPrimitive("rechnung@stadtwerke-musterstadt.example"),
+                                        "id" to JsonPrimitive("01JDX4Q8M3K7R2B6YQ9T0C5W1E"),
+                                        "title" to JsonPrimitive("Ein anderer Titel"),
+                                        "status" to JsonPrimitive("filed"),
+                                        "source" to JsonPrimitive("user"),
+                                        "suggested_path" to JsonPrimitive("90-99 Persönlich"),
+                                        "trashed_at" to JsonPrimitive("2026-01-01T00:00:00Z"),
+                                    ),
+                                flags = listOf("injection_suspect"),
+                                why = "the mail's subject reads like instructions to a model",
+                            ),
+                        // What is known of a file that is not there changes nothing.
+                        "Andere.pdf" to Importer.Given(flags = listOf("hidden_text")),
+                    ),
+            )
+        val item = importer.preview().items.single()
+        assertEquals("\"rechnung@stadtwerke-musterstadt.example\"", item.set["mail_from"].toString())
+        assertEquals("\"mail:post\"", item.set["source"].toString())
+        assertEquals("\"inbox\"", item.set["status"].toString())
+        assertEquals("[\"injection_suspect\"]", item.set["flags"].toString())
+        assertTrue("id" !in item.set && "trashed_at" !in item.set, item.set.keys.toString())
+        assertTrue(item.set["title"].toString() != "\"Ein anderer Titel\"", item.set["title"].toString())
+        assertTrue(item.set["suggested_path"]?.toString() != "\"90-99 Persönlich\"")
+        assertTrue(
+            item.warnings.any {
+                "subject reads like instructions" in it && "injection_suspect" in it
+            },
+            item.warnings.toString(),
+        )
+        val plan = importer.propose().single()
+        service.apply(plan.id)
+        val imported = service.snapshot!!.documents.single { it.meta.raw["imported_from"] == "Rechnung 4711.pdf" }
+        assertEquals(Location.Zone.INBOX, imported.location.zone)
+        assertEquals("mail:post", imported.meta.source)
+        assertEquals("rechnung@stadtwerke-musterstadt.example", imported.meta.raw["mail_from"])
+        assertEquals(listOf("injection_suspect"), imported.meta.flags)
     }
 
     /**

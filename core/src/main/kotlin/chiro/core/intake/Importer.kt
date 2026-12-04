@@ -244,9 +244,25 @@ class Importer(
     private val ocr: ((Path, OcrCheck.Need) -> OcrResult?)? = null,
     /** Who imports, in plans and the journal: you, or chiro itself for a mirror's inbox. */
     private val by: String = "user",
-    /** The notes files' `source`, when it is not `import`: `mirror:<name>`. */
+    /** The notes files' `source`, when it is not `import`: `mirror:<name>`, `mail:<id>`. */
     private val origin: String? = null,
+    /**
+     * What the caller knows of a source file beyond its bytes, by its path relative to the source:
+     * a mail's sender and subject for the file it brought, and the flags the caller's own checks
+     * of them call for.
+     */
+    private val given: Map<String, Given> = emptyMap(),
 ) {
+    /** What an intake knows of a file it hands over, beside the file itself. */
+    data class Given(
+        /** Notes-file keys the document starts with, such as `mail_from`. Never a key chiro keeps or the import sets itself. */
+        val set: Map<String, JsonElement> = emptyMap(),
+        /** Flags the caller's checks call for, added to the file's own. */
+        val flags: List<String> = emptyList(),
+        /** What the caller found, for the plan's reviewer: "the mail's subject reads like instructions to a model". */
+        val why: String? = null,
+    )
+
     fun preview(): ImportPreview {
         val scan = scan()
         val suggester = suggester(scan)
@@ -326,6 +342,11 @@ class Importer(
             candidate.flagged?.let {
                 warnings += "$relative: ${it.describe()}; flags ${it.flags.joinToString()}"
             }
+            val known = given[relative]
+            known?.flags?.takeIf { it.isNotEmpty() }?.let {
+                warnings += "$relative: ${known.why ?: "its intake's check"}; flags ${it.joinToString()}"
+            }
+            val flags = Flags.union(candidate.flagged?.flags.orEmpty(), known?.flags.orEmpty())
 
             val set =
                 buildMap<String, JsonElement> {
@@ -341,7 +362,9 @@ class Importer(
                     }
                     put("imported_from", JsonPrimitive(relative))
                     origin?.let { put("source", JsonPrimitive(it)) }
-                    candidate.flagged?.let { putAll(Flags.metadata(it.flags)) }
+                    // Beside what the import decided, never in its place.
+                    known?.set?.forEach { (key, value) -> if (!keptByChiro(key) && !containsKey(key)) put(key, value) }
+                    putAll(Flags.metadata(flags))
                     if (Location.of(target).zone == Location.Zone.INBOX) {
                         put("status", JsonPrimitive("inbox"))
                         putAll(Inbox.toMetadata(suggestion))

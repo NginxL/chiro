@@ -90,6 +90,9 @@ data class Doc(
     val tier: String? = null,
     val hold: Boolean = false,
     val source: String = "scanner",
+    /** For a document from a mail account (`source = "mail:<id>"`): who the mail said it was from, and its subject. */
+    val mailFrom: String? = null,
+    val mailSubject: String? = null,
     val note: String? = null,
     val place: Place = Place.FILED,
     val fileName: String? = null,
