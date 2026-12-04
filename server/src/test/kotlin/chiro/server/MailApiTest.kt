@@ -26,7 +26,10 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
+import kotlin.io.path.writeBytes
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -158,14 +161,15 @@ class MailApiTest {
             assertEquals(server.imaps.port, fresh["portInUse"]!!.jsonPrimitive.int)
             assertEquals("CHIRO_MAIL_POSTFACH_PASSWORD", fresh["password"]!!.str("name"))
             assertNull(fresh["password"]!!.str("source"))
-            // The Secrets page names it too, before it is set.
-            val names =
+
+            // The Server page lists the keys that are set: this one is not yet.
+            suspend fun keys() =
                 owner
                     .json("/api/keys")
                     .obj["secrets"]!!
                     .jsonArray
                     .map { it.str("name") }
-            assertContains(names, "CHIRO_MAIL_POSTFACH_PASSWORD")
+            assertFalse("CHIRO_MAIL_POSTFACH_PASSWORD" in keys())
 
             // Without a password: a test says so, and so does a look.
             val none = owner.postJson("/api/mail/accounts/postfach/test")
@@ -182,6 +186,7 @@ class MailApiTest {
 
             owner.postJson("/api/keys/CHIRO_MAIL_POSTFACH_PASSWORD", """{"value":"$PASSWORD"}""")
             assertEquals("app", owner.accounts().getValue(ACCOUNT)["password"]!!.str("source"))
+            assertContains(keys(), "CHIRO_MAIL_POSTFACH_PASSWORD")
             val test = owner.postJson("/api/mail/accounts/postfach/test")
             assertEquals("true", test.str("ok"), test.toString())
             assertContains(test.obj["folders"]!!.jsonArray.map { it.jsonPrimitive.content }, "INBOX")
@@ -327,6 +332,57 @@ class MailApiTest {
                 listOf("account_added", "account_changed", "account_changed", "account_removed"),
                 changes.map { Regex("\"decision\":\"([a-z_]+)\"").find(it)!!.groupValues[1] },
             )
+        }
+
+    /**
+     * A password the web app holds under an account's id was set for one login at one server. A
+     * new account under that id, or the account pointed at another server, must never sign in with
+     * it: whoever holds a signed-in browser could have it sent to a server of their own.
+     */
+    @Test
+    fun `a password in the web app never reaches an account it was not set for`() =
+        testApplication {
+            chiro()
+            startApplication()
+            val owner = signedIn(vault, data)
+            // Left behind by an account that is gone, or set before any account had the id.
+            owner.postJson("/api/keys/CHIRO_MAIL_POSTFACH_PASSWORD", """{"value":"$PASSWORD"}""")
+            val added = owner.postJson("/api/mail/accounts", account())
+            assertEquals(
+                "Added Post. Set its password next: chiro reads no mail from it until then.",
+                added.str("message"),
+            )
+            assertNull(owner.accounts().getValue(ACCOUNT)["password"]!!.str("source"))
+            val test = owner.postJson("/api/mail/accounts/postfach/test")
+            assertContains(test.str("message")!!, "has no password yet")
+
+            // The store cannot be read: chiro cannot clear what it may hold, so the account stays where it is.
+            owner.postJson("/api/keys/CHIRO_MAIL_POSTFACH_PASSWORD", """{"value":"$PASSWORD"}""")
+            val store = data.resolve("secrets.age")
+            val sealed = store.readBytes()
+            store.writeText("not what chiro wrote")
+            val elsewhere = account().replace("\"host\":\"localhost\"", "\"host\":\"imap.anders.example\"")
+            val refused = owner.post("/api/mail/accounts/postfach", elsewhere)
+            assertEquals(HttpStatusCode.Conflict, refused.status)
+            assertContains(refused.bodyAsText(), "Post was not changed")
+            assertFalse("imap.anders.example" in data.resolve("settings.json").readText())
+            val second = owner.post("/api/mail/accounts", account(id = "zweites"))
+            assertEquals(HttpStatusCode.Conflict, second.status)
+            assertContains(second.bodyAsText(), "Post was not added")
+            assertFalse("zweites" in data.resolve("settings.json").readText())
+            // A change that moves nothing needs no clearing.
+            assertEquals(
+                "Saved Briefe.",
+                owner.postJson("/api/mail/accounts/postfach", account(name = "Briefe")).str("message"),
+            )
+
+            // Readable again: the move clears the password first, then saves.
+            store.writeBytes(sealed)
+            val moved = owner.postJson("/api/mail/accounts/postfach", elsewhere)
+            assertContains(moved.str("message")!!, "is cleared")
+            assertTrue("imap.anders.example" in data.resolve("settings.json").readText())
+            assertNull(owner.accounts().getValue(ACCOUNT)["password"]!!.str("source"))
+            assertFalse(PASSWORD in written())
         }
 
     @Test
