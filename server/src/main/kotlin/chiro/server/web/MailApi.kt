@@ -127,6 +127,10 @@ data class MailTestView(
     val folders: List<String> = emptyList(),
     /** The name the provider signs its checks of senders with, as the newest mails have it. */
     val authserv: String? = null,
+    /** How many of the [sampled] newest mails have that name, and what others among them have instead. */
+    val authservIn: Int = 0,
+    val sampled: Int = 0,
+    val authservOthers: List<String> = emptyList(),
 )
 
 /**
@@ -259,7 +263,15 @@ internal fun Route.mailRoutes(context: OwnerContext) {
                             )
                         }
                     }
-                MailTestView(missing.isEmpty(), said, found.folders, found.authserv)
+                MailTestView(
+                    missing.isEmpty(),
+                    said,
+                    found.folders,
+                    found.authserv,
+                    found.authservIn,
+                    found.sampled,
+                    found.authservOthers,
+                )
             } catch (e: MailFailure) {
                 // Its words are chiro's own, with the password blanked.
                 MailTestView(false, sentence(e.message ?: "The test failed."))

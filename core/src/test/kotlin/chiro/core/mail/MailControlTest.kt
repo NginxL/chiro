@@ -29,6 +29,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -903,8 +904,24 @@ class MailControlTest {
         erika.deliver(invoice(2))
         erika.deliver(checked(invoice(3), "mx4.postfach.example; dmarc=none"))
         erika.deliver(checked(invoice(4), "mx7.postfach.example; dmarc=none"))
-        assertEquals("mx4.postfach.example", control().test(account(), PASSWORD).authserv)
+        val test = control().test(account(), PASSWORD)
+        assertEquals("mx4.postfach.example", test.authserv)
+        // And how sure that is: a few mails written for it would otherwise decide the name unseen.
+        assertEquals(2, test.authservIn)
+        assertEquals(4, test.sampled)
+        assertEquals(listOf("mx7.postfach.example"), test.authservOthers)
         assertTrue(mailbox().messages.none { it.isSet(Flag.SEEN) }, "reading the headers marks nothing")
+    }
+
+    /** A test logs in at whatever server it is given, and holds a connection while it does. */
+    @Test
+    fun `a connection is tested a few times a minute at most`() {
+        val control = control()
+        repeat(MailControl.TESTS_A_MINUTE) { control.test(account(), PASSWORD) }
+        val failure = assertFailsWith<MailFailure> { control.test(account(), PASSWORD) }
+        assertEquals("chiro tests a connection 6 times a minute at most. Try again in a moment.", failure.message)
+        clock.now = clock.now.plusSeconds(61)
+        assertTrue("INBOX" in control.test(account(), PASSWORD).folders)
     }
 
     private class MutableClock(

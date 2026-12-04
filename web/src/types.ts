@@ -567,7 +567,16 @@ export type MailPageView = {
   maxMegabytes: number
 }
 
-export type MailTestView = { ok: boolean; message: string; folders: string[]; authserv?: string | null }
+export type MailTestView = {
+  ok: boolean
+  message: string
+  folders: string[]
+  authserv?: string | null
+  /** How many of the `sampled` newest mails name `authserv`, and what others among them name instead. */
+  authservIn?: number
+  sampled?: number
+  authservOthers?: string[]
+}
 
 /** A chat of `clients.yaml` as the Chat page offers it. */
 export type ChatClientView = {

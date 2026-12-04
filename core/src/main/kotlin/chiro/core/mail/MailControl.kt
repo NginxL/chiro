@@ -40,6 +40,15 @@ data class MailTest(
      * when they name none.
      */
     val authserv: String? = null,
+    /** How many of the [sampled] mails name [authserv], and how many mails the proposal was read from. */
+    val authservIn: Int = 0,
+    val sampled: Int = 0,
+    /**
+     * What other mails among them name in the same place, the most frequent first. A mail can
+     * bring such a header of its own making, and a few of them sent on purpose would otherwise
+     * decide the proposal unseen.
+     */
+    val authservOthers: List<String> = emptyList(),
 )
 
 /**
@@ -248,34 +257,65 @@ class MailControl(
     fun test(
         account: MailAccount,
         secret: String,
-    ): MailTest =
-        connect(account, secret).use { session ->
+    ): MailTest {
+        // A test logs in at a server the caller names, as often as it is asked: so not as often as that.
+        synchronized(tests) {
+            val now = clock.instant()
+            while (tests.isNotEmpty() && Duration.between(tests.first(), now) >= Duration.ofMinutes(1)) {
+                tests.removeFirst()
+            }
+            if (tests.size >= TESTS_A_MINUTE) {
+                throw MailFailure(
+                    "chiro tests a connection $TESTS_A_MINUTE times a minute at most. Try again in a moment.",
+                )
+            }
+            tests.addLast(now)
+        }
+        return connect(account, secret).use { session ->
             // Someone waits for the answer: the whole test has an end, however the server spreads its answers.
             session.endWithin(TEST, "the test of the connection")
             // The folders are the test; the provider's name is a proposal, and a folder without mail has none.
             val folders = session.folders()
-            MailTest(folders, session.canMove, runCatching { provider(account, session) }.getOrNull())
+            val names = runCatching { providers(account, session) }.getOrDefault(emptyList())
+            val counted =
+                names
+                    .filterNotNull()
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+            MailTest(
+                folders,
+                session.canMove,
+                authserv = counted.firstOrNull()?.key,
+                authservIn = counted.firstOrNull()?.value ?: 0,
+                sampled = names.size,
+                authservOthers = counted.drop(1).map { it.key }.take(OTHER_NAMES),
+            )
         }
+    }
 
-    /** The name most of the newest mails in [account]'s first folder carry in front of their topmost header of checks. */
-    private fun provider(
+    /** When the last tests of a connection began. */
+    private val tests = ArrayDeque<Instant>()
+
+    /**
+     * The name each of the newest mails in [account]'s first folder carries in front of its
+     * topmost header of checks; null for a mail that carries none.
+     */
+    private fun providers(
         account: MailAccount,
         session: ImapSession,
-    ): String? {
+    ): List<String?> {
         val name =
             account.folders
                 .firstOrNull()
                 ?.folder
-                ?.trim() ?: return null
+                ?.trim() ?: return emptyList()
         return session.open(name, write = false) { folder ->
             val (newest, _) = folder.after((folder.highestUid - SAMPLE).coerceAtLeast(0), SAMPLE)
             newest
                 .mapNotNull { mail -> folder.head(mail.uid, limits.maxHeaderBytes.toInt()) }
-                .mapNotNull { MailAuth.authserv(MailIntake.authResults(it)) }
-                .groupingBy { it }
-                .eachCount()
-                .maxByOrNull { it.value }
-                ?.key
+                .map { MailAuth.authserv(MailIntake.authResults(it)) }
         }
     }
 
@@ -826,6 +866,12 @@ class MailControl(
 
         /** How many of the newest mails a test of an account reads the provider's name from. */
         private const val SAMPLE = 10
+
+        /** How many names beside the proposed one a test reports. */
+        private const val OTHER_NAMES = 3
+
+        /** How many tests of a connection chiro runs in a minute, whichever accounts they are for. */
+        const val TESTS_A_MINUTE = 6
 
         /**
          * Where a mail's files wait while they are read: a folder of its own in chiro's data
