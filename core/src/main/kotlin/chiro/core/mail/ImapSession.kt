@@ -11,8 +11,13 @@ import jakarta.mail.UIDFolder
 import org.eclipse.angus.mail.imap.IMAPFolder
 import org.eclipse.angus.mail.imap.IMAPMessage
 import org.eclipse.angus.mail.imap.IMAPStore
+import org.eclipse.angus.mail.imap.protocol.BODY
+import org.eclipse.angus.mail.imap.protocol.FetchResponse
+import org.eclipse.angus.mail.imap.protocol.UID
 import java.io.OutputStream
 import java.net.ConnectException
+import java.net.InetAddress
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.file.Files
@@ -21,6 +26,11 @@ import java.security.cert.CertificateException
 import java.time.Duration
 import java.util.Base64
 import java.util.Properties
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.net.SocketFactory
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocketFactory
 
@@ -39,6 +49,27 @@ class MailFailure(
 ) : Exception(message)
 
 /**
+ * How long chiro waits for a mail server. A limit on one read is no limit on an answer: a server
+ * that sends a byte now and then meets it every time and never comes to an end, and would hold the
+ * one thread that reads every account. So each thing asked of a server has an end of its own, and
+ * when that has passed chiro closes the connection under it.
+ */
+data class ImapTimes(
+    /** To reach the server. */
+    val connect: Duration = Duration.ofSeconds(20),
+    /** For one read or one write. */
+    val read: Duration = Duration.ofSeconds(60),
+    /** For the connection, its encryption and the login, together. */
+    val login: Duration = Duration.ofMinutes(1),
+    /** For one answer: a folder opened, its mail listed, a mail marked or moved. */
+    val step: Duration = Duration.ofMinutes(2),
+    /** For the header of one mail. */
+    val head: Duration = Duration.ofMinutes(1),
+    /** For one mail. */
+    val download: Duration = Duration.ofMinutes(10),
+)
+
+/**
  * One connection to a mail account over IMAP. TLS from the first byte, or
  * STARTTLS that must succeed before anything else is sent; the server's certificate and its name
  * are checked against the JVM's trust store, and nothing turns that off. The mail library's debug
@@ -48,12 +79,29 @@ class ImapSession private constructor(
     private val store: IMAPStore,
     private val password: String,
     private val user: String,
+    private val watch: Watch,
+    private val times: ImapTimes,
 ) : AutoCloseable {
     /**
      * Whether the connection still stands (asks the server). After a failure it tells the two
      * kinds apart: the server said no to one thing, or the server is gone.
      */
-    val alive: Boolean get() = runCatching { store.isConnected }.getOrDefault(false)
+    val alive: Boolean get() =
+        runCatching {
+            watch.within(
+                times.step,
+                ANSWER,
+            ) { store.isConnected }
+        }.getOrDefault(false)
+
+    /**
+     * Everything asked of the server from now on is done within [limit], all of it together: for
+     * a test of an account, which someone waits for.
+     */
+    fun endWithin(
+        limit: Duration,
+        what: String,
+    ) = watch.endWithin(limit, what)
 
     /** Whether the server can move one mail without touching another: `MOVE`, or `UIDPLUS` for a copy and a `UID EXPUNGE`. */
     val canMove: Boolean get() = guarded { store.hasCapability("MOVE") || store.hasCapability("UIDPLUS") }
@@ -90,7 +138,7 @@ class ImapSession private constructor(
             return block(OpenFolder(folder))
         } finally {
             // Never `close(true)`: that would expunge what another mail program marked deleted.
-            runCatching { folder.close(false) }
+            runCatching { watch.within(times.step, ANSWER) { folder.close(false) } }
         }
     }
 
@@ -139,35 +187,42 @@ class ImapSession private constructor(
             into: Path,
             max: Long,
         ): Boolean =
-            guarded {
+            guarded(times.download, "send one mail") {
                 val message = folder.getMessageByUID(uid) as? IMAPMessage ?: return@guarded false
                 message.peek = true
-                Capped(
-                    Files.newOutputStream(into),
-                    max,
-                    System.nanoTime() + DOWNLOAD.toNanos(),
-                ).use { message.writeTo(it) }
+                Capped(Files.newOutputStream(into), max).use { message.writeTo(it) }
                 true
             }
 
         /**
-         * The first bytes of the mail [uid], [max] at most, without marking it read: its headers,
-         * to decide on a mail before all of it is asked for. Null when the mail is gone.
+         * The header of the mail [uid], its first [max] bytes at most, without marking the mail
+         * read: to decide on a mail before it is asked for. Only the header is asked of the server
+         * (`BODY.PEEK[HEADER]`), never the first piece of the whole mail: a mail from a sender the
+         * owner did not list is not fetched, not even its start. Null when the mail is gone.
          */
         fun head(
             uid: Long,
             max: Int,
         ): ByteArray? =
-            guarded {
-                val message = folder.getMessageByUID(uid) as? IMAPMessage ?: return@guarded null
-                message.peek = true
-                val head = Head(max)
-                try {
-                    message.writeTo(head)
-                } catch (e: Head.Full) {
-                    // Enough: the mail is fetched piece by piece, and no further piece is asked for.
-                }
-                head.bytes()
+            guarded(times.head, "send a mail's header") {
+                folder.getMessageByUID(uid) ?: return@guarded null
+                val header =
+                    folder.doCommand { protocol ->
+                        val answers = protocol.command("UID FETCH $uid (BODY.PEEK[HEADER]<0.$max>)", null)
+                        val sent =
+                            answers
+                                .filterIsInstance<FetchResponse>()
+                                // An answer about another mail (a flag that changed) carries no header.
+                                .filter { it.getItem(UID::class.java)?.let { item -> item.uid == uid } ?: true }
+                                .firstNotNullOfOrNull { it.getItem(BODY::class.java)?.byteArray }
+                        // What else the server said on the way (a new mail, a changed flag) is the folder's to hear.
+                        protocol.notifyResponseHandlers(answers)
+                        protocol.handleResult(answers.last())
+                        sent?.newBytes
+                    } as ByteArray?
+                // Never taken for a mail that is gone: the look would pass it by without a word.
+                header ?: throw MailFailure("The mail server sent no header for a mail.")
+                if (header.size > max) header.copyOf(max) else header
             }
 
         fun markRead(uid: Long) {
@@ -202,13 +257,21 @@ class ImapSession private constructor(
     }
 
     override fun close() {
-        runCatching { store.close() }
+        runCatching { watch.within(times.step, ANSWER) { store.close() } }
+        watch.close()
     }
 
-    /** Runs [block]; what the mail library or the network throws becomes a [MailFailure] in plain words. */
-    private inline fun <T> guarded(block: () -> T): T =
+    /**
+     * Runs [block] within [limit]; what the mail library or the network throws becomes a
+     * [MailFailure] in plain words, and so does a server that does not [what] in that time.
+     */
+    private fun <T> guarded(
+        limit: Duration = times.step,
+        what: String = ANSWER,
+        block: () -> T,
+    ): T =
         try {
-            block()
+            watch.within(limit, what, block)
         } catch (e: MailFailure) {
             throw e
         } catch (e: MailRefused) {
@@ -217,15 +280,10 @@ class ImapSession private constructor(
             throw failure(e, password, user = user)
         }
 
-    /**
-     * Stops a download past [max] bytes: the size a server names is its word, not a fact. And past
-     * [deadline] (of `System.nanoTime`): a server that sends a byte a minute never times out on a
-     * read, and would hold the one thread that reads every account.
-     */
+    /** Stops a download past [max] bytes: the size a server names is its word, not a fact. */
     private class Capped(
         private val out: OutputStream,
         private val max: Long,
-        private val deadline: Long,
     ) : OutputStream() {
         private var written = 0L
 
@@ -233,9 +291,6 @@ class ImapSession private constructor(
             written += n
             if (written > max) {
                 throw MailRefused(MailRefused.Why.TOO_LARGE, "A mail may have at most ${max shr 20} MiB.")
-            }
-            if (System.nanoTime() - deadline > 0) {
-                throw MailFailure("The mail server took more than ${DOWNLOAD.toMinutes()} minutes to send one mail.")
             }
         }
 
@@ -258,72 +313,226 @@ class ImapSession private constructor(
         override fun close() = out.close()
     }
 
-    /** Keeps the first [max] bytes written to it, and then says that it is full. */
-    private class Head(
-        private val max: Int,
-    ) : OutputStream() {
-        class Full : java.io.IOException()
+    /**
+     * The sockets of one connection, and the end of what is asked of the server over them. When a
+     * step's time has passed, the sockets are closed under it: the read it waits in fails at once,
+     * however slowly the server was sending.
+     */
+    internal class Watch : AutoCloseable {
+        private val sockets = CopyOnWriteArrayList<Socket>()
 
-        private val kept = java.io.ByteArrayOutputStream()
+        /** The end of everything ([endWithin]), of `System.nanoTime`; null for none. */
+        @Volatile
+        private var end: Long? = null
+        private var whole: Pair<Duration, String>? = null
 
-        fun bytes(): ByteArray = kept.toByteArray()
+        private fun keep(socket: Socket): Socket = socket.also { sockets += it }
 
-        override fun write(b: Int) {
-            if (kept.size() >= max) throw Full()
-            kept.write(b)
+        /** Makes the sockets of a connection that is not encrypted yet (STARTTLS), and remembers them. */
+        val plain: SocketFactory =
+            object : SocketFactory() {
+                override fun createSocket(): Socket = keep(Socket())
+
+                override fun createSocket(
+                    host: String,
+                    port: Int,
+                ): Socket = keep(Socket(host, port))
+
+                override fun createSocket(
+                    host: String,
+                    port: Int,
+                    localHost: InetAddress,
+                    localPort: Int,
+                ): Socket = keep(Socket(host, port, localHost, localPort))
+
+                override fun createSocket(
+                    host: InetAddress,
+                    port: Int,
+                ): Socket = keep(Socket(host, port))
+
+                override fun createSocket(
+                    address: InetAddress,
+                    port: Int,
+                    localAddress: InetAddress,
+                    localPort: Int,
+                ): Socket = keep(Socket(address, port, localAddress, localPort))
+            }
+
+        /**
+         * Encrypts a connection as [trust] does, or as the JVM does by default, and remembers the
+         * socket below the encryption: closing that one ends a read at once, where closing an
+         * encrypted socket first tries to say goodbye over it.
+         */
+        fun encrypted(trust: SSLSocketFactory?): SSLSocketFactory {
+            val inner = trust ?: SSLSocketFactory.getDefault() as SSLSocketFactory
+            return object : SSLSocketFactory() {
+                override fun getDefaultCipherSuites(): Array<String> = inner.defaultCipherSuites
+
+                override fun getSupportedCipherSuites(): Array<String> = inner.supportedCipherSuites
+
+                override fun createSocket(
+                    socket: Socket,
+                    host: String?,
+                    port: Int,
+                    autoClose: Boolean,
+                ): Socket = inner.createSocket(keep(socket), host, port, autoClose)
+
+                override fun createSocket(): Socket = keep(inner.createSocket())
+
+                override fun createSocket(
+                    host: String,
+                    port: Int,
+                ): Socket = keep(inner.createSocket(host, port))
+
+                override fun createSocket(
+                    host: String,
+                    port: Int,
+                    localHost: InetAddress,
+                    localPort: Int,
+                ): Socket = keep(inner.createSocket(host, port, localHost, localPort))
+
+                override fun createSocket(
+                    host: InetAddress,
+                    port: Int,
+                ): Socket = keep(inner.createSocket(host, port))
+
+                override fun createSocket(
+                    address: InetAddress,
+                    port: Int,
+                    localAddress: InetAddress,
+                    localPort: Int,
+                ): Socket = keep(inner.createSocket(address, port, localAddress, localPort))
+            }
         }
 
-        override fun write(
-            b: ByteArray,
-            off: Int,
-            len: Int,
+        fun endWithin(
+            limit: Duration,
+            what: String,
         ) {
-            val room = max - kept.size()
-            kept.write(b, off, minOf(len, room.coerceAtLeast(0)))
-            if (len >= room) throw Full()
+            whole = limit to what
+            end = System.nanoTime() + limit.toNanos()
+        }
+
+        /**
+         * Runs [block], and closes the connection under it when the server does not [what] within
+         * [limit] or by the end of everything: then, and whatever [block] made of it, a
+         * [MailFailure] that says so.
+         */
+        fun <T> within(
+            limit: Duration,
+            what: String,
+            block: () -> T,
+        ): T {
+            val left = end?.let { Duration.ofNanos(it - System.nanoTime()) }
+            val late =
+                if (left != null && left < limit) {
+                    val (all, of) = whole!!
+                    MailFailure("The mail server took more than ${said(all)} for $of.")
+                } else {
+                    MailFailure("The mail server took more than ${said(limit)} to $what.")
+                }
+            val time = if (left != null && left < limit) left else limit
+            if (time <= Duration.ZERO) {
+                close()
+                throw late
+            }
+            val step = AtomicInteger(RUNNING)
+            val closing =
+                TIMER.schedule(
+                    { if (step.compareAndSet(RUNNING, OVER)) close() },
+                    time.toNanos(),
+                    TimeUnit.NANOSECONDS,
+                )
+            val result =
+                try {
+                    block()
+                } catch (e: Throwable) {
+                    closing.cancel(false)
+                    // The step ran out of time: what it threw is only how that looked from inside.
+                    if (step.getAndSet(DONE) == OVER) throw late
+                    throw e
+                }
+            closing.cancel(false)
+            // Done in the moment the time ran out: the connection is closed all the same.
+            if (step.getAndSet(DONE) == OVER) throw late
+            return result
+        }
+
+        /** Closes every socket of the connection. */
+        override fun close() {
+            sockets.forEach { runCatching { it.close() } }
+        }
+
+        private companion object {
+            const val RUNNING = 0
+            const val DONE = 1
+            const val OVER = 2
+
+            /** Closes the connections whose time has passed, for every account. */
+            val TIMER =
+                ScheduledThreadPoolExecutor(1) { Thread(it, "chiro-mail-watch").apply { isDaemon = true } }
+                    .apply { removeOnCancelPolicy = true }
+
+            fun said(time: Duration): String {
+                val (count, unit) = if (time.seconds < 60) time.seconds to "second" else time.toMinutes() to "minute"
+                return "$count $unit${if (count == 1L) "" else "s"}"
+            }
         }
     }
 
     companion object {
         const val MAX_FOLDERS = 500
 
-        private val CONNECT = Duration.ofSeconds(20)
-        private val READ = Duration.ofSeconds(60)
-
-        /** The longest one mail may take to arrive. */
-        private val DOWNLOAD = Duration.ofMinutes(10)
+        /** What a server is given a step's time for, in the words of the failure. */
+        private const val ANSWER = "answer"
 
         /**
          * Connects to [account] and logs in with [password]. [trust] replaces the JVM's trust store
-         * for the connection: only tests pass it, for a test server's own certificate.
+         * for the connection: only tests pass it, for a test server's own certificate. [times] are
+         * the ends of what is asked of the server.
          */
         fun connect(
             account: MailAccount,
             password: String,
             trust: SSLSocketFactory? = null,
+            times: ImapTimes = ImapTimes(),
         ): ImapSession {
-            val session = Session.getInstance(properties(account, trust))
+            val watch = Watch()
+            val properties =
+                properties(account, times).apply {
+                    // Every socket of the connection is the watch's to close; who is trusted stays the same.
+                    put("mail.imap.socketFactory", watch.plain)
+                    put("mail.imap.ssl.socketFactory", watch.encrypted(trust))
+                }
+            val session = Session.getInstance(properties)
             // Never on: the debug output would hold the mail's text, and with it whatever a mail says.
             session.debug = false
             val store = session.getStore("imap") as IMAPStore
             try {
-                store.connect(account.host.trim(), account.portInUse, account.user, password)
+                watch.within(times.login, "connect and log in") {
+                    store.connect(account.host.trim(), account.portInUse, account.user, password)
+                }
             } catch (e: Exception) {
+                watch.close()
                 runCatching { store.close() }
-                throw failure(e, password, account)
+                throw e as? MailFailure ?: failure(e, password, account)
             }
             // The settings above leave no way to an unencrypted login; this is the same said twice.
             if (!store.isSSL) {
+                watch.close()
                 runCatching { store.close() }
                 throw MailFailure("No encrypted connection to ${account.host.trim()}:${account.portInUse}.")
             }
-            return ImapSession(store, password, account.user)
+            return ImapSession(store, password, account.user, watch, times)
         }
 
-        /** How chiro talks to a mail server: what [connect] gives the mail library. */
+        /**
+         * How chiro talks to a mail server: what [connect] gives the mail library, beside the
+         * sockets it makes for it.
+         */
         internal fun properties(
             account: MailAccount,
-            trust: SSLSocketFactory? = null,
+            times: ImapTimes = ImapTimes(),
         ): Properties =
             Properties().apply {
                 require(account.security in MailAccount.SECURITIES) { "an account without TLS" }
@@ -336,14 +545,13 @@ class ImapSession private constructor(
                 }
                 put("mail.imap.ssl.checkserveridentity", "true")
                 put("mail.imap.ssl.protocols", "TLSv1.2 TLSv1.3")
-                trust?.let { put("mail.imap.ssl.socketFactory", it) }
                 // No second try with other sockets when the first one failed.
                 put("mail.imap.socketFactory.fallback", "false")
                 // The password as a password, and nothing a server could talk chiro into instead.
                 put("mail.imap.auth.mechanisms", "PLAIN LOGIN")
-                put("mail.imap.connectiontimeout", CONNECT.toMillis().toString())
-                put("mail.imap.timeout", READ.toMillis().toString())
-                put("mail.imap.writetimeout", READ.toMillis().toString())
+                put("mail.imap.connectiontimeout", times.connect.toMillis().toString())
+                put("mail.imap.timeout", times.read.toMillis().toString())
+                put("mail.imap.writetimeout", times.read.toMillis().toString())
                 // Reading a mail never marks it read.
                 put("mail.imap.peek", "true")
                 put("mail.imap.fetchsize", (1 shl 20).toString())

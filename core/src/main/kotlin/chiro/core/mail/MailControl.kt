@@ -163,6 +163,8 @@ class MailControl(
         secret: String,
     ): MailTest =
         connect(account, secret).use { session ->
+            // Someone waits for the answer: the whole test has an end, however the server spreads its answers.
+            session.endWithin(TEST, "the test of the connection")
             // The folders are the test; the provider's name is a proposal, and a folder without mail has none.
             val folders = session.folders()
             MailTest(folders, session.canMove, runCatching { provider(account, session) }.getOrNull())
@@ -707,6 +709,9 @@ class MailControl(
 
         /** The audit record's `error` for a mail from a listed address that the provider did not confirm. */
         const val NOT_VERIFIED = "sender not verified"
+
+        /** The longest a test of an account takes once chiro is logged in. */
+        private val TEST: Duration = Duration.ofMinutes(1)
 
         /** How many of the newest mails a test of an account reads the provider's name from. */
         private const val SAMPLE = 10
