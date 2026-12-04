@@ -4,6 +4,7 @@ import chiro.core.init.VaultInitializer
 import chiro.core.knownsecrets.KnownSecretsSource
 import chiro.core.service.VaultService
 import chiro.server.web.ImportSessions
+import chiro.server.web.Jobs
 import io.ktor.client.request.header
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
@@ -20,6 +21,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.exists
@@ -44,7 +47,10 @@ class SetupImportTest {
         root.toFile().deleteRecursively()
     }
 
-    private suspend fun ApplicationTestBuilder.start(importFolder: Path? = null): VaultService {
+    private suspend fun ApplicationTestBuilder.start(
+        importFolder: Path? = null,
+        jobs: Jobs = Jobs(),
+    ): VaultService {
         val service = VaultService(vault).also { it.sync() }
         application {
             chiroModule(
@@ -55,6 +61,7 @@ class SetupImportTest {
                 importsRoot = staging,
                 onSetupLink = {},
                 importFolder = importFolder,
+                jobs = jobs,
             )
         }
         startApplication()
@@ -235,6 +242,47 @@ class SetupImportTest {
             assertEquals(before, files(source))
             assertEquals(files.first().second, source.resolve(files.first().first).readText())
         }
+
+    @Test
+    fun `an import done before its start is answered stays proposed`() =
+        testApplication {
+            val source = root.resolve("import")
+            for ((path, text) in files) {
+                source.resolve(path).also { it.parent.createDirectories() }.writeText(text)
+            }
+            // The job runs within the start, as a small import on a busy server may finish first.
+            start(importFolder = source, jobs = Jobs(AtOnce()))
+            val owner = signedIn(vault)
+            val id = owner.postJson("/api/imports", """{"source":"server"}""").str("id")!!
+            owner.postJson("/api/imports/$id/start", """{"ocr":false,"cloud":false}""")
+            val now = owner.json("/api/imports/$id").obj
+            assertEquals("proposed", now.str("state"), now.toString())
+        }
+
+    /** Runs each job at once, on the thread that starts it. */
+    private class AtOnce : AbstractExecutorService() {
+        @Volatile private var down = false
+
+        override fun execute(command: Runnable) = command.run()
+
+        override fun shutdown() {
+            down = true
+        }
+
+        override fun shutdownNow(): MutableList<Runnable> {
+            down = true
+            return mutableListOf()
+        }
+
+        override fun isShutdown() = down
+
+        override fun isTerminated() = down
+
+        override fun awaitTermination(
+            timeout: Long,
+            unit: TimeUnit,
+        ) = true
+    }
 
     @Test
     fun `an import folder inside the vault, or the vault inside it, is not taken`() {

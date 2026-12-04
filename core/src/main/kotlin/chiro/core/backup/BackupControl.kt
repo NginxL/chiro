@@ -2,6 +2,8 @@ package chiro.core.backup
 
 import chiro.core.approval.Notifier
 import chiro.core.config.DataDir
+import chiro.core.config.Environment
+import chiro.core.config.SecretResolver
 import chiro.core.journal.AuditRecord
 import chiro.core.service.VaultService
 import chiro.core.util.Ulid
@@ -20,14 +22,15 @@ data class TargetState(
  * The backups of one instance, as the Backups page sets them: several
  * targets, each with its own schedule on a thread of its own, and one rhythm for all of them; the
  * environment gives only secrets and paths. A target is not changed while its backup or check runs,
- * and the schedule not while any does.
+ * and the schedule not while any does, nor a backup's secret.
  */
 class BackupControl(
     private val vault: VaultService,
     val settings: BackupSettingsStore,
     private val notifier: Notifier? = null,
     private val clock: Clock = Clock.systemUTC(),
-    private val env: Map<String, String> = System.getenv(),
+    /** The environment, the web app's secrets read in: read again for every configuration. */
+    private val env: () -> Environment = { SecretResolver.current.environment() },
     private val log: (String) -> Unit = {},
     private val warn: (String) -> Unit = {},
     /** Each target's status, beside the settings. */
@@ -64,17 +67,18 @@ class BackupControl(
     @Synchronized
     fun start(): BackupControl {
         started = true
+        val vars = env().asMap
         // Settings only on the page; an old variable still set is no longer read.
-        BackupConfig.stale(env).forEach { warn("$it is no longer read; set it on the Backups page") }
+        BackupConfig.stale(vars).forEach { warn("$it is no longer read; set it on the Backups page") }
         // Backblaze B2 through its S3 API.
-        BackupConfig.b2(env).forEach {
+        BackupConfig.b2(vars).forEach {
             warn(
                 "$it is no longer read: add Backblaze B2 as an S3 target, with its S3 endpoint and its key as " +
                     "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY",
             )
         }
         // A backup's rclone gets only its own remote's variables.
-        Rclone.ignored(env).forEach {
+        Rclone.ignored(vars).forEach {
             warn(
                 "$it is not passed to rclone: a backup's rclone gets only its remote's RCLONE_CONFIG_<NAME>_… variables",
             )
@@ -239,10 +243,28 @@ class BackupControl(
             .map { it.target }
 
     /** The password and the remote targets' credentials, by name: set (and how), with a problem, or unset. */
-    fun secrets(): List<SecretRead> = BackupConfig.secrets(vault.vault, env)
+    fun secrets(): List<SecretRead> = BackupConfig.secrets(vault.vault, env())
 
-    /** The rclone remotes chiro's environment defines; their values never leave chiro. */
-    fun remotes(): List<Rclone.Remote> = Rclone.remotes(env)
+    /** Where the secret [name] stands as the backups read it; never its value. */
+    fun state(name: String): chiro.core.config.SecretState = env().state(name)
+
+    /** The rclone remotes the environment or the web app defines; their values never leave chiro. */
+    fun remotes(): List<Rclone.Remote> = Rclone.remotes(env().asMap)
+
+    /**
+     * Runs [change], a change to a backup's secret, while no backup or check runs, and then makes
+     * every schedule again with what it changed: a new password or account counts from the next run.
+     * Throws [IllegalStateException] while one runs, as a change to a target does.
+     */
+    @Synchronized
+    fun <T> secretsChanged(change: () -> T): T {
+        schedules.keys.forEach { idle(it) }
+        val result = change()
+        val s = shown()
+        schedules.values.forEach { it.close() }
+        schedules = s.targets.filter { it.enabled }.associate { it.id to begin(config(it, s.schedule)) }
+        return result
+    }
 
     /**
      * One line for the overview, the setup and the services list: the worst of the targets that are
@@ -275,7 +297,7 @@ class BackupControl(
     private fun config(
         target: BackupTarget,
         schedule: BackupSchedule,
-    ): BackupConfig = BackupConfig.of(target, schedule, vault.vault, env)
+    ): BackupConfig = BackupConfig.of(target, schedule, vault.vault, env())
 
     private fun begin(config: BackupConfig): Backups = make(config).let { if (started) it.start() else it }
 

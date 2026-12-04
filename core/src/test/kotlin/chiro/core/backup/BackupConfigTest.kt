@@ -148,7 +148,7 @@ class BackupConfigTest {
         val s3 = BackupTarget("s3", TargetKind.S3, bucket = "chiro-backups", region = "eu-central-1")
         val missing = config(s3, env).problem!!
         assertContains(missing, "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY")
-        assertContains(missing, "restart chiro")
+        assertContains(missing, "on the Backups page")
         // The region goes to restic as a setting, not as a secret.
         val keys = env + mapOf("AWS_ACCESS_KEY_ID" to "id", "AWS_SECRET_ACCESS_KEY" to key)
         assertEquals(mapOf("AWS_DEFAULT_REGION" to "eu-central-1"), config(s3, keys).settings)

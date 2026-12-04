@@ -6,7 +6,8 @@ import { useLoad } from '../hooks.ts'
 import { Icon } from '../icons.tsx'
 import type { BackupSchedule, BackupTargetView, BackupView } from '../types.ts'
 import { ActionBar, ConfirmDialog, ErrorBox, Loading, Menu, PageHeader } from '../ui.tsx'
-import { changeDraft, loadDraft, newDraft, saveDraft, type Draft } from '../backupDraft.ts'
+import { PASSWORD_WARNING, changeDraft, loadDraft, newDraft, saveDraft, type Draft } from '../backupDraft.ts'
+import { KeyField, StoreNotice } from '../keys.tsx'
 import { BackupWizard } from './BackupWizard.tsx'
 
 /** Sends a change and shows the answer: the view, or throws what the server said. */
@@ -84,7 +85,7 @@ export default function Backups() {
               <TargetCard key={t.id} t={t} data={data} apply={apply} onChange={() => open(changeDraft(t, data))} />
             ))}
           </div>
-          <Shared data={data} apply={apply} />
+          <Shared data={data} apply={apply} reload={reload} />
         </>
       )}
     </>
@@ -452,8 +453,10 @@ function Details({ t, name }: { t: BackupTargetView; name: string }) {
 }
 
 /** The rhythm and what is left out, once for every target: a few lines, and a form behind Change. */
-function Shared({ data, apply }: { data: BackupView; apply: Apply }) {
+function Shared({ data, apply, reload }: { data: BackupView; apply: Apply; reload: () => Promise<void> }) {
   const [editing, setEditing] = useState(false)
+  const [said, setSaid] = useState<string | null>(null)
+  const password = data.password
   const s = data.schedule
   const ex = data.excludes
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -518,6 +521,28 @@ function Shared({ data, apply }: { data: BackupView; apply: Apply }) {
             </details>
           </dd>
         </dl>
+      )}
+      {password && (
+        <div className="backup-password">
+          <KeyField
+            secret={password.secret ?? { name: password.name }}
+            store={data.store}
+            label="The backups’ password"
+            help="It encrypts every repository chiro makes. Keep a copy offline: no backup can be restored without it."
+            note="Keep a copy offline: no backup can be restored without it."
+            warning={sentence(PASSWORD_WARNING)}
+            onChanged={(text) => {
+              setSaid(text)
+              reload().catch((e: unknown) => setSaid(`${text} ${message(e)}.`))
+            }}
+          />
+          {!password.secret?.source && <StoreNotice store={data.store} />}
+          {said && (
+            <p className="muted small" role="status">
+              {said}
+            </p>
+          )}
+        </div>
       )}
     </section>
   )

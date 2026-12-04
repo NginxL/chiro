@@ -11,7 +11,7 @@ import java.nio.file.Path
 /**
  * Where chiro reaches a model: an API it calls itself, for the cloud classifier. A provider is a
  * setting of this server, since it names an address reachable from here; its key is never part of
- * it, and comes from the environment alone ([keyVariables]).
+ * it: it comes from the environment, or else from the web app's store, under the names of [keyVariables].
  */
 @Serializable
 data class Provider(
@@ -46,7 +46,10 @@ data class Provider(
     /** What [trust] says; anything but `local` is `cloud`, the trust that sees less. */
     val trusted: Trust get() = if (builtIn) Trust.CLOUD else Trust.of(trust)
 
-    /** The variables its key may come from, each also as `NAME_FILE`; the first that is set is used. */
+    /**
+     * The names its key may have, each also as `NAME_FILE` in the environment; the first that is set
+     * is used. The web app stores a key under the first.
+     */
     val keyVariables: List<String>
         get() = if (builtIn) listOf("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN") else listOf(keyVariable(id))
 

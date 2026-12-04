@@ -23,7 +23,8 @@ import kotlin.io.path.writeText
 
 /**
  * chiro's data folder: what belongs to this server and not to the archive. That is the
- * settings that name places on it, the known-secrets list, who may sign in (passkeys, sessions,
+ * settings that name places on it, the known-secrets list, the keys and passwords set in the web app
+ * (both encrypted with the master key, which is never here), who may sign in (passkeys, sessions,
  * the client CLI's keys), the setup's progress, the backups' status, and chiro's working folders
  * there (mirrors, imports, restic's cache, test restores). There is one per instance, and it is
  * never in backups.
@@ -47,6 +48,9 @@ object DataDir {
     /** How the mail accounts stand: what chiro has read of each folder, and the mails it has taken. */
     const val MAIL = "mail.json"
     const val SECRETS = "known-secrets.age"
+
+    /** The keys and passwords set in the web app, encrypted with the master key. */
+    const val STORED_SECRETS = "secrets.age"
     const val MIRRORS = "mirrors"
     const val IMPORTS = "imports"
     const val CACHE_FOR_RESTIC = "restic-cache"

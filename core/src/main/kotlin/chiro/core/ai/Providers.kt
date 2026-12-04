@@ -4,6 +4,8 @@ import chiro.core.classify.AnthropicModel
 import chiro.core.classify.ClassifierModel
 import chiro.core.classify.ModelReply
 import chiro.core.config.Environment
+import chiro.core.config.SecretResolver
+import chiro.core.config.SecretState
 import kotlinx.serialization.json.JsonObject
 import java.time.YearMonth
 
@@ -62,22 +64,26 @@ open class ModelCallFailed(
 data class ProviderKey(
     /** The variables it may come from. */
     val variables: List<String>,
-    /** `NAME` or `NAME_FILE` of the one that set it; null while none does. */
-    val via: String? = null,
+    /** The one in use, or the first while none is set: where it comes from, and when it changed. */
+    val state: SecretState = SecretState(variables.first()),
     /** Why a variable that is set cannot be used: both forms set, a file that cannot be read. */
     val problem: String? = null,
 ) {
-    val set: Boolean get() = via != null
+    /** `NAME` or `NAME_FILE` of the variable that set it; null when the web app did, or nothing. */
+    val via: String? get() = state.via
+
+    val set: Boolean get() = state.set
 }
 
 /**
  * The providers chiro can call: Anthropic's API, which needs no setting, and the ones in the `ai`
- * settings. Read again on every question, so a change on the page takes effect with the next call;
- * the environment is read once, as every variable is.
+ * settings. Read again on every question, so a change on the page takes effect with the next call,
+ * a key set in the web app too; the environment is read once, as every variable is.
  */
 class Providers(
     private val settings: () -> AiSettings = { AiSettings() },
-    private val env: () -> Environment = { Environment.current },
+    /** Where keys come from: the environment first, then the web app's. */
+    private val env: () -> Environment = { SecretResolver.current.environment() },
     /** Where the tokens of every call are counted; without it nothing is counted and no budget holds. */
     private val usage: AiUsage? = null,
 ) {
@@ -115,13 +121,13 @@ class Providers(
             spent(provider).takeIf { it.exhausted }
         }
 
-    /** Where [provider]'s key comes from. */
+    /** Where [provider]'s key comes from: the environment, the web app, or nowhere yet. */
     fun key(provider: Provider): ProviderKey {
         val e = env()
-        val used = provider.keyVariables.firstOrNull { e[it] != null }
+        val used = provider.keyVariables.firstOrNull { e[it] != null } ?: provider.keyVariables.first()
         return ProviderKey(
             variables = provider.keyVariables,
-            via = used?.let { e.via(it) },
+            state = e.state(used),
             problem = provider.keyVariables.firstNotNullOfOrNull { e.problems[it] },
         )
     }
@@ -138,7 +144,8 @@ class Providers(
         return when {
             key.problem != null -> key.problem
             provider.needsKey && !key.set ->
-                "no ${provider.keyVariables.first()} in the environment"
+                "no key is set (on the AI providers page, or as ${provider.keyVariables.first()} in chiro's " +
+                    "environment)"
             else -> null
         }
     }

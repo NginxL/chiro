@@ -26,7 +26,8 @@ a new text, take its words from this table. Names in code (types, functions, com
 | A document a check marked as suspicious | **flagged**, its marks are **flags**; while flagged it is **in quarantine**; the owner's decision that ends it is **not an attack** | cleared, unflagged |
 | New files arriving | **inbox** (the folder and the page); **intake** for the step that gives each its notes file and a suggestion | adopt |
 | The list of the owner's own names and numbers | **known secrets** | secrets, alone |
-| Credentials in chiro's environment | **secrets** | |
+| Credentials chiro uses at other services (an AI provider's key, a backup's password or account, an ntfy token) | **keys and passwords** in the web app; **secrets** in the environment and the code | credentials |
+| The one secret in chiro's environment that encrypts the keys and passwords set in the web app and the known-secrets list | **master key** (`CHIRO_SECRETS_KEY`) | secrets key, known-secrets key |
 | The doctor's run | a **check** that lists **problems** and **notices** | findings |
 | Where a backup goes | **backup target**; **repository** only for restic's store inside it | |
 | Ending a mirror | **retire** | revoke |

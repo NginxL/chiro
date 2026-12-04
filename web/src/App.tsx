@@ -33,7 +33,7 @@ import { ErrorBox, Link, Loading } from './ui.tsx'
 
 type Counts = { inbox: number; plans: number; approvals: number }
 /** `/api/counts`: the counts, and where backups go unencrypted. */
-type CountsAnswer = Counts & { unencryptedBackups?: string[] }
+type CountsAnswer = Counts & { unencryptedBackups?: string[]; keysLocked?: string | null }
 
 type Group = 'Archive' | 'Gate' | 'Tools'
 
@@ -263,6 +263,14 @@ function Shell({ session, signOut }: { session: Session; signOut: () => void }) 
       <main className="content">
         {/* Every page in one container: up to 1400 px, centred on a wider screen. */}
         <div className="frame">
+          {counts?.keysLocked && (
+            <div className="warning-bar" role="status">
+              <span>
+                <strong>Keys and passwords set in the web app cannot be read.</strong> {counts.keysLocked}{' '}
+                <Link to="/server">Server</Link>
+              </span>
+            </div>
+          )}
           {counts?.unencryptedBackups?.map((target) => <BackupWarning key={target} target={target} />)}
           {content}
         </div>

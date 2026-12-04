@@ -11,7 +11,7 @@ import java.nio.file.Path
 @Serializable
 data class SecretSetting(
     val name: String,
-    /** `NAME` or `NAME_FILE`; null while unset. */
+    /** `NAME`, `NAME_FILE` or `the web app`; null while unset. */
     val source: String? = null,
     /** Why it cannot be used: both set, a file that cannot be read or is empty. */
     val problem: String? = null,
@@ -29,6 +29,8 @@ data class ServerView(
     /** The companions beside chiro, each with the address chiro uses. */
     val companions: Map<String, String> = emptyMap(),
     val secrets: List<SecretSetting>,
+    /** The keys and passwords: the master key, whether the web app can keep them, and each one's state. */
+    val keys: KeysView,
     /** Every setting chiro could not use, in words. */
     val problems: List<String> = emptyList(),
     val services: List<ServiceView>,
@@ -38,7 +40,7 @@ internal fun serverView(
     context: OwnerContext,
     data: Path? = context.data,
 ): ServerView {
-    val env = context.environment
+    val env = context.secretResolver.environment()
     return ServerView(
         version = BuildInfo.version,
         commit = BuildInfo.commit,
@@ -47,6 +49,7 @@ internal fun serverView(
         data = data?.toString(),
         companions = env.companions,
         secrets = env.secrets.map { SecretSetting(it, env.source(it), env.problems[it]) },
+        keys = keysView(context),
         problems = env.problems.values.toList(),
         services = services(context),
     )

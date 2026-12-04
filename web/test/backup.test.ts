@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { keepText, sentence, serviceOf, targetName } from '../src/backup.ts'
-import { blocks, changeDraft, rowsOf, stepsOf, type Draft } from '../src/backupDraft.ts'
+import { blocks, changeDraft, labelOf, rowsOf, stepsOf, type Draft } from '../src/backupDraft.ts'
 import type { BackupTargetView, BackupView } from '../src/types.ts'
 
 const pcloud = {
   type: 'pcloud',
   options: [
     { option: 'TOKEN', required: true, help: 'the line rclone authorize "pcloud" prints' },
-    { option: 'HOSTNAME', required: false, help: 'eapi.pcloud.com for an account in the EU' },
+    { option: 'HOSTNAME', required: false, help: 'eapi.pcloud.com for an account in the EU', secret: false },
   ],
 }
 
@@ -146,6 +146,42 @@ test('another service of a type chiro does not know: one line stands for each of
     ],
   )
   assert.equal(rows[0].value, 'webdav')
+})
+
+test('a remote set in the web app: each field knows where it comes from, and only a host is typed in the open', () => {
+  const d: Draft = { step: 'access', service: 'pcloud', target: { kind: 'rclone', remote: 'pcloud', path: 'Backups/chiro' } }
+  const set = (name: string) => ({ name, source: 'app' as const, changed: '2026-11-02T08:15:00Z' })
+  const remote = {
+    name: 'pcloud',
+    type: 'pcloud',
+    taken: false,
+    variables: [
+      { name: 'RCLONE_CONFIG_PCLOUD_TYPE', state: 'set' as const, secret: set('RCLONE_CONFIG_PCLOUD_TYPE'), value: 'pcloud' },
+      { name: 'RCLONE_CONFIG_PCLOUD_TOKEN', state: 'set' as const, secret: set('RCLONE_CONFIG_PCLOUD_TOKEN') },
+      { name: 'RCLONE_CONFIG_PCLOUD_HOSTNAME', state: 'unset' as const, optional: true, secret: { name: 'RCLONE_CONFIG_PCLOUD_HOSTNAME' } },
+    ],
+  }
+  const data = view()
+  data.kinds = data.kinds.map((k) => (k.kind === 'rclone' ? { ...k, remotes: [remote] } : k))
+  const rows = rowsOf(d, data)
+  assert.deepEqual(
+    rows.map((r) => [r.name, r.secret?.source ?? null, !!r.plain, r.shown ?? null]),
+    [
+      ['RCLONE_CONFIG_PCLOUD_TYPE', 'app', true, 'pcloud'],
+      ['RCLONE_CONFIG_PCLOUD_TOKEN', 'app', false, null],
+      ['RCLONE_CONFIG_PCLOUD_HOSTNAME', null, true, null],
+      ['CHIRO_BACKUP_PASSWORD', null, false, null],
+    ],
+  )
+  assert.equal(rows.filter(blocks).length, 0)
+})
+
+test('a variable on the access step is named in words: an option by its own name, a fixed one by what it is', () => {
+  assert.equal(labelOf('RCLONE_CONFIG_PCLOUD_TOKEN', 'pcloud'), 'Token')
+  assert.equal(labelOf('RCLONE_CONFIG_PCLOUD_HOSTNAME', 'pcloud'), 'Host name')
+  assert.equal(labelOf('RCLONE_CONFIG_MY_BOX_CLIENT_ID', 'my_box'), 'Client id')
+  assert.equal(labelOf('AWS_SECRET_ACCESS_KEY'), 'Secret access key')
+  assert.equal(labelOf('CHIRO_BACKUP_PASSWORD'), 'The backups’ password')
 })
 
 test('changing an S3 target whose secret is missing starts at access, a complete one at its folder', () => {

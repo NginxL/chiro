@@ -379,16 +379,20 @@ internal fun Route.importRoutes(context: OwnerContext) {
                 made.view.language,
             )
         }
+        // Running before the job starts: a small import can be done before the next line, and its
+        // "proposed" must not be overwritten.
         val job =
-            context.jobs.start(
-                chiro.core.util.Ulid
-                    .next(),
-                "import",
-                "Import “${session.name}”",
-            ) { update ->
+            chiro.core.util.Ulid
+                .next()
+        context.imports.update(session.id) { it.copy(state = ImportSession.RUNNING, job = job) }
+        try {
+            context.jobs.start(job, "import", "Import “${session.name}”") { update ->
                 runImport(context, session.id, source, mapping, request, update)
             }
-        context.imports.update(session.id) { it.copy(state = ImportSession.RUNNING, job = job.id) }
+        } catch (e: RuntimeException) {
+            context.imports.update(session.id) { it.copy(state = ImportSession.FAILED, message = e.message) }
+            throw e
+        }
         call.respond(status(context, context.imports.get(session.id)!!))
     }
     delete("/imports/{id}") {

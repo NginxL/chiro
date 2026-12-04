@@ -2,6 +2,7 @@ package chiro.core.backup
 
 import chiro.core.approval.ApprovalRequest
 import chiro.core.approval.Notifier
+import chiro.core.config.Environment
 import chiro.core.service.VaultService
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Path
@@ -153,7 +154,7 @@ class RcloneTest {
         assertFalse(access in config.toString())
         // A pCloud remote without its token: the sentence names it; the host is for the EU only.
         val noToken = config(rclone(), env - "RCLONE_CONFIG_PCLOUD_TOKEN")
-        assertContains(noToken.problem!!, "set RCLONE_CONFIG_PCLOUD_TOKEN in chiro's environment")
+        assertContains(noToken.problem!!, "set RCLONE_CONFIG_PCLOUD_TOKEN on the Backups page")
         assertNull(config(rclone(), env - "RCLONE_CONFIG_PCLOUD_HOSTNAME").problem)
         val missing = config(rclone("gdrive"))
         assertContains(missing.problem!!, "define the rclone remote gdrive")
@@ -244,12 +245,18 @@ class RcloneTest {
         val warnings = mutableListOf<String>()
         val store = BackupSettingsStore(temp.resolve("data/settings.json"))
         // At start, the RCLONE_ variables no run gets are named; started with no target, nothing runs.
-        BackupControl(service, store, notifier, env = env, warn = { warnings += it }).start().close()
+        BackupControl(
+            service,
+            store,
+            notifier,
+            env = { Environment.of(env) },
+            warn = { warnings += it },
+        ).start().close()
         assertTrue(warnings.any { it.startsWith("RCLONE_BWLIMIT is not passed to rclone") })
         assertTrue(warnings.none { "PCLOUD_TOKEN" in it })
         assertTrue(warnings.any { it.startsWith("B2_ACCOUNT_KEY is no longer read: add Backblaze B2 as an S3 target") })
         // Not started from here on: no schedule runs restic against the invented account.
-        val control = BackupControl(service, store, notifier, env = env)
+        val control = BackupControl(service, store, notifier, env = { Environment.of(env) })
         assertEquals(listOf("drive", "pcloud"), control.remotes().map { it.name })
 
         // A remote the environment does not define: refused, the sentence says what to set.

@@ -147,10 +147,16 @@ class ApprovalsTestPush : CliktCommand(name = "test-push") {
     override fun run() {
         val problems = mutableListOf<String>()
         val notifier =
-            Notifier.fromEnvironment(log = { problems += it })
+            Notifier.fromEnvironment(
+                log = { problems += it },
+                secrets = {
+                    chiro.core.config.SecretResolver.current
+                        .environment()
+                },
+            )
                 ?: throw CliktError(
-                    "No push is set up: set CHIRO_NTFY_URL (and CHIRO_NTFY_TOKEN) in chiro's environment, then " +
-                        "restart it.",
+                    "No push is set up: set CHIRO_NTFY_URL in chiro's environment (and its token there or in the " +
+                        "web app), then restart it.",
                     statusCode = 2,
                 )
         val instance = System.getenv("HOSTNAME")?.ifBlank { null } ?: "chiro"
