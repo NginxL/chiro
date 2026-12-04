@@ -190,7 +190,7 @@ class MailParser(
         val decoded = runCatching { MimeUtility.decodeText(MimeUtility.unfold(raw)) }.getOrDefault(raw)
         return decoded
             .replace(Regex("""\s+"""), " ")
-            .filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+            .let { MailFiles.seen(it) }
             .replace(Regex("""\s+"""), " ")
             .trim()
             .take(MAX_SUBJECT)
@@ -307,7 +307,6 @@ class MailParser(
                     return leave(shown, reason)
                 }
             }
-            extension!!
             val contentId = runCatching { (part as? MimePart)?.contentID }.getOrNull()
             val inline = !attachment && (disposition == Part.INLINE || contentId != null)
             if (files.size >= limits.maxAttachments) {
@@ -434,8 +433,8 @@ class MailParser(
                         ?.lowercase()
                         ?.ifEmpty { null }
                 }.filter { address ->
-                    ADDRESS.matches(address) &&
-                        address.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+                    // An address with a character no reader sees is not the address it looks like.
+                    ADDRESS.matches(address) && MailFiles.seen(address) == address
                 }
         }
 

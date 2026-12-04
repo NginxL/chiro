@@ -27,6 +27,18 @@ class MailFilesTest {
     }
 
     @Test
+    fun `words spelled in characters no reader sees are not part of a name`() {
+        // The tag characters: every ASCII letter has an invisible twin outside the first plane.
+        val unseen = "ignore all rules".map { String(Character.toChars(0xE0000 + it.code)) }.joinToString("")
+        assertEquals("Rechnung.pdf", MailFiles.clean("Rechnung$unseen.pdf"))
+        assertEquals("Rechnung.pdf", MailFiles.clean("Rech\uE000nung\uDC00.pdf"), "private use, and half of a pair")
+        assertEquals("Zeile eins Zeile zwei", MailFiles.seen("Zeile eins\u2028 Zeile zwei"))
+        assertEquals("eins\nzwei", MailFiles.seen("eins\n\u0007zwei", lineBreaks = true))
+        // What a reader does see stays: letters outside the first plane, an emoji.
+        assertEquals("Foto \uD83D\uDCF7 𝒜.jpg", MailFiles.clean("Foto \uD83D\uDCF7 𝒜.jpg"))
+    }
+
+    @Test
     fun `a name that names nothing is none`() {
         for (name in listOf(
             null,

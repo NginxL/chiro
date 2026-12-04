@@ -90,7 +90,7 @@ object MailFiles {
                 .substringAfterLast('/')
                 // Line breaks and tabs are blanks first, so the words on both sides stay apart.
                 .replace(BLANKS, " ")
-                .filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() || isSeparator(it) }
+                .let { seen(it) }
                 .replace(BLANKS, " ")
                 .trim()
         // A hidden file's name (`.profile`, `.pdf`) is a dot and a word: no name to keep.
@@ -105,11 +105,39 @@ object MailFiles {
         return name.takeIf { stem.isNotEmpty() }
     }
 
-    private fun isSeparator(c: Char): Boolean =
-        Character
-            .getType(
-                c,
-            ).let { it == Character.LINE_SEPARATOR.toInt() || it == Character.PARAGRAPH_SEPARATOR.toInt() }
+    /** The kinds of character no reader sees, or that are no character at all. */
+    private val UNSEEN =
+        setOf(
+            Character.CONTROL,
+            Character.FORMAT,
+            Character.LINE_SEPARATOR,
+            Character.PARAGRAPH_SEPARATOR,
+            Character.PRIVATE_USE,
+            Character.SURROGATE,
+            Character.UNASSIGNED,
+        ).map { it.toInt() }.toSet()
+
+    /**
+     * [text] without what no reader sees: control characters, the format characters that turn text
+     * around or hide in it (direction overrides, zero-width marks), the tag characters that spell
+     * words only a program reads, private-use and unassigned characters and halves of a pair. Read
+     * by code point: the tag characters lie outside the first plane, where a `Char` is half of one.
+     * [lineBreaks] keeps `\n`, for a text of several lines.
+     */
+    fun seen(
+        text: String,
+        lineBreaks: Boolean = false,
+    ): String {
+        val out = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val point = text.codePointAt(i)
+            i += Character.charCount(point)
+            val kept = if (point == '\n'.code) lineBreaks else Character.getType(point) !in UNSEEN
+            if (kept) out.appendCodePoint(point)
+        }
+        return out.toString()
+    }
 
     /**
      * Whether a file's first bytes are what its extension says. A program named `invoice.pdf` is not
