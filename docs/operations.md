@@ -269,7 +269,11 @@ may use the local network; without it, its log shows `EHOSTUNREACH`.
 
 A client proposes changes (metadata, moves, notes, trash) only once you let it:
 `chiro clients writes /vault <id> approve`. Its plans wait for you under Plans;
-it never applies one. `chiro clients list /vault`
+it never applies one. The text of a note it creates or edits is written like a text it adds to the
+inbox (below): its formatting stays, and code, HTML, pictures, embeds, links into the vault, tags
+and other markup show as the characters they are. The plan shows the text that way, as it will be
+written. An edit sends the note's whole new text, so your own links, tags and code in that note
+show as characters too once you apply it. `chiro clients list /vault`
 shows the clients, `chiro clients revoke /vault <id>` stops a token with its next request, and
 `chiro clients limit /vault <id> <tier> --yes` raises a limit.
 

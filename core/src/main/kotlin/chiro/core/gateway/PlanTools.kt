@@ -8,6 +8,7 @@ import chiro.core.plan.Op
 import chiro.core.plan.Rename
 import chiro.core.plan.SetMetadata
 import chiro.core.plan.Trash
+import chiro.core.text.NoteText
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -85,9 +86,28 @@ internal object PlanTools {
                     "operation ${i + 1} writes a placeholder such as <PERSON_1> back; placeholders stand for data you never saw",
                 )
             }
-            op
+            formatted(op)
         }
     }
+
+    /**
+     * [op] with the text it writes into a note as Markdown that keeps its formatting and nothing
+     * else ([NoteText.formatted]), as a text a client adds to the inbox. A client can be talked into
+     * writing anything by what it reads, and the note program acts on a note: Obsidian's Templater
+     * runs a `<% … %>` when a new note appears, Dataview a `dataviewjs` block, and a picture is
+     * fetched. The owner approves the plan, but approving shows a text, not what a plugin will do
+     * with it. The plan holds the text as it will be written, so the owner sees what they approve.
+     *
+     * The whole text: an edit sends the note's complete new text, the owner's own markup in it too
+     * (a link into the vault, a tag, code), and that is written the same way. The note's title is
+     * made safe where it is written ([chiro.core.plan.PlanEngine]): in its head and its heading.
+     */
+    private fun formatted(op: Op): Op =
+        when (op) {
+            is CreateNote -> op.copy(body = NoteText.formatted(op.body))
+            is EditNote -> op.copy(body = NoteText.formatted(op.body))
+            else -> op
+        }
 
     /** Everything an operation would write into the vault. */
     private fun writtenText(op: Op): String =
@@ -127,7 +147,11 @@ internal object PlanTools {
                     "correspondent, type, tags, and tier only to a stricter one), move (id, to), rename (id, name), " +
                     "trash (id), create_note (folder, title, body), edit_note (id, body: the complete new text, " +
                     "which replaces a Markdown note's text or the user's notes on another document; only for one " +
-                    "you can read in full). Returns the plan's id; get_plan says where it stands.",
+                    "you can read in full). A note's headings, bold, italics, lists, task boxes, quotes, tables and " +
+                    "links to web pages stay; code, HTML, pictures, embeds, links into the archive, tags and other " +
+                    "markup show as plain characters, so write them as prose. That holds for the whole text of an " +
+                    "edit, the user's own markup in it too: tell the user before you edit a note that has some. " +
+                    "Returns the plan's id; get_plan says where it stands.",
                 // No additionalProperties: false at the top: clients written for the earlier schema send a
                 // `summary`, which chiro never read and still ignores.
                 buildJsonObject {

@@ -84,7 +84,7 @@ class NoteTextTest {
                 // What a note program would fetch, embed or open.
                 "![](https://example.org/pixel.png)" to "!\\[](https://example.org/pixel.png)",
                 "![Bild](https://example.org/p.png?d=1)" to "!\\[Bild](https://example.org/p.png?d=1)",
-                "\\![x](https://example.org/p.png)" to "\\\\!\\[x](https://example.org/p.png)",
+                "\\![x](https://example.org/p.png)" to "\\!\\[x](https://example.org/p.png)",
                 "[![x](https://example.org/p.png)](https://example.org)" to
                     "\\[!\\[x](https://example.org/p.png)](https://example.org)",
                 "![[Vertrag.pdf]]" to "!\\[\\[Vertrag.pdf]]",
@@ -115,7 +115,16 @@ class NoteTextTest {
                 "#steuer" to "\\#steuer",
                 "####### sieben" to "\\#\\#\\#\\#\\#\\#\\# sieben",
                 "\$x^2\$" to "\\\$x^2\\\$",
-                "a \\[b]" to "a \\\\\\[b]",
+                // Markdown's own escape stays as written; a backslash before anything else is a character.
+                "a \\[b]" to "a \\[b]",
+                "Rechnung \\#1124" to "Rechnung \\#1124",
+                "\\<% tp.file.title %>" to "\\<\\% tp.file.title %>",
+                "<\\%x" to "\\<\\%x",
+                "\\%%versteckt" to "\\%\\%versteckt",
+                "betrag:\\: 12" to "betrag:\\: 12",
+                "\\\\`code`" to "\\\\\\`code\\`",
+                "\\~~~js" to "\\~~~js",
+                "C:\\Daten\\" to "C:\\\\Daten\\\\",
                 "" to "",
             )
         for ((line, written) in lines) assertEquals(written, NoteText.formatted(line), line)
@@ -136,6 +145,8 @@ class NoteTextTest {
             val text = (0 until random.nextInt(1, 40)).joinToString("") { parts[random.nextInt(parts.size)] }
             val out = NoteText.formatted(text)
             assertFalse("<%" in out || "%%" in out || "::" in out, "$text -> $out")
+            // Written through again, as a note a client edits is, it stays as it is.
+            assertEquals(out, NoteText.formatted(out), text)
             for ((i, c) in out.withIndex()) {
                 val escaped = (i - 1 downTo 0).takeWhile { out[it] == '\\' }.count() % 2 == 1
                 if (c in "`<$") assertTrue(escaped, "$text -> $out at $i")

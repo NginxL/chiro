@@ -59,6 +59,11 @@ object NoteText {
      * What stays is a list of what may stay, not of what may not: a plugin chiro does not know
      * finds no code in the text either. A link stays only to an address that cannot hold a sign
      * that would start markup.
+     *
+     * A backslash the text has before a sign of punctuation stays with that sign: it is Markdown's
+     * own escape, and the sign is the character it is either way. So a text written through here
+     * reads the same when it is written through here again, as a note a client edits is: the
+     * client reads the note with its backslashes and sends them back.
      */
     fun formatted(text: String): String =
         text
@@ -76,9 +81,13 @@ object NoteText {
                 line.substring(0, start) + written(line, start, formatting = true)
             }
 
+    /** The signs a backslash escapes in Markdown: every ASCII sign of punctuation. */
+    private const val PUNCTUATION = """!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~"""
+
     /**
      * [line] from [from] on, with a backslash before what starts markup. [formatting] leaves bold,
-     * italics and strikethrough, and the opening bracket of a link [formatted] keeps.
+     * italics and strikethrough, the opening bracket of a link [formatted] keeps, and a backslash
+     * the line has before a sign of punctuation, with that sign.
      */
     private fun written(
         line: String,
@@ -114,6 +123,12 @@ object NoteText {
             val c = line[i]
             val before = line.getOrNull(i - 1)
             val after = line.getOrNull(i + 1)
+            if (c == '\\' && formatting && after != null && after in PUNCTUATION) {
+                // Already escaped: the sign after it starts nothing, and the pair stays as it is.
+                out.append(c).append(after)
+                i += 2
+                continue
+            }
             if (c == '_' && after == '_' && !formatting) {
                 // A run of underscores makes bold where it touches a word on either side.
                 var end = i
