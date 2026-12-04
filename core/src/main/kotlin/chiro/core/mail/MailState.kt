@@ -19,6 +19,12 @@ data class MailFolderState(
     /** A mail chiro could not import, and how often it tried: after [MOST_TRIES] it is left and the next one is read. */
     val stuckUid: Long? = null,
     val stuckTries: Int = 0,
+    /**
+     * A mail the bulk brake holds, and how many documents it would bring: while fewer are allowed
+     * it is not fetched again to find out the same.
+     */
+    val heldUid: Long? = null,
+    val heldNeeds: Int = 0,
 ) {
     companion object {
         const val MOST_TRIES = 3
@@ -115,16 +121,42 @@ class MailStateStore(
         }
 
     private var cached: MailStateFile? = null
+    private var problem: String? = null
+
+    /**
+     * Why chiro reads no mail: its file is there and cannot be read. Null when all is well. An
+     * empty state in its place would have every folder read as a new one, with the mail in it
+     * marked or moved a second time and the day's limit begun again. So nothing is written over the
+     * file, and what is kept until it is put right is kept in memory alone.
+     */
+    @Synchronized
+    fun unreadable(): String? {
+        read()
+        return problem
+    }
 
     private fun read(): MailStateFile =
         cached ?: (
-            file
-                .takeIf { it.exists() }
-                ?.let { runCatching { json.decodeFromString(MailStateFile.serializer(), it.readText()) }.getOrNull() }
-                ?: MailStateFile()
+            if (!file.exists()) {
+                MailStateFile()
+            } else {
+                try {
+                    json.decodeFromString(MailStateFile.serializer(), file.readText())
+                } catch (e: Exception) {
+                    problem =
+                        "chiro cannot read ${file.fileName} in its data folder, where it keeps how far it has read " +
+                        "each mail account (${e.javaClass.simpleName}). It reads no mail until the file is put " +
+                        "right, or moved away and chiro started again: it then begins every folder as a new one."
+                    MailStateFile()
+                }
+            }
         ).also { cached = it }
 
     private fun write(state: MailStateFile) {
+        if (problem != null) {
+            cached = state
+            return
+        }
         DataDir.ensure(file.parent)
         val temp = file.resolveSibling(".${file.fileName}.tmp")
         temp.writeText(json.encodeToString(MailStateFile.serializer(), state))

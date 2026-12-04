@@ -13,17 +13,21 @@ import com.icegreen.greenmail.user.GreenMailUser
 import jakarta.mail.Flags.Flag
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -404,6 +408,14 @@ class MailControlTest {
         assertEquals(2, states.get(ACCOUNT).waiting)
         assertEquals(1, pushes.size, pushes.toString())
         assertEquals(1, auditOf("added").size, "nothing of the held mail is written down as taken")
+        // What the mail would bring is remembered: while fewer are allowed it is not fetched again.
+        val waits = states.get(ACCOUNT).folders.getValue("INBOX")
+        assertEquals(3, waits.heldNeeds)
+        control.run(account)
+        assertEquals(waits, states.get(ACCOUNT).folders.getValue("INBOX"))
+        assertEquals(1, fromMail().size)
+        assertTrue(states.get(ACCOUNT).held)
+        assertEquals(2, states.get(ACCOUNT).waiting)
 
         settings.save(MailSettings(listOf(account)))
         assertTrue(control.lift(ACCOUNT))
@@ -439,6 +451,81 @@ class MailControlTest {
         assertEquals("Rechnung 2.pdf", fromMail().single().meta.raw["imported_from"])
         assertNull(states.get(ACCOUNT).failure)
         assertEquals(2, mailbox().messages.size, "the mail chiro left is still there")
+    }
+
+    /** A try that failed ended the look at the whole account: one mail kept every other folder waiting. */
+    @Test
+    fun `a mail that fails its try stops its folder, and the account's other folders are still read`() {
+        val bills = server.managers.imapHostManager.createMailbox(erika, "Rechnungen")
+        erika.deliver(invoice(1))
+        bills.store(invoice(2))
+        var imports = 0
+        val control = control(classifier = { if (imports++ == 0) throw StackOverflowError() else null })
+        val account =
+            account(folders = listOf(MailFolder("INBOX", existing = true), MailFolder("Rechnungen", existing = true)))
+        control.run(account)
+        assertEquals(listOf<Any?>("Rechnung 2.pdf"), fromMail().map { it.meta.raw["imported_from"] })
+        assertEquals("chiro could not import a mail from INBOX: StackOverflowError.", states.get(ACCOUNT).failure)
+        assertEquals(1, states.get(ACCOUNT).failures)
+        assertEquals(1, states.get(ACCOUNT).waiting)
+        control.run(account)
+        assertEquals(2, fromMail().size)
+        assertNull(states.get(ACCOUNT).failure)
+        assertEquals(0, states.get(ACCOUNT).failures)
+    }
+
+    /** The plan of an import that broke pointed at files that were gone, and waited for the owner. */
+    @Test
+    fun `an import that breaks while it is applied leaves no plan waiting`() {
+        val inbox = vault.resolve("00-09 System/02 Eingang")
+        val posix = Files.getFileAttributeView(inbox, java.nio.file.attribute.PosixFileAttributeView::class.java)
+        assumeTrue(posix != null && System.getProperty("user.name") != "root")
+        val before = Files.getPosixFilePermissions(inbox)
+        erika.deliver(invoice(1))
+        val control = control()
+        try {
+            Files.setPosixFilePermissions(
+                inbox,
+                java.nio.file.attribute.PosixFilePermissions
+                    .fromString("r-xr-xr-x"),
+            )
+            control.run(account())
+        } finally {
+            Files.setPosixFilePermissions(inbox, before)
+        }
+        assertTrue(fromMail().isEmpty())
+        assertNotNull(states.get(ACCOUNT).failure)
+        assertTrue(service.pendingPlans().isEmpty(), service.pendingPlans().toString())
+        control.run(account())
+        assertEquals(1, fromMail().size)
+    }
+
+    /**
+     * Without knowing how far it has read a folder, chiro would read it as a new one: mark or move
+     * its mail a second time, and begin the day's limit again.
+     */
+    @Test
+    fun `with its own file on mail unreadable, chiro reads no mail and says so once`() {
+        val file = temp.resolve("data/mail.json")
+        file.parent.createDirectories()
+        file.writeText("{ \"accounts\": 7")
+        erika.deliver(invoice(1))
+        val control = control()
+        val account = account(folders = listOf(MailFolder("INBOX", existing = true, after = MailFolder.AFTER_READ)))
+        repeat(3) { control.run(account) }
+        assertTrue(fromMail().isEmpty())
+        assertFalse(mailbox().messages.single().isSet(jakarta.mail.Flags.Flag.SEEN))
+        assertEquals(1, pushes.size, pushes.toString())
+        assertContains(pushes.single(), "chiro: mail is not read")
+        assertEquals("{ \"accounts\": 7", file.readText())
+        settings.save(MailSettings(listOf(account)))
+        assertContains(
+            control
+                .views()
+                .single()
+                .state.failure!!,
+            "cannot read mail.json",
+        )
     }
 
     @Test

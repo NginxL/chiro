@@ -98,7 +98,6 @@ class MailIntake(
         val mail = parser.parse(raw, files, withBody = whole)
         val left = mail.left.toMutableList()
         val key = key(mail.messageId, raw)
-        val text = if (whole) MailText.of(mail, zone) else null
         val filesKey = mail.files.takeIf { it.isNotEmpty() }?.let { all -> ledgerKey(key, all.map { it.sha256 }) }
         val wholeKey = if (whole) wholeKey(key, mail) else null
         val ledger = listOfNotNull(filesKey, wholeKey)
@@ -115,12 +114,14 @@ class MailIntake(
         val (known, fresh) = (if (filesSeen) emptyList() else mail.files).partition { it.sha256 in held }
         known.forEach { Files.deleteIfExists(it.file) }
         // The very bytes of this mail lie in the vault: not a second time.
-        val same = text != null && !wholeSeen && take == MailFolder.TAKE_MARKDOWN && VaultScanner.sha256(raw) in held
-        val itself = text?.takeIf { !wholeSeen && !same }
+        val same = whole && !wholeSeen && take == MailFolder.TAKE_MARKDOWN && VaultScanner.sha256(raw) in held
+        val wanted = whole && !wholeSeen && !same
         val there = known.size + if (same) 1 else 0
-        val coming = fresh.size + if (itself != null) 1 else 0
+        val coming = fresh.size + if (wanted) 1 else 0
         if (coming == 0) return MailTaken(mail, emptyList(), there, left, ledger)
         if (coming > room) return MailTaken(mail, emptyList(), there, left, ledger, over = coming)
+        // Read as text only now: a mail chiro knows, or one that waits for the bulk brake, is not read for nothing.
+        val itself = if (wanted) MailText.of(mail, zone) else null
 
         // A file without a date of its own gets the mail's: the day it was sent, never one still to come.
         val now = clock.instant()
@@ -166,8 +167,19 @@ class MailIntake(
             )
         val preview = importer.preview()
         preview.skipped.forEach { (relative, reason) -> left += MailLeft(relative, reason) }
-        val plans = importer.propose(preview)
-        plans.forEach { vault.apply(it.id) }
+        val plans =
+            try {
+                importer.propose(preview).onEach { vault.apply(it.id) }
+            } catch (e: Throwable) {
+                // The files go with the workspace: a plan left waiting would ask the owner to import what is gone.
+                runCatching {
+                    vault
+                        .pendingPlans()
+                        .filter { plan -> plan.ops.any { it is ImportFile && Path.of(it.source).startsWith(files) } }
+                        .forEach { vault.reject(it.id) }
+                }
+                throw e
+            }
         val docs = plans.flatMap { plan -> plan.ops.filterIsInstance<ImportFile>().mapNotNull { it.id } }
         return MailTaken(mail, docs, there, left, ledger)
     }

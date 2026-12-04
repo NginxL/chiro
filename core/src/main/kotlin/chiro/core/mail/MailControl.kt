@@ -83,6 +83,12 @@ class MailControl(
     @Volatile
     private var lastRound: Instant? = null
 
+    /** How many documents the mail [one] just left for the bulk brake would bring. */
+    private var over = 0
+
+    /** Whether the owner was told that chiro's own file on mail cannot be read. */
+    private var unreadablePushed = false
+
     /** Looks at the accounts every [MailSettings.everyMinutes], from a minute after the start. */
     fun start(): MailControl {
         intake.sweep()
@@ -142,11 +148,12 @@ class MailControl(
     }
 
     fun views(): List<MailView> =
-        settings.get().accounts.map {
+        settings.get().accounts.map { account ->
+            val state = states.get(account.id).on(today())
             MailView(
-                it,
-                states.get(it.id).on(today()),
-                it.id in running,
+                account,
+                states.unreadable()?.let { state.copy(failure = it) } ?: state,
+                account.id in running,
             )
         }
 
@@ -204,6 +211,16 @@ class MailControl(
 
     private fun look(account: MailAccount) {
         val id = account.id
+        val unreadable = states.unreadable()
+        if (unreadable != null) {
+            // Where chiro stood in each folder is not known: no mail is read, marked or moved.
+            if (!unreadablePushed) {
+                unreadablePushed = true
+                warn("Mail: $unreadable")
+                notifier?.notice("chiro: mail is not read", "$unreadable See Mail in chiro.", urgent = false)
+            }
+            return
+        }
         states.update(id) { it.on(today()).copy(lastLook = now()) }
         val secret = password(account)
         if (secret.isNullOrEmpty()) {
@@ -218,6 +235,7 @@ class MailControl(
                 val notes = mutableListOf<String>()
                 var waiting = 0
                 var held = false
+                var broken: MailFailure? = null
                 // One account never keeps the others waiting for long: what is left waits for the next look.
                 val until = System.nanoTime() + LOOK.toNanos()
                 for (rule in account.folders) {
@@ -226,23 +244,24 @@ class MailControl(
                         waiting += session.open(rule.folder, write = false) { waitingIn(id, rule, it) }
                         continue
                     }
-                    val (left, stopped) = folder(account, rule, session, notes, until)
-                    waiting += left
-                    held = stopped
+                    val read = folder(account, rule, session, notes, until)
+                    waiting += read.waiting
+                    held = read.held
+                    broken = broken ?: read.failure
                 }
+                val failure = broken
                 val state =
                     states.update(id) {
-                        it.copy(
-                            lastSuccess = now(),
-                            failure = null,
-                            failures = 0,
-                            failurePushed = false,
-                            waiting = waiting,
-                            held = held,
-                            notes = notes.distinct(),
-                        )
+                        val read = it.copy(waiting = waiting, held = held, notes = notes.distinct())
+                        if (failure == null) {
+                            read.copy(lastSuccess = now(), failure = null, failures = 0, failurePushed = false)
+                        } else {
+                            read
+                        }
                     }
                 if (held) brakeHolds(account, state)
+                // A mail that failed its try stopped its folder, not the look: said once the others are read.
+                failure?.let { failed(account, it) }
             }
         } catch (e: MailFailure) {
             failed(account, e)
@@ -270,17 +289,24 @@ class MailControl(
         return folder.after(known.lastUid, 0).second
     }
 
-    /**
-     * One folder: the mail newer than the last chiro dealt with, oldest first. Returns how many
-     * still wait, and whether the bulk brake stopped the look.
-     */
+    /** How the look at one folder ended. */
+    private class FolderRead(
+        /** Mails that still wait in it. */
+        val waiting: Int,
+        /** Whether the bulk brake stopped the look. */
+        val held: Boolean,
+        /** A mail's try that failed: the folder waits at that mail for the next look. */
+        val failure: MailFailure? = null,
+    )
+
+    /** One folder: the mail newer than the last chiro dealt with, oldest first. */
     private fun folder(
         account: MailAccount,
         rule: MailFolder,
         session: ImapSession,
         notes: MutableList<String>,
         until: Long,
-    ): Pair<Int, Boolean> {
+    ): FolderRead {
         val id = account.id
         val move = rule.after == MailFolder.AFTER_MOVE
         if (move && !session.canMove) {
@@ -307,11 +333,13 @@ class MailControl(
             val (batch, total) = folder.after(last, limits.perRun)
             var dealt = 0
             var held = false
+            var failure: MailFailure? = null
             for (mail in batch) {
                 if (System.nanoTime() - until > 0) break
                 val state = states.get(id)
                 val room = state.allowed(account.dailyLimit) - state.taken
-                if (room <= 0) {
+                // Also a mail an earlier look found to bring more than is allowed: not fetched again to find out the same.
+                if (room <= 0 || neededAt(id, rule, mail.uid) > room) {
                     held = true
                     break
                 }
@@ -329,7 +357,7 @@ class MailControl(
                 try {
                     if (!one(account, rule, folder, mail, canMove = session.canMove, notes, room)) {
                         // The mail would bring more than the brake allows: it waits, whole, and so does what follows.
-                        trying(id, rule, validity, last = mail.uid - 1, uid = mail.uid, tries = tried)
+                        trying(id, rule, validity, last = mail.uid - 1, uid = mail.uid, tries = tried, needs = over)
                         held = true
                         break
                     }
@@ -345,10 +373,12 @@ class MailControl(
                     // it was the disk or a busy vault; then the mail is left where it is, so that one
                     // mail never blocks a folder.
                     if (tried + 1 < MailFolderState.MOST_TRIES) {
-                        throw e as? MailFailure
+                        // This folder waits at the mail for the next look; the account's other folders are still read.
+                        failure = e as? MailFailure
                             ?: MailFailure(
                                 "chiro could not import a mail from ${rule.folder}: ${e.javaClass.simpleName}.",
                             )
+                        break
                     }
                     val why = if (e is MailFailure) "the mail server did not hand it out" else gaveUp
                     refused(account, rule, null, null, null, MailRefused.Why.UNREADABLE.wire, why)
@@ -356,9 +386,21 @@ class MailControl(
                 position(id, rule, validity, mail.uid)
                 dealt++
             }
-            (total - dealt) to held
+            FolderRead(total - dealt, held, failure)
         }
     }
+
+    /** How many documents the mail [uid] of [rule]'s folder would bring, as a look found that left it for the bulk brake; 0 when none did. */
+    private fun neededAt(
+        id: String,
+        rule: MailFolder,
+        uid: Long,
+    ): Int =
+        states
+            .get(id)
+            .folders[rule.folder]
+            ?.takeIf { it.heldUid == uid }
+            ?.heldNeeds ?: 0
 
     private fun position(
         id: String,
@@ -381,7 +423,11 @@ class MailControl(
             ?.takeIf { it.stuckUid == uid }
             ?.stuckTries ?: 0
 
-    /** Writes down that the mail [uid] has been tried [tries] times, with the folder's position still before it. */
+    /**
+     * Writes down that the mail [uid] has been tried [tries] times, with the folder's position
+     * still before it; with [needs], that it would bring that many documents and waits for the
+     * bulk brake.
+     */
     private fun trying(
         id: String,
         rule: MailFolder,
@@ -389,17 +435,19 @@ class MailControl(
         last: Long,
         uid: Long,
         tries: Int,
+        needs: Int = 0,
     ) {
         states.update(id) {
             val lastUid = it.folders[rule.folder]?.lastUid ?: last
             val state =
-                if (tries >
-                    0
-                ) {
-                    MailFolderState(validity, lastUid, uid, tries)
-                } else {
-                    MailFolderState(validity, lastUid)
-                }
+                MailFolderState(
+                    validity,
+                    lastUid,
+                    stuckUid = uid.takeIf { tries > 0 },
+                    stuckTries = tries,
+                    heldUid = uid.takeIf { needs > 0 },
+                    heldNeeds = needs,
+                )
             it.copy(folders = it.folders + (rule.folder to state))
         }
     }
@@ -476,7 +524,10 @@ class MailControl(
                 finish(rule, folder, waiting.uid, canMove, notes)
                 return true
             }
-            if (taken.over > 0) return false
+            if (taken.over > 0) {
+                over = taken.over
+                return false
+            }
             val time = now()
             val left =
                 taken.left.map {
