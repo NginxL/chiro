@@ -84,8 +84,9 @@ class MailParser(
     ): ParsedMail {
         val size = Files.size(raw)
         if (size > limits.maxBytes) throw tooLarge()
-        Files.newInputStream(raw).use { prescan(it) }
-        val walk = Walk(into)
+        val budget = Budget()
+        Files.newInputStream(raw).use { prescan(it, budget) }
+        val walk = Walk(into, budget)
         try {
             SharedFileInputStream(raw.toFile()).use { stream ->
                 val message = MimeMessage(session, stream)
@@ -128,51 +129,69 @@ class MailParser(
      * - what could be headers: the block the mail starts with, at most [MailLimits.maxHeaderBytes],
      *   and what follows each such line up to the next empty one, in bytes and in lines.
      *
-     * A line ends with CR LF, with LF or with CR alone: the library takes all three.
+     * A line ends as the library ends one: with LF, with CR, with CR LF, or with CR CR LF, which
+     * some programs write and the library reads as one line end. Read as two, the second would
+     * look like the empty line that ends the headers, and every line after it would go uncounted.
+     *
+     * The header lines of a mail and of the mails attached to it are counted together ([budget]):
+     * each attached mail is passed again, and its lines are no cheaper than the outer mail's.
      */
-    private fun prescan(input: InputStream) {
+    private fun prescan(
+        input: InputStream,
+        budget: Budget,
+    ) {
         var top = true
         var inHeader = true
         var topBytes = 0L
-        var partBytes = 0L
-        var headerLines = 0L
         var lineLength = 0L
         var dashes = 0
-        var boundaryLines = 0L
-        var last = -1
         val stream = input as? BufferedInputStream ?: BufferedInputStream(input, 1 shl 16)
         while (true) {
             val b = stream.read()
             if (b < 0) break
             if (inHeader) {
-                if (top) topBytes++ else partBytes++
-                if (topBytes > limits.maxHeaderBytes || partBytes > MAX_PART_HEADER_BYTES) throw headersTooLarge()
+                if (top) topBytes++ else budget.partHeaderBytes++
+                if (topBytes > limits.maxHeaderBytes ||
+                    budget.partHeaderBytes > MAX_PART_HEADER_BYTES
+                ) {
+                    throw headersTooLarge()
+                }
             }
             if (b == '\n'.code || b == '\r'.code) {
-                // The LF of a CR LF ends the line its CR ended already.
-                if (!(b == '\n'.code && last == '\r'.code)) {
-                    if (inHeader && ++headerLines > MAX_HEADER_LINES) throw headersTooLarge()
-                    when {
-                        dashes == 2 -> {
-                            if (++boundaryLines > limits.maxParts * BOUNDARY_ROOM) throw tooManyParts()
-                            // What follows a boundary is a part's headers, up to the next empty line.
-                            top = false
-                            inHeader = true
-                        }
-                        lineLength == 0L -> {
-                            top = false
-                            inHeader = false
-                        }
-                    }
-                    lineLength = 0
-                    dashes = 0
+                if (b == '\r'.code) {
+                    // CR LF and CR CR LF are one line end; a CR before anything else is one by itself.
+                    stream.mark(2)
+                    var next = stream.read()
+                    if (next == '\r'.code) next = stream.read()
+                    if (next != '\n'.code) stream.reset()
                 }
+                if (inHeader && ++budget.headerLines > MAX_HEADER_LINES) throw headersTooLarge()
+                when {
+                    dashes == 2 -> {
+                        if (++budget.boundaryLines > limits.maxParts * BOUNDARY_ROOM) throw tooManyParts()
+                        // What follows a boundary is a part's headers, up to the next empty line.
+                        top = false
+                        inHeader = true
+                    }
+                    lineLength == 0L -> {
+                        top = false
+                        inHeader = false
+                    }
+                }
+                lineLength = 0
+                dashes = 0
             } else {
                 if (lineLength < 2 && b == '-'.code && dashes.toLong() == lineLength) dashes++
                 lineLength++
             }
-            last = b
         }
+    }
+
+    /** What the first passes over one mail have counted, the mails attached to it included. */
+    private class Budget {
+        var headerLines = 0L
+        var partHeaderBytes = 0L
+        var boundaryLines = 0L
     }
 
     private fun headersTooLarge() = MailRefused(MailRefused.Why.TOO_LARGE, "This mail's headers are too large.")
@@ -186,7 +205,8 @@ class MailParser(
         addresses(runCatching { message.getHeader("From", ",") }.getOrNull())
 
     private fun subject(message: MimeMessage): String? {
-        val raw = header(message, "Subject") ?: return null
+        // Cut before anything is decoded: a subject is a line, and the header may be a megabyte.
+        val raw = header(message, "Subject")?.take(MAX_RAW_SUBJECT) ?: return null
         val decoded = runCatching { MimeUtility.decodeText(MimeUtility.unfold(raw)) }.getOrDefault(raw)
         return decoded
             .replace(Regex("""\s+"""), " ")
@@ -200,6 +220,7 @@ class MailParser(
     /** One walk over a mail's parts, counting what it sees against the limits. */
     private inner class Walk(
         private val into: Path,
+        private val budget: Budget,
     ) {
         val files = mutableListOf<MailFile>()
         val left = mutableListOf<MailLeft>()
@@ -240,7 +261,7 @@ class MailParser(
                     if (encoded(part)) return leave(name, "an attached mail hidden in an encoding")
                     // The attached mail's own headers and parts, counted as the outer mail's were.
                     val bytes = raw(part) ?: return leave(name, "could not be read")
-                    bytes.use { prescan(it) }
+                    bytes.use { prescan(it, budget) }
                     val inner = content<Message>(part) ?: return leave(name, "could not be read")
                     part(inner, depth + 1, messages + 1)
                 }
@@ -277,14 +298,16 @@ class MailParser(
         private fun nameOf(part: Part): String? = runCatching { part.fileName }.getOrNull()?.let { MailFiles.clean(it) }
 
         private fun leaf(part: Part) {
+            // The type goes into what chiro writes down of a part it leaves: only if it reads as a type.
             val contentType =
                 runCatching { part.contentType }
                     .getOrNull()
                     ?.substringBefore(';')
                     ?.trim()
                     ?.lowercase()
+                    ?.takeIf { CONTENT_TYPE.matches(it) }
                     .orEmpty()
-            val given = runCatching { part.fileName }.getOrNull()
+            val given = runCatching { part.fileName }.getOrNull()?.take(MailFiles.MAX_RAW_NAME)
             val disposition = runCatching { part.disposition }.getOrNull()?.lowercase()
             val attachment = disposition == Part.ATTACHMENT
             val cleaned = MailFiles.clean(given)
@@ -322,10 +345,10 @@ class MailParser(
                 try {
                     part.inputStream.use { write(it, target) }
                 } catch (e: MailRefused) {
-                    Files.deleteIfExists(target)
+                    runCatching { Files.deleteIfExists(target) }
                     throw e
                 } catch (e: Exception) {
-                    Files.deleteIfExists(target)
+                    runCatching { Files.deleteIfExists(target) }
                     return leave(shown, "could not be read")
                 }
             when {
@@ -358,7 +381,7 @@ class MailParser(
             name: String,
             reason: String,
         ) {
-            if (left.size < MAX_LEFT) left += MailLeft(name, reason)
+            if (left.size < MAX_LEFT) left += MailLeft(name.take(MAX_LEFT_TEXT), reason.take(MAX_LEFT_TEXT))
         }
 
         /** [name], or `name (2).ext` when the mail has two files of that name. */
@@ -401,6 +424,16 @@ class MailParser(
     companion object {
         /** A subject is a line, not a text. */
         const val MAX_SUBJECT = 200
+        private const val MAX_RAW_SUBJECT = 4_000
+
+        /** The most addresses chiro reads from one header. */
+        private const val MAX_ADDRESSES = 50
+
+        /** What chiro writes down of a part it left: its name and the reason, each a line. */
+        private const val MAX_LEFT_TEXT = 200
+
+        /** A content type as a mail may name one: `application/pdf`. Anything else is no type. */
+        private val CONTENT_TYPE = Regex("""[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}""")
 
         /** The most parts chiro names as left, per mail. */
         private const val MAX_LEFT = 50
@@ -427,6 +460,7 @@ class MailParser(
             return runCatching { InternetAddress.parseHeader(header, false) }
                 .getOrNull()
                 .orEmpty()
+                .take(MAX_ADDRESSES)
                 .mapNotNull {
                     it.address
                         ?.trim()

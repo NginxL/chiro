@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.cert.CertificateException
 import java.time.Duration
+import java.util.Base64
 import java.util.Properties
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLSocketFactory
@@ -46,7 +47,14 @@ class MailFailure(
 class ImapSession private constructor(
     private val store: IMAPStore,
     private val password: String,
+    private val user: String,
 ) : AutoCloseable {
+    /**
+     * Whether the connection still stands (asks the server). After a failure it tells the two
+     * kinds apart: the server said no to one thing, or the server is gone.
+     */
+    val alive: Boolean get() = runCatching { store.isConnected }.getOrDefault(false)
+
     /** Whether the server can move one mail without touching another: `MOVE`, or `UIDPLUS` for a copy and a `UID EXPUNGE`. */
     val canMove: Boolean get() = guarded { store.hasCapability("MOVE") || store.hasCapability("UIDPLUS") }
 
@@ -134,7 +142,11 @@ class ImapSession private constructor(
             guarded {
                 val message = folder.getMessageByUID(uid) as? IMAPMessage ?: return@guarded false
                 message.peek = true
-                Capped(Files.newOutputStream(into), max).use { message.writeTo(it) }
+                Capped(
+                    Files.newOutputStream(into),
+                    max,
+                    System.nanoTime() + DOWNLOAD.toNanos(),
+                ).use { message.writeTo(it) }
                 true
             }
 
@@ -182,13 +194,18 @@ class ImapSession private constructor(
         } catch (e: MailRefused) {
             throw e
         } catch (e: Exception) {
-            throw failure(e, password)
+            throw failure(e, password, user = user)
         }
 
-    /** Stops a download past [max] bytes: the size a server names is its word, not a fact. */
+    /**
+     * Stops a download past [max] bytes: the size a server names is its word, not a fact. And past
+     * [deadline] (of `System.nanoTime`): a server that sends a byte a minute never times out on a
+     * read, and would hold the one thread that reads every account.
+     */
     private class Capped(
         private val out: OutputStream,
         private val max: Long,
+        private val deadline: Long,
     ) : OutputStream() {
         private var written = 0L
 
@@ -196,6 +213,9 @@ class ImapSession private constructor(
             written += n
             if (written > max) {
                 throw MailRefused(MailRefused.Why.TOO_LARGE, "A mail may have at most ${max shr 20} MiB.")
+            }
+            if (System.nanoTime() - deadline > 0) {
+                throw MailFailure("The mail server took more than ${DOWNLOAD.toMinutes()} minutes to send one mail.")
             }
         }
 
@@ -224,6 +244,9 @@ class ImapSession private constructor(
         private val CONNECT = Duration.ofSeconds(20)
         private val READ = Duration.ofSeconds(60)
 
+        /** The longest one mail may take to arrive. */
+        private val DOWNLOAD = Duration.ofMinutes(10)
+
         /**
          * Connects to [account] and logs in with [password]. [trust] replaces the JVM's trust store
          * for the connection: only tests pass it, for a test server's own certificate.
@@ -248,7 +271,7 @@ class ImapSession private constructor(
                 runCatching { store.close() }
                 throw MailFailure("No encrypted connection to ${account.host.trim()}:${account.portInUse}.")
             }
-            return ImapSession(store, password)
+            return ImapSession(store, password, account.user)
         }
 
         /** How chiro talks to a mail server: what [connect] gives the mail library. */
@@ -287,11 +310,14 @@ class ImapSession private constructor(
             e: Throwable,
             password: String?,
             account: MailAccount? = null,
+            user: String? = account?.user,
         ): MailFailure {
+            fun masked(raw: String?) = masked(raw, password, user)
+
             val causes = generateSequence(e) { it.cause.takeIf { c -> c !== it } }.take(8).toList()
             val where = account?.let { "${it.host.trim()}:${it.portInUse}" } ?: "the mail server"
             val server = account?.let { "The server $where" } ?: "The mail server"
-            val said = masked(e.message, password)
+            val said = masked(e.message)
             return when {
                 e is AuthenticationFailedException ->
                     MailFailure("The mail server refused the login" + (said?.let { ": $it" } ?: "."), login = true)
@@ -300,14 +326,14 @@ class ImapSession private constructor(
                     MailFailure(
                         "The certificate of $where could not be verified, so chiro did not log in" +
                             (
-                                masked(causes.first { it is CertificateException }.message, password)?.let { ": $it" }
+                                masked(causes.first { it is CertificateException }.message)?.let { ": $it" }
                                     ?: "."
                             ),
                     )
                 causes.any { it is SSLException } ->
                     MailFailure(
                         "No encrypted connection to $where" +
-                            (masked(causes.first { it is SSLException }.message, password)?.let { ": $it" } ?: "."),
+                            (masked(causes.first { it is SSLException }.message)?.let { ": $it" } ?: "."),
                     )
                 causes.any { it is UnknownHostException } ->
                     MailFailure(
@@ -324,13 +350,32 @@ class ImapSession private constructor(
         private const val MOST_SAID = 300
         private val BLANKS = Regex("""[\s\p{Cc}\p{Cf}]+""")
 
-        /** [raw] on one line, without [password], at most [MOST_SAID] characters; null when it says nothing. */
+        /**
+         * [raw] on one line, without [password], at most [MOST_SAID] characters; null when it says
+         * nothing. The password is taken out in every form a login sends it in, since a server may
+         * answer with what it was sent: as it is, quoted, and in base64 alone or with [user].
+         */
         internal fun masked(
             raw: String?,
             password: String?,
+            user: String? = null,
         ): String? {
             var text = raw ?: return null
-            if (!password.isNullOrEmpty()) text = text.replace(password, "(password)")
+            if (!password.isNullOrEmpty()) {
+                val quoted = password.replace("\\", "\\\\").replace("\"", "\\\"")
+                val logins =
+                    listOfNotNull(
+                        password,
+                        user?.let { "\u0000$it\u0000$password" },
+                        user?.let { "$it\u0000$it\u0000$password" },
+                    )
+                        // Without the padding: a server may cut it, or go on behind it.
+                        .map { Base64.getEncoder().encodeToString(it.toByteArray()).trimEnd('=') }
+                (listOf(password, quoted) + logins).filter { it.isNotEmpty() }.forEach {
+                    text =
+                        text.replace(it, "(password)")
+                }
+            }
             text = text.replace(BLANKS, " ").trim()
             return when {
                 text.isEmpty() -> null

@@ -159,6 +159,22 @@ class ImapSessionTest {
             "Login failed for erika with (password)",
             ImapSession.masked("Login failed for erika\r\n  with $PASSWORD", PASSWORD),
         )
+        // As a login sends it: quoted, and in base64 alone or with the login name.
+        val user = "erika@postfach.example"
+        val plain =
+            java.util.Base64
+                .getEncoder()
+                .encodeToString("\u0000$user\u0000$PASSWORD".toByteArray())
+        val alone =
+            java.util.Base64
+                .getEncoder()
+                .encodeToString(PASSWORD.toByteArray())
+        for (echo in listOf("BAD AUTHENTICATE PLAIN $plain", "NO $alone is wrong", "BAD LOGIN $user \"$PASSWORD\"")) {
+            val said = ImapSession.masked(echo, PASSWORD, user)!!
+            assertTrue("(password)" in said, said)
+            assertFalse(PASSWORD in said || plain.trimEnd('=') in said || alone.trimEnd('=') in said, said)
+        }
+        assertEquals("NO \"(password)\"", ImapSession.masked("NO \"a\\\\b\\\"c\"", "a\\b\"c", user))
         assertNull(ImapSession.masked(" \r\n", PASSWORD))
         assertNull(ImapSession.masked(null, PASSWORD))
         assertEquals(301, ImapSession.masked("x".repeat(5000), PASSWORD)!!.length)

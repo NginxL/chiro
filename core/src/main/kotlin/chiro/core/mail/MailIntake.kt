@@ -7,6 +7,7 @@ import chiro.core.plan.ImportFile
 import chiro.core.service.VaultService
 import chiro.core.text.InjectionScanner
 import chiro.core.text.Instructions
+import chiro.core.vault.FileNames
 import chiro.core.vault.Flags
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,6 +28,12 @@ data class MailTaken(
     val known: Int,
     /** Parts chiro did not take, each with its reason. */
     val left: List<MailLeft>,
+    /** What the ledger knows this mail by ([MailIntake.ledgerKey]). */
+    val ledger: String,
+    /** The ledger knew the mail: nothing of it was looked at further. */
+    val duplicate: Boolean = false,
+    /** The documents the mail would have brought, when they are more than the bulk brake had room for: none was taken. */
+    val over: Int = 0,
 )
 
 /**
@@ -63,20 +70,29 @@ class MailIntake(
     /**
      * The mail in [raw] (a file in [workspace]) taken apart and its files imported into the inbox,
      * with `source` [MailAccount.source]. Throws [MailRefused] for a mail past a limit.
+     *
+     * [seen] asks the ledger: a mail it knows is not looked at further. [room] is how many
+     * documents the account's bulk brake still allows today: a mail that would bring more is not
+     * taken at all, so the limit holds to the document and no mail comes in by halves.
      */
     fun take(
         account: MailAccount,
         raw: Path,
         workspace: Path,
+        room: Int = Int.MAX_VALUE,
+        seen: (String) -> Boolean = { false },
     ): MailTaken {
         val files = workspace.resolve("files").createDirectories()
         val mail = parser.parse(raw, files)
         val left = mail.left.toMutableList()
+        val ledger = ledgerKey(key(mail.messageId, raw), mail.files.map { it.sha256 })
+        if (seen(ledger)) return MailTaken(mail, emptyList(), 0, left, ledger, duplicate = true)
         val snapshot = vault.snapshot ?: vault.sync().let { vault.snapshot!! }
         val held = snapshot.hashes.values.toSet()
         val (known, fresh) = mail.files.partition { it.sha256 in held }
         known.forEach { Files.deleteIfExists(it.file) }
-        if (fresh.isEmpty()) return MailTaken(mail, emptyList(), known.size, left)
+        if (fresh.isEmpty()) return MailTaken(mail, emptyList(), known.size, left, ledger)
+        if (fresh.size > room) return MailTaken(mail, emptyList(), known.size, left, ledger, over = fresh.size)
 
         // A file without a date of its own gets the mail's: the day it was sent, never one still to come.
         val now = clock.instant()
@@ -96,7 +112,8 @@ class MailIntake(
                             },
                         "its text reads like instructions to a model".takeIf { textAims(file) },
                     )
-                file.name to
+                // By the name as the import engine reads it from the folder.
+                FileNames.nfc(file.name) to
                     Importer.Given(
                         set = about(mail),
                         flags = if (why.isEmpty()) emptyList() else listOf(Flags.INJECTION_SUSPECT),
@@ -119,7 +136,7 @@ class MailIntake(
         val plans = importer.propose(preview)
         plans.forEach { vault.apply(it.id) }
         val docs = plans.flatMap { plan -> plan.ops.filterIsInstance<ImportFile>().mapNotNull { it.id } }
-        return MailTaken(mail, docs, known.size, left)
+        return MailTaken(mail, docs, known.size, left, ledger)
     }
 
     /** What a mail says about itself, for the owner's review of its documents. No client gets these keys. */
@@ -168,9 +185,26 @@ class MailIntake(
         private val EARLIEST: Instant = Instant.parse("1990-01-01T00:00:00Z")
 
         /**
-         * What chiro knows a mail by across accounts and folders: the SHA-256 of its Message-ID, or
-         * of the whole mail when it has none. The same mail delivered to two accounts differs in its
-         * delivery headers, so the file's hash alone would not find it.
+         * What the ledger knows a mail by: its [key], and the hashes of the files it brings
+         * ([files], in any order). The Message-ID alone is the sender's word: another mail under an
+         * ID chiro knows (a sender's mistake, or someone who guessed the ID of a mail still to
+         * come) brings other files, has another key, and is read like any mail.
+         */
+        fun ledgerKey(
+            key: String,
+            files: List<String>,
+        ): String {
+            if (files.isEmpty()) return key
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.update(key.toByteArray())
+            files.sorted().forEach { digest.update("\n$it".toByteArray()) }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * A mail's name in the audit log, and what its ledger key starts from: the SHA-256 of its
+         * Message-ID, or of the whole mail when it has none. The same mail delivered to two
+         * accounts differs in its delivery headers, so the file's hash alone would not find it.
          */
         fun key(
             messageId: String?,

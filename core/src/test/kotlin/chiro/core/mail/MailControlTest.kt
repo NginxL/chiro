@@ -90,6 +90,7 @@ class MailControlTest {
         password: (MailAccount) -> String? = { PASSWORD },
         limits: MailLimits = MailLimits(),
         trusting: Boolean = true,
+        classifier: () -> chiro.core.classify.CloudClassifier? = { null },
     ) = MailControl(
         service,
         settings,
@@ -99,6 +100,7 @@ class MailControlTest {
         notifier,
         clock,
         warn = { warnings += it },
+        classifier = classifier,
         limits = limits,
         connect = { a, secret -> ImapSession.connect(a, secret, if (trusting) MailTestServer.trust else null) },
     ).also { controls += it }
@@ -268,19 +270,36 @@ class MailControlTest {
             MailSamples.mail(
                 from = "service@musterbank.example",
                 subject = "Ihr Kontoauszug",
-                // Each account's copy differs: here by the text, as two deliveries differ by their headers.
+                // Each account's copy differs, as two deliveries differ by their headers.
                 body = "Zugestellt an $to",
                 id = "<auszug-11@musterbank.example>",
-                files = listOf(Attached("Kontoauszug $to.pdf", pdf + to.toByteArray(), "application/pdf")),
+                files = listOf(Attached("Kontoauszug.pdf", pdf, "application/pdf")),
             )
         erika.deliver(copy("erika"))
         max.deliver(copy("max"))
         val control = control()
         control.run(account())
+        // The vault no longer holds the file's bytes, as after OCR rewrote a scan: only the ledger knows the mail.
+        val taken = fromMail().single()
+        Files.write(vault.resolve(taken.path), pdf + "\n% gelesen\n".toByteArray())
+        service.sync()
         control.run(account(id = "zweitpost", user = "max"))
         assertEquals(1, fromMail().size)
         assertTrue(fromMail("zweitpost").isEmpty())
         assertEquals(1, auditOf("known").size)
+    }
+
+    @Test
+    fun `another mail under a Message-ID chiro knows is read like any mail`() {
+        // The Message-ID is the sender's word: someone who guessed one must not keep the real mail out.
+        erika.deliver(invoice(1, id = "<rechnung@stadtwerke-musterstadt.example>"))
+        val control = control()
+        control.run(account())
+        erika.deliver(invoice(2, id = "<rechnung@stadtwerke-musterstadt.example>"))
+        control.run(account())
+        assertEquals(2, fromMail().size)
+        assertEquals(2, auditOf("added").size)
+        assertTrue(auditOf("known").isEmpty())
     }
 
     @Test
@@ -366,6 +385,79 @@ class MailControlTest {
     }
 
     @Test
+    fun `a mail that would cross the daily limit waits whole until the owner lifts the brake`() {
+        fun files(vararg names: String) =
+            names.map { Attached("$it.pdf", MailSamples.pdf("Hausverwaltung Musterstadt", it), "application/pdf") }
+        erika.deliver(MailSamples.mail(subject = "Abrechnung", files = files("Nebenkosten 2025")))
+        erika.deliver(MailSamples.mail(subject = "Anlagen", files = files("Heizung", "Wasser", "Müll")))
+        erika.deliver(MailSamples.mail(subject = "Nachtrag", files = files("Nachtrag")))
+        val account = account(dailyLimit = 2)
+        val control = control()
+        control.run(account)
+        // One document came in; the mail with three would make four of a limit of two.
+        assertEquals(1, fromMail().size)
+        assertTrue(states.get(ACCOUNT).held)
+        assertEquals(2, states.get(ACCOUNT).waiting)
+        assertEquals(1, pushes.size, pushes.toString())
+        assertEquals(1, auditOf("added").size, "nothing of the held mail is written down as taken")
+
+        settings.save(MailSettings(listOf(account)))
+        assertTrue(control.lift(ACCOUNT))
+        control.run(account)
+        assertEquals(4, fromMail().size, "after the lift the mail comes in whole")
+        assertTrue(states.get(ACCOUNT).held, "and the next one waits")
+        assertEquals(3, mailbox().messages.size)
+    }
+
+    @Test
+    fun `an error while a mail is imported neither ends the looks nor blocks the folder`() {
+        erika.deliver(invoice(1))
+        erika.deliver(invoice(2))
+        var broken = true
+        // An error, not an exception: what a file built to exhaust a parser ends in.
+        val control = control(classifier = { if (broken) throw StackOverflowError() else null })
+        val account = account()
+        repeat(2) { control.run(account) }
+        assertTrue(fromMail().isEmpty())
+        assertEquals("chiro could not import a mail from INBOX: StackOverflowError.", states.get(ACCOUNT).failure)
+        // The third try is the last: the mail is left, and named on the page.
+        control.run(account)
+        assertEquals(
+            "chiro could not import it",
+            states
+                .get(ACCOUNT)
+                .left
+                .single()
+                .reason,
+        )
+        broken = false
+        control.run(account)
+        assertEquals("Rechnung 2.pdf", fromMail().single().meta.raw["imported_from"])
+        assertNull(states.get(ACCOUNT).failure)
+        assertEquals(2, mailbox().messages.size, "the mail chiro left is still there")
+    }
+
+    @Test
+    fun `a folder the server numbered anew is not read from the start`() {
+        erika.deliver(invoice(1))
+        erika.deliver(invoice(2))
+        val account = account(folders = listOf(MailFolder("INBOX")))
+        val control = control()
+        control.run(account)
+        assertTrue(fromMail().isEmpty(), "the rule starts with the next mail")
+        // The server gives the folder a new numbering: where chiro stood means nothing now.
+        states.update(ACCOUNT) { state ->
+            state.copy(folders = state.folders.mapValues { it.value.copy(uidValidity = it.value.uidValidity + 1) })
+        }
+        control.run(account)
+        assertTrue(fromMail().isEmpty(), "the mail that was there before is still not taken")
+        assertTrue(states.get(ACCOUNT).notes.any { "numbered INBOX anew" in it }, states.get(ACCOUNT).notes.toString())
+        erika.deliver(invoice(3))
+        control.run(account)
+        assertEquals("Rechnung 3.pdf", fromMail().single().meta.raw["imported_from"])
+    }
+
+    @Test
     fun `a mail larger than the limit stays in the mailbox and is named on the page`() {
         erika.deliver(
             MailSamples.mail(
@@ -442,8 +534,9 @@ class MailControlTest {
         repeat(4) { control.run(account()) }
         val state = states.get(ACCOUNT)
         assertEquals(4, state.failures)
-        assertTrue(state.failure!!.startsWith("The mail server refused the login"), state.failure)
-        assertFalse(PASSWORD in state.failure!!, state.failure)
+        val failure = assertNotNull(state.failure)
+        assertTrue(failure.startsWith("The mail server refused the login"), failure)
+        assertFalse(PASSWORD in failure, failure)
         assertFalse(warnings.any { PASSWORD in it }, warnings.toString())
         assertEquals(1, pushes.size)
         assertFalse(pushes.any { PASSWORD in it })

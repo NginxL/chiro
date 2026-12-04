@@ -293,6 +293,68 @@ class MailParserTest {
     }
 
     @Test
+    fun `header lines that end with CR CR LF are counted as the library reads them`() {
+        // The mail library reads CR CR LF as one line end: the second header is a header to it.
+        val read = jakarta.mail.internet.InternetHeaders("A: 1\r\r\nB: 2\r\r\n\r\nText".byteInputStream())
+        assertEquals("2", read.getHeader("B", null))
+        // Read as a line end and an empty line, the headers would seem to end after the first one.
+        val top =
+            buildString {
+                append("From: a@beispiel.example\r\r\nSubject: x\r\r\n")
+                repeat(60_000) { append("a\r\r\n") }
+                append("\r\nText\r\n")
+            }
+        assertEquals(MailRefused.Why.TOO_LARGE, assertFailsWith<MailRefused> { parseBytes(top.toByteArray()) }.why)
+        val part =
+            buildString {
+                append("From: a@beispiel.example\r\nSubject: x\r\nMIME-Version: 1.0\r\n")
+                append("Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\r\n")
+                repeat(60_000) { append("a\r\r\n") }
+                append("\r\nText\r\n--b--\r\n")
+            }
+        assertEquals(MailRefused.Why.TOO_LARGE, assertFailsWith<MailRefused> { parseBytes(part.toByteArray()) }.why)
+        // A mail written that way by a program that means no harm is still read.
+        val harmless = parseBytes("From: a@beispiel.example\r\r\nSubject: Termin\r\r\n\r\r\nText\r\r\n".toByteArray())
+        assertEquals("Termin", harmless.subject)
+    }
+
+    @Test
+    fun `the header lines of attached mails are counted together with the mail's own`() {
+        fun mail(lines: Int) =
+            buildString {
+                append("From: a@beispiel.example\nSubject: Weitergeleitet\nMIME-Version: 1.0\n")
+                append("Content-Type: multipart/mixed; boundary=\"b\"\n\n")
+                repeat(3) {
+                    append("--b\nContent-Type: message/rfc822\n\nFrom: b@beispiel.example\n")
+                    repeat(lines) { append("a\n") }
+                    append("\nText\n")
+                }
+                append("--b--\n")
+            }
+        // Each attached mail alone is within the limit; the three together are not.
+        assertEquals(MailRefused.Why.TOO_LARGE, assertFailsWith<MailRefused> { parseRaw(mail(20_000)) }.why)
+        assertTrue(parseRaw(mail(200)).left.isEmpty())
+    }
+
+    @Test
+    fun `what chiro writes down of a part it leaves is short, whatever the part calls itself`() {
+        val mail =
+            parseRaw(
+                "From: a@beispiel.example\nSubject: x\nMIME-Version: 1.0\n" +
+                    "Content-Type: multipart/mixed; boundary=\"b\"\n\n" +
+                    "--b\nContent-Type: application/" + "x".repeat(100_000) +
+                    "\nContent-Disposition: attachment\n\nInhalt\n" +
+                    "--b\nContent-Type: application/x-etwas\nContent-Disposition: attachment\n\nInhalt\n" +
+                    "--b--\n",
+            )
+        assertEquals(listOf("an unnamed part", "an unnamed application/x-etwas"), mail.left.map { it.name })
+        assertEquals(
+            listOf("not a type chiro takes (unknown)", "not a type chiro takes (application/x-etwas)"),
+            mail.left.map { it.reason },
+        )
+    }
+
+    @Test
     fun `an attached mail's headers and parts are counted like the outer mail's`() {
         fun attached(inner: String) =
             buildString {

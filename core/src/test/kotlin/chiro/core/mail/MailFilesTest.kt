@@ -39,6 +39,31 @@ class MailFilesTest {
     }
 
     @Test
+    fun `a name stays in NFC when what is taken out stood between a letter and its accent`() {
+        val name = MailFiles.clean("Re\u200B\u0301sume\u2060\u0301.pdf")
+        assertEquals("Résumé.pdf", name)
+        assertEquals(java.text.Normalizer.normalize(name, java.text.Normalizer.Form.NFC), name)
+    }
+
+    @Test
+    fun `a name fits a file system that counts bytes`() {
+        val name = MailFiles.clean("契".repeat(140) + ".pdf")!!
+        assertTrue(name.toByteArray().size <= 200, "${name.toByteArray().size} bytes")
+        assertTrue(name.endsWith(".pdf") && name.startsWith("契"))
+        // Never half of a pair where the name is cut.
+        val pairs = MailFiles.clean("\uD83D\uDCF7".repeat(100) + ".jpg")!!
+        assertEquals(pairs, MailFiles.seen(pairs))
+        assertTrue(pairs.toByteArray().size <= 200 && pairs.endsWith(".jpg"))
+    }
+
+    @Test
+    fun `a megabyte of accents is cut before any work is done on it`() {
+        // Sorting the accents of one letter takes the square of their number: asked of all of them, hours.
+        val name = MailFiles.clean("a" + "\u0301\u0316".repeat(500_000) + ".pdf")!!
+        assertTrue(name.startsWith("á") && name.toByteArray().size <= 200, name.take(3))
+    }
+
+    @Test
     fun `a name that names nothing is none`() {
         for (name in listOf(
             null,

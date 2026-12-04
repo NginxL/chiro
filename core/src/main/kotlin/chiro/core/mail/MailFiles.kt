@@ -56,6 +56,12 @@ object MailFiles {
     private val BLANKS = Regex("""\s+""")
     private const val MAX_NAME = 150
 
+    /** A name's length in bytes: file systems count those, and a name of other scripts has three to a character. */
+    private const val MAX_NAME_BYTES = 200
+
+    /** What chiro reads of a name a mail gives, before any of the work on it: a megabyte of header is no name. */
+    const val MAX_RAW_NAME = 2_000
+
     fun isImage(extension: String): Boolean = extension.lowercase() in IMAGES
 
     /** The extension [name] ends with, lower case; null when it has none. */
@@ -82,23 +88,28 @@ object MailFiles {
      */
     fun clean(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
-        val decoded = runCatching { MimeUtility.decodeText(raw) }.getOrDefault(raw)
+        val given = raw.take(MAX_RAW_NAME)
+        val decoded = runCatching { MimeUtility.decodeText(given) }.getOrDefault(given)
         val last =
-            FileNames
-                .nfc(decoded)
+            decoded
                 .replace('\\', '/')
                 .substringAfterLast('/')
                 // Line breaks and tabs are blanks first, so the words on both sides stay apart.
                 .replace(BLANKS, " ")
-                .let { seen(it) }
+                // What no reader sees goes before NFC: taking it out can bring a letter and its accent together.
+                .let { FileNames.nfc(seen(it)) }
                 .replace(BLANKS, " ")
                 .trim()
         // A hidden file's name (`.profile`, `.pdf`) is a dot and a word: no name to keep.
         if (last.startsWith(".") && '.' !in last.trimStart('.')) return null
         var name = last.trimStart('.').trim()
-        if (name.length > MAX_NAME) {
-            val ext = extension(name)?.let { ".$it" }.orEmpty()
-            name = name.dropLast(ext.length).take(MAX_NAME - ext.length).trimEnd(' ', '.') + ext
+        val ext = extension(name)?.let { name.takeLast(it.length + 1) }.orEmpty()
+        if (name.length > MAX_NAME) name = name.dropLast(ext.length).take(MAX_NAME - ext.length).trimEnd(' ', '.') + ext
+        while (name.toByteArray(Charsets.UTF_8).size > MAX_NAME_BYTES) {
+            // One character less, whole: never half of a pair.
+            val stem = name.dropLast(ext.length)
+            if (stem.isEmpty()) return null
+            name = stem.substring(0, stem.offsetByCodePoints(stem.length, -1)).trimEnd(' ', '.') + ext
         }
         // A name that is only an extension, or only dots and blanks, names nothing.
         val stem = name.substringBeforeLast('.', name).trim(' ', '.')

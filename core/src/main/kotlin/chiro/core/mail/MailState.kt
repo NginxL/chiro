@@ -86,17 +86,20 @@ data class MailAccountState(
 @Serializable
 private data class MailStateFile(
     val accounts: Map<String, MailAccountState> = emptyMap(),
-    /** The mails chiro has taken or finished: the SHA-256 of each Message-ID, with the day it was seen. */
+    /** The mails chiro has taken or finished, each by its key ([MailIntake.ledgerKey]), with the day it was seen. */
     val seen: Map<String, String> = emptyMap(),
 )
 
 /**
  * `mail.json` in chiro's data folder: how each mail account stands, and the ledger of the mails
- * chiro has taken, by the hash of their Message-ID, so that the same mail in a second account or
- * in a folder read again is not taken twice. Never in the vault, and in no backup.
+ * chiro has taken, by a hash of their Message-ID and of the files they brought, so that the same
+ * mail in a second account or in a folder read again is not taken twice. Never in the vault, and
+ * in no backup.
  */
 class MailStateStore(
     val file: Path,
+    /** The most mails the ledger remembers at once. */
+    private val mostSeen: Int = MOST_SEEN,
 ) {
     private val json =
         Json {
@@ -144,7 +147,7 @@ class MailStateStore(
         if (id in all.accounts) write(all.copy(accounts = all.accounts - id))
     }
 
-    /** Whether chiro has taken or finished the mail with this [key] ([MailIntake.key]) before. */
+    /** Whether chiro has taken or finished the mail with this [key] ([MailIntake.ledgerKey]) before. */
     @Synchronized
     fun seen(key: String): Boolean = key in read().seen
 
@@ -156,12 +159,24 @@ class MailStateStore(
     ) {
         val all = read()
         val oldest = day.minusDays(KEEP_DAYS).toString()
-        write(all.copy(seen = all.seen.filterValues { it >= oldest } + (key to day.toString())))
+        var seen = all.seen.filterValues { it >= oldest } + (key to day.toString())
+        // Never more than a file can hold lightly: the oldest go first.
+        if (seen.size > mostSeen) {
+            seen =
+                seen.entries
+                    .sortedByDescending { it.value }
+                    .take(mostSeen)
+                    .associate { it.key to it.value }
+        }
+        write(all.copy(seen = seen))
     }
 
     companion object {
         /** How long a mail's Message-ID is remembered. A file's hash is known for as long as the vault holds it. */
         const val KEEP_DAYS = 730L
+
+        /** The most mails remembered at once. */
+        const val MOST_SEEN = 100_000
 
         /** `mail.json` in chiro's data folder, else in the vault's `.chiro/` for a run without one. */
         fun locate(

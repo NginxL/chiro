@@ -89,7 +89,8 @@ class MailControl(
             val last = lastRound
             if (last != null && Duration.between(last, clock.instant()) < every) return
             runAll()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // An error too: one that leaves this method would end the schedule for good, without a word.
             warn("Mail: a look broke off: ${e.javaClass.simpleName}")
         }
     }
@@ -112,7 +113,7 @@ class MailControl(
             executor.execute {
                 try {
                     run(account)
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     warn("Mail: a look at ${account.name} broke off: ${e.javaClass.simpleName}")
                 }
             }
@@ -180,13 +181,15 @@ class MailControl(
                 val notes = mutableListOf<String>()
                 var waiting = 0
                 var held = false
+                // One account never keeps the others waiting for long: what is left waits for the next look.
+                val until = System.nanoTime() + LOOK.toNanos()
                 for (rule in account.folders) {
                     if (held) {
                         // The brake holds: only count what waits here.
                         waiting += session.open(rule.folder, write = false) { waitingIn(id, rule, it) }
                         continue
                     }
-                    val (left, stopped) = folder(account, rule, session, notes)
+                    val (left, stopped) = folder(account, rule, session, notes, until)
                     waiting += left
                     held = stopped
                 }
@@ -206,8 +209,9 @@ class MailControl(
             }
         } catch (e: MailFailure) {
             failed(account, e)
-        } catch (e: Exception) {
-            // Whatever it was, its text may quote a mail or a login: only its kind is kept.
+        } catch (e: Throwable) {
+            // Whatever it was, its text may quote a mail or a login: only its kind is kept. An error
+            // too (a mail that ran the memory or the stack out): the look failed, the thread goes on.
             failed(account, MailFailure("chiro could not finish the look: ${e.javaClass.simpleName}."))
         }
         val taken = states.get(id).taken - before
@@ -238,6 +242,7 @@ class MailControl(
         rule: MailFolder,
         session: ImapSession,
         notes: MutableList<String>,
+        until: Long,
     ): Pair<Int, Boolean> {
         val id = account.id
         val move = rule.after == MailFolder.AFTER_MOVE
@@ -252,8 +257,13 @@ class MailControl(
                 when {
                     // A folder chiro reads for the first time: from the next mail on, unless its rule says otherwise.
                     known == null -> if (rule.existing) 0 else folder.highestUid
-                    // The server numbered the folder anew: read it again; what was taken is known by its Message-ID.
-                    known.uidValidity != validity -> 0
+                    // The server numbered the folder anew, and where chiro stood means nothing now. As for a
+                    // folder read for the first time: never the old mail unless the rule asks for it.
+                    known.uidValidity != validity -> {
+                        val from = if (rule.existing) "reads it from the start" else "goes on with the next mail"
+                        notes += "The server numbered ${rule.folder} anew, so chiro $from."
+                        if (rule.existing) 0 else folder.highestUid
+                    }
                     else -> known.lastUid
                 }
             if (known == null || known.uidValidity != validity) position(id, rule, validity, last)
@@ -261,32 +271,50 @@ class MailControl(
             var dealt = 0
             var held = false
             for (mail in batch) {
+                if (System.nanoTime() - until > 0) break
                 val state = states.get(id)
-                if (state.taken >= state.allowed(account.dailyLimit)) {
+                val room = state.allowed(account.dailyLimit) - state.taken
+                if (room <= 0) {
                     held = true
                     break
                 }
+                // Counted before the try, not after it failed: a mail that takes the whole process down
+                // with it is counted too, and cannot do so at every start for ever.
+                val tried = triesAt(id, rule, mail.uid)
+                val gaveUp = "chiro could not import it"
+                if (tried >= MailFolderState.MOST_TRIES) {
+                    refused(account, rule, null, null, null, MailRefused.Why.UNREADABLE.wire, gaveUp)
+                    position(id, rule, validity, mail.uid)
+                    dealt++
+                    continue
+                }
+                trying(id, rule, validity, last = mail.uid - 1, uid = mail.uid, tries = tried + 1)
                 try {
-                    one(account, rule, folder, mail, canMove = session.canMove, notes)
-                } catch (e: MailFailure) {
-                    throw e
-                } catch (e: Exception) {
-                    // Not the server: the import itself broke. A few tries, in case it was the disk or
-                    // a busy vault; then this mail is left where it is, so one mail never blocks a folder.
-                    if (stuck(id, rule, validity, last = mail.uid - 1, uid = mail.uid) < MailFolderState.MOST_TRIES) {
-                        throw MailFailure(
-                            "chiro could not import a mail from ${rule.folder}: ${e.javaClass.simpleName}.",
-                        )
+                    if (!one(account, rule, folder, mail, canMove = session.canMove, notes, room)) {
+                        // The mail would bring more than the brake allows: it waits, whole, and so does what follows.
+                        trying(id, rule, validity, last = mail.uid - 1, uid = mail.uid, tries = tried)
+                        held = true
+                        break
                     }
-                    refused(
-                        account,
-                        rule,
-                        null,
-                        null,
-                        null,
-                        MailRefused.Why.UNREADABLE.wire,
-                        "chiro could not import it",
-                    )
+                } catch (e: Throwable) {
+                    // The connection is gone: the look ends here, and the next one starts at this mail.
+                    // That is no try at the mail.
+                    if (e is MailFailure && !session.alive) {
+                        trying(id, rule, validity, last = mail.uid - 1, uid = mail.uid, tries = tried)
+                        throw e
+                    }
+                    // The server would not hand this one mail out, or the import itself broke, be it
+                    // by an error (a mail that ran the memory or the stack out). A few tries, in case
+                    // it was the disk or a busy vault; then the mail is left where it is, so that one
+                    // mail never blocks a folder.
+                    if (tried + 1 < MailFolderState.MOST_TRIES) {
+                        throw e as? MailFailure
+                            ?: MailFailure(
+                                "chiro could not import a mail from ${rule.folder}: ${e.javaClass.simpleName}.",
+                            )
+                    }
+                    val why = if (e is MailFailure) "the mail server did not hand it out" else gaveUp
+                    refused(account, rule, null, null, null, MailRefused.Why.UNREADABLE.wire, why)
                 }
                 position(id, rule, validity, mail.uid)
                 dealt++
@@ -304,27 +332,46 @@ class MailControl(
         states.update(id) { it.copy(folders = it.folders + (rule.folder to MailFolderState(validity, uid))) }
     }
 
-    /** Counts one more failed try at the mail [uid], with the folder's position still before it; returns the tries. */
-    private fun stuck(
+    /** How often chiro has tried the mail [uid] of [rule]'s folder without getting to its end. */
+    private fun triesAt(
+        id: String,
+        rule: MailFolder,
+        uid: Long,
+    ): Int =
+        states
+            .get(id)
+            .folders[rule.folder]
+            ?.takeIf { it.stuckUid == uid }
+            ?.stuckTries ?: 0
+
+    /** Writes down that the mail [uid] has been tried [tries] times, with the folder's position still before it. */
+    private fun trying(
         id: String,
         rule: MailFolder,
         validity: Long,
         last: Long,
         uid: Long,
-    ): Int {
-        val before = states.get(id).folders[rule.folder]
-        val tries = if (before?.stuckUid == uid) before.stuckTries + 1 else 1
-        val lastUid = before?.lastUid ?: last
+        tries: Int,
+    ) {
         states.update(id) {
-            it.copy(
-                folders =
-                    it.folders + (rule.folder to MailFolderState(validity, lastUid, uid, tries)),
-            )
+            val lastUid = it.folders[rule.folder]?.lastUid ?: last
+            val state =
+                if (tries >
+                    0
+                ) {
+                    MailFolderState(validity, lastUid, uid, tries)
+                } else {
+                    MailFolderState(validity, lastUid)
+                }
+            it.copy(folders = it.folders + (rule.folder to state))
         }
-        return tries
     }
 
-    /** One mail: fetched, known or taken, written into the audit log, and then left, marked or moved. */
+    /**
+     * One mail: fetched, known or taken, written into the audit log, and then left, marked or
+     * moved. False when it would bring more documents than [room], what the bulk brake still
+     * allows today: then nothing of it was taken, and it waits.
+     */
     private fun one(
         account: MailAccount,
         rule: MailFolder,
@@ -332,40 +379,41 @@ class MailControl(
         waiting: WaitingMail,
         canMove: Boolean,
         notes: MutableList<String>,
-    ) {
+        room: Int,
+    ): Boolean {
         val id = account.id
+        val tooLarge = "larger than ${limits.maxBytes shr 20} MiB"
         if (waiting.size > limits.maxBytes) {
-            return refused(
-                account,
-                rule,
-                null,
-                null,
-                null,
-                MailRefused.Why.TOO_LARGE.wire,
-                "larger than ${limits.maxBytes shr 20} MiB",
-            )
+            refused(account, rule, null, null, null, MailRefused.Why.TOO_LARGE.wire, tooLarge)
+            return true
         }
         val workspace = intake.workspace()
         try {
             val raw = workspace.resolve("mail.eml")
             try {
-                if (!folder.download(waiting.uid, raw, limits.maxBytes)) return
+                if (!folder.download(waiting.uid, raw, limits.maxBytes)) return true
             } catch (e: MailRefused) {
-                return refused(account, rule, null, null, null, e.why.wire, "larger than ${limits.maxBytes shr 20} MiB")
+                refused(account, rule, null, null, null, e.why.wire, tooLarge)
+                return true
             }
+            // The mail's name in the audit log: the hash of its Message-ID.
             val key = MailIntake.key(MailIntake.messageId(raw, limits.maxHeaderBytes), raw)
-            if (states.seen(key)) {
-                audit(account, "known", rule, null, key)
-                return finish(rule, folder, waiting.uid, canMove, notes)
-            }
             val taken =
                 try {
-                    intake.take(account, raw, workspace)
+                    intake.take(account, raw, workspace, room, states::seen)
                 } catch (e: MailRefused) {
                     val from = MailIntake.sender(raw, limits.maxHeaderBytes)
-                    return refused(account, rule, from, null, key, e.why.wire, e.message ?: e.why.wire)
+                    refused(account, rule, from, null, key, e.why.wire, e.message ?: e.why.wire)
+                    return true
                 }
             val from = taken.mail.from.singleOrNull()
+            if (taken.duplicate) {
+                // The same mail, in a second account or in a folder read again.
+                audit(account, "known", rule, from, key)
+                finish(rule, folder, waiting.uid, canMove, notes)
+                return true
+            }
+            if (taken.over > 0) return false
             val time = now()
             val left =
                 taken.left.map {
@@ -380,14 +428,14 @@ class MailControl(
                 }
             when {
                 taken.docs.isNotEmpty() -> {
-                    states.remember(key, today())
+                    states.remember(taken.ledger, today())
                     states.update(id) { it.copy(taken = it.taken + taken.docs.size, lastTaken = time).leaving(left) }
                     audit(account, "added", rule, from, key, docs = taken.docs)
                     finish(rule, folder, waiting.uid, canMove, notes)
                 }
                 taken.known > 0 -> {
                     // Every file of it is in the vault already: finished, with nothing added.
-                    states.remember(key, today())
+                    states.remember(taken.ledger, today())
                     states.update(id) { it.leaving(left) }
                     audit(account, "known", rule, from, key)
                     finish(rule, folder, waiting.uid, canMove, notes)
@@ -395,6 +443,7 @@ class MailControl(
                 // Nothing chiro takes: an ordinary mail. It stays as it is; parts it named are on the page.
                 else -> states.update(id) { it.leaving(left) }
             }
+            return true
         } finally {
             intake.done(workspace)
         }
@@ -526,6 +575,9 @@ class MailControl(
 
         /** How often the schedule asks whether a round is due. */
         private val TICK: Duration = Duration.ofMinutes(1)
+
+        /** The longest one look at one account takes before it leaves the rest for the next. */
+        private val LOOK: Duration = Duration.ofMinutes(15)
 
         /** A look that fails this often in a row is pushed to the owner's phone, once. */
         const val FAILURES_BEFORE_PUSH = 3
