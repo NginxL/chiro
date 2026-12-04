@@ -179,6 +179,8 @@ fun Application.chiroModule(
     backupSettings: java.nio.file.Path? = null,
     /** The environment backups read their secrets and paths from, before the web app's; tests give their own. */
     backupEnv: Map<String, String>? = null,
+    /** The owner's long work (imports, OCR runs); tests give their own. */
+    jobs: Jobs = Jobs(),
     /** Where mirrors live: `CHIRO_MIRRORS`, or `/data/mirrors`; null: none. */
     mirrorsRoot: java.nio.file.Path? = Mirrors.locate(),
     ocrTools: OcrTools? = OcrTools.fromEnvironment(),
@@ -387,7 +389,6 @@ fun Application.chiroModule(
     // OCR runs on a thread of its own, one inbox document at a time.
     val ocr = AtomicReference<OcrWorker?>()
     // The owner's OCR runs and imports from the web app, one at a time.
-    val jobs = Jobs()
     monitor.subscribe(ApplicationStopped) { jobs.close() }
     // The doctor: one check at a time, and once a day after the full scan, when nothing
     // else heavy runs.

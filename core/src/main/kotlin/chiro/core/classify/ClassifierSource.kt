@@ -9,8 +9,8 @@ import chiro.core.service.VaultService
 /**
  * The vault's cloud classifier as it stands now, or null: when `clients.yaml` has none, it is not
  * `active`, its provider is not set up, or that provider has no key. The server asks on every sync
- * and OCR result; the classifier is built again only when its entry, its provider or its key changes, and only then does [say] hear about it. Every
- * failed call goes to [warn].
+ * and OCR result; the classifier is built again only when its entry, its provider or its key
+ * changes, and only then does [say] hear about it. Every failed call goes to [warn].
  */
 class ClassifierSource(
     private val service: VaultService,
