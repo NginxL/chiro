@@ -200,7 +200,8 @@ in Clients names another provider and model), on the classifier view only:
 the folder tree without what is sealed, example file names, and per file its name
 and about 300 characters of redacted text; a file the rules place in a sealed folder never
 goes out. It is off until you set `active: true` in its entry in `clients.yaml` and give the
-server its provider's key, `ANTHROPIC_API_KEY` for Anthropic ([operations.md](operations.md)).
+server its provider's key, on the web app's AI providers page or as `ANTHROPIC_API_KEY` for
+Anthropic ([operations.md](operations.md)).
 `--no-cloud` keeps one run local; `--eval` then also shows what the classifier adds.
 
 Each file gets the canonical name (`YYYY-MM-DD Correspondent - Title.pdf`), from the date and

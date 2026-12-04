@@ -3,8 +3,11 @@
 #   cp .env.example .env          # then set CHIRO_PUBLIC_URL there
 #   mkdir -p vault data           # owned by you: chiro runs as CHIRO_UID:CHIRO_GID (1000)
 #   docker compose up -d
+#   docker compose exec -T chiro chiro keygen >> .env   # the master key, the one secret
+#   docker compose up -d
 #   docker compose logs chiro | grep -A5 Setup:
 #
+# Every other key and password is set in the web app, encrypted with the master key.
 # The companions are profiles, switched on in .env with one line: COMPOSE_PROFILES=ollama,pii,ntfy.
 # chiro finds them by their names here. Every setting is in docs/configuration.md.
 name: chiro
@@ -21,8 +24,8 @@ services:
     memswap_limit: ${CHIRO_MEMORY:-2g}
     ports:
       - "${CHIRO_WEB_PORT:-8090}:8080"
-    # Everything chiro reads comes from .env: its address, the companions' if elsewhere, the secrets,
-    # and the rclone remotes that backups to a cloud go through.
+    # Everything chiro reads comes from .env: its address, the companions' if elsewhere, and its
+    # master key. A key or password set there too counts before the one set in the web app.
     # Several instances beside one compose.yaml each name their own (CHIRO_ENV_FILE=dev.env).
     env_file:
       - path: ${CHIRO_ENV_FILE:-.env}
@@ -88,6 +91,7 @@ services:
       # chiro's account signs in with its token only: the hash is of a random password nobody has.
       NTFY_AUTH_USERS: "chiro:$$2y$$10$$e0idD/pT4RdRmosFRoSovetXMHmqFnbgI9PRpVB7d2MljVuMdM1WO:user,phone:${NTFY_PHONE_HASH:-}:user"
       NTFY_AUTH_ACCESS: "chiro:chiro:wo,phone:chiro:ro"
+      # chiro's token, which therefore stays in .env: ntfy reads its tokens only from here.
       NTFY_AUTH_TOKENS: "chiro:${CHIRO_NTFY_TOKEN:-}:chiro"
     volumes:
       - ntfy-cache:/var/cache/ntfy
