@@ -93,7 +93,7 @@ class KeysApiTest {
             val page = owner.json("/api/keys").obj
             assertEquals("ready", page["store"]!!.str("state"))
             assertEquals("environment", page["masterKey"]!!.str("source"))
-            assertEquals(null, owner.keys().getValue("ANTHROPIC_API_KEY").str("source"))
+            assertFalse("ANTHROPIC_API_KEY" in owner.keys(), "an unset key is not listed")
 
             val set = owner.postJson("/api/keys/ANTHROPIC_API_KEY", """{"value":"$anthropic\n"}""")
             assertEquals("ANTHROPIC_API_KEY is set.", set.str("message"))
@@ -121,7 +121,7 @@ class KeysApiTest {
                 assertFalse(anthropic in owner.get(path).bodyAsText(), "a value in $path")
             }
             assertEquals("ANTHROPIC_API_KEY is cleared.", owner.parsedDelete("/api/keys/ANTHROPIC_API_KEY"))
-            assertEquals(null, owner.keys().getValue("ANTHROPIC_API_KEY").str("source"))
+            assertFalse("ANTHROPIC_API_KEY" in owner.keys())
             assertEquals(
                 "Nothing was set for ANTHROPIC_API_KEY in the web app.",
                 owner.parsedDelete("/api/keys/ANTHROPIC_API_KEY"),
@@ -171,6 +171,42 @@ class KeysApiTest {
         }
 
     @Test
+    fun `the list holds those set, in the environment or the app, and those with a problem`() =
+        testApplication {
+            val missing = root.resolve("no-such-file").toString()
+            chiro(
+                mapOf(
+                    "CHIRO_SECRETS_KEY" to key,
+                    "RESTIC_REST_PASSWORD" to "invented-rest-password-1",
+                    "AWS_ACCESS_KEY_ID_FILE" to missing,
+                ),
+            )
+            startApplication()
+            val owner = signedIn(vault, data)
+            owner.postJson(
+                "/api/ai/providers",
+                """{"id":"router","name":"Router","type":"openai","baseUrl":"https://api.example.com/v1","trust":"cloud"}""",
+            )
+            assertEquals(listOf("RESTIC_REST_PASSWORD", "AWS_ACCESS_KEY_ID"), owner.keys().keys.toList())
+            val broken = owner.keys().getValue("AWS_ACCESS_KEY_ID")
+            assertContains(broken.str("problem")!!, "cannot be read")
+
+            owner.postJson("/api/keys/CHIRO_AI_ROUTER_KEY", """{"value":"$router"}""")
+            val listed = owner.keys()
+            assertEquals("app", listed.getValue("CHIRO_AI_ROUTER_KEY").str("source"))
+            assertEquals("environment", listed.getValue("RESTIC_REST_PASSWORD").str("source"))
+            for (unset in listOf(
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "RESTIC_REST_USERNAME",
+                "CHIRO_NTFY_TOKEN",
+            )) {
+                assertFalse(unset in listed, "$unset is not set")
+            }
+            assertFalse("CHIRO_SECRETS_KEY" in listed, "the master key has its own line")
+        }
+
+    @Test
     fun `a provider pointed at another address loses its key from the app`() =
         testApplication {
             chiro(mapOf("CHIRO_SECRETS_KEY" to key))
@@ -196,7 +232,7 @@ class KeysApiTest {
                     """{"name":"Router","baseUrl":"https://elsewhere.example/v1","trust":"cloud"}""",
                 )
             assertContains(moved.str("message")!!, "is cleared: set it again for the new one")
-            assertEquals(null, owner.keys().getValue("CHIRO_AI_ROUTER_KEY").str("source"))
+            assertFalse("CHIRO_AI_ROUTER_KEY" in owner.keys())
             assertTrue(audit().last().contains("\"decision\":\"cleared\""))
         }
 
@@ -230,7 +266,7 @@ class KeysApiTest {
             assertContains(owner.json("/api/counts").obj.str("keysLocked")!!, "made with another key")
             val services = owner.json("/api/setup/services").jsonArray.associate { it.str("id")!! to it.obj }
             assertEquals("problem", services.getValue("secrets").str("state"))
-            assertEquals(null, owner.keys().getValue("ANTHROPIC_API_KEY").str("source"))
+            assertFalse("ANTHROPIC_API_KEY" in owner.keys())
 
             val refused = owner.post("/api/keys/ANTHROPIC_API_KEY", """{"value":"$anthropic-new"}""")
             assertEquals(HttpStatusCode.Conflict, refused.status)

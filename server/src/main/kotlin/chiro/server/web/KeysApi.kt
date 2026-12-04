@@ -67,12 +67,13 @@ data class StoreView(
     }
 }
 
-/** Every secret chiro knows of, and the store. */
+/** The store, the master key, and the keys and passwords that are set. */
 @Serializable
 data class KeysView(
     val store: StoreView,
     /** The master key, which only the environment sets. */
     val masterKey: KeyView,
+    /** Those set, in the environment or the web app, and those the environment sets in a way chiro cannot use. */
     val secrets: List<KeyView>,
 )
 
@@ -114,21 +115,26 @@ internal fun Route.keysRoutes(context: OwnerContext) {
     }
 }
 
-/** The page's view: the store, the master key, and every secret chiro knows of. */
+/**
+ * The page's view: the store, the master key, and the secrets that are set or have a problem. One
+ * nothing sets is left out: each is set where it is used (a provider's card, the Backups page, the
+ * setup's phone step), and a list of every name chiro could read is mostly ones nobody needs.
+ */
 internal fun keysView(context: OwnerContext): KeysView {
     val resolver = context.secretResolver
     val env = resolver.environment()
     val names =
-        (
-            env.secrets.filter { it != SecretNames.MASTER_KEY } +
-                context.providers.all().map { it.keyVariables.first() } +
-                remoteVariables(context) +
-                resolver.stored().keys
-        ).filter { SecretNames.storable(it) }.distinct()
+        (env.secrets.filter { it != SecretNames.MASTER_KEY } + remoteVariables(context) + resolver.stored().keys)
+            .filter { SecretNames.storable(it) }
+            .distinct()
     return KeysView(
         store = StoreView.of(resolver.status()),
         masterKey = KeyView.of(env.state(SecretNames.MASTER_KEY)),
-        secrets = names.map { KeyView.of(env.state(it)) },
+        secrets =
+            names
+                .map { env.state(it) }
+                .filter { it.source != null || it.problem != null }
+                .map { KeyView.of(it) },
     )
 }
 

@@ -897,7 +897,7 @@ export type StoreView = {
   file?: string | null
 }
 
-/** `/api/keys`: the store, the master key, and every key and password chiro knows of. */
+/** `/api/keys`: the store, the master key, and the keys and passwords that are set (or have a problem). */
 export type KeysView = { store: StoreView; masterKey: KeyState; secrets: KeyState[] }
 
 /** The Server page: how this instance is configured. */

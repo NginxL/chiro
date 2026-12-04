@@ -409,8 +409,8 @@ server's responsiveness meanwhile.
 chiro's environment holds one secret, its master key `CHIRO_SECRETS_KEY`
 ([install.md](install.md#the-master-key) makes it). Every other key and password is set in the web
 app where it is used: an AI provider's key on its card, the backups' password and a target's
-account on the Backups page, an ntfy token in the setup's phone step. The Server page lists them
-all, with where each comes from and when it changed. chiro keeps them in `/data/secrets.age`,
+account on the Backups page, an ntfy token in the setup's phone step. The Server page lists those
+that are set, with where each comes from and when it changed. chiro keeps them in `/data/secrets.age`,
 encrypted with the master key, and never shows one again: to change one, set it anew.
 
 - **Each change** is a record in the audit log (`tool: secret`, the name, never the value) and a
