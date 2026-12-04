@@ -56,7 +56,7 @@ ignores them.
 
 chiro's environment needs one secret: `CHIRO_SECRETS_KEY`, the master key. Every other key and
 password below is set in the web app where it is used (AI providers, the Backups page and its
-wizard, the setup's phone step) or on the Server page, which lists them all. chiro keeps them in
+wizard, the Mail page, the setup's phone step) or on the Server page, which lists them all. chiro keeps them in
 `/data/secrets.age`, encrypted with the master key. They are write-only: the web app shows where
 each comes from and when it changed, never a value. Every change is a record in the audit log
 (`tool: secret`, without the value) and a push to your phone.
@@ -75,6 +75,7 @@ push.
 | `CHIRO_NTFY_TOKEN` (`_FILE`) | The access token for the ntfy topic, for a server with accounts. With the `ntfy` companion it stays in `.env` (`tk_` and 29 letters or digits), since the ntfy container reads it from there too. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` (`_FILE`) | The key of the built-in AI provider, Anthropic's API. The cloud classifier, which you turn on in Clients, uses it unless you give it another provider, and so does a chat at Anthropic. |
 | `CHIRO_AI_<ID>_KEY` (`_FILE`) | The key of an AI provider you added on the AI providers page: its id in capitals, with `_` for `-`. For the provider `openrouter` it is `CHIRO_AI_OPENROUTER_KEY`, for `lm-studio` `CHIRO_AI_LM_STUDIO_KEY`. A model on your own machine, such as Ollama, usually needs none. Pointing a provider at another address clears the key set for it in the web app. |
+| `CHIRO_MAIL_<ID>_PASSWORD` (`_FILE`) | The password of a mail account you added on the Mail page: its id in capitals, with `_` for `-`. For the account `post` it is `CHIRO_MAIL_POST_PASSWORD`. Use an app password where your provider offers one. Pointing an account at another server or login clears the password set for it in the web app. |
 | `CHIRO_BACKUP_PASSWORD` (`_FILE`) | The password of every backup repository. Set it before the first backup; without it, backups are not encrypted. Keep a copy offline: no backup can be restored without it. restic opens a repository only with a password it knows: to change it, give each repository the new one with `restic key passwd` first. |
 | `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD` | The account of the REST server backup target. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The keys of the S3 backup target. Its region is a field on the Backups page. For Backblaze B2 through its S3 API: the application key's ID and the key. |
@@ -137,9 +138,10 @@ own settings open the repository.
 | What backups leave out | (a text file) | `00-09 System/01 Chiro/backup.ignore` |
 | Backups: the targets, and for all of them the times, how long snapshots stay, the checks | Backups | the `backup` part of `/data/settings.json` |
 | AI providers: name, kind, address, trust, monthly budget in tokens, prices for an estimate | AI providers | the `ai` part of `/data/settings.json` (never a key) |
+| Mail accounts: name, server, login, folders and their rules, senders, the daily limit; how often chiro looks at them | Mail | the `mail` part of `/data/settings.json` (never a password) |
 | How many days a chat's conversations are kept (7 unless you say otherwise; 0: until you remove them) | Chat | `chatRetentionDays` in the `ai` part of `/data/settings.json` |
 | Your names, IBANs, addresses | Known secrets | `/data/known-secrets.age`, encrypted with `CHIRO_SECRETS_KEY` |
-| Keys and passwords: AI providers' keys, the backups' password and accounts, rclone remotes, an ntfy token | AI providers, Backups, Setup, Server | `/data/secrets.age`, encrypted with `CHIRO_SECRETS_KEY` (write-only: never shown again) |
+| Keys and passwords: AI providers' keys, the backups' password and accounts, rclone remotes, mail accounts' passwords, an ntfy token | AI providers, Backups, Mail, Setup, Server | `/data/secrets.age`, encrypted with `CHIRO_SECRETS_KEY` (write-only: never shown again) |
 | Passkeys and signed-in browsers | Passkeys | `/data/passkeys/`, `/data/sessions/` |
 | How far the first setup has come | Setup | `/data/setup.json` |
 
@@ -159,15 +161,15 @@ goes:
 | Place | What | Losing it costs |
 |---|---|---|
 | `00-09 System/01 Chiro/` | `policies.yaml`, `clients.yaml`, `mirrors.yaml`, `backup.ignore`; the journal, undo and audit logs | the archive's rules and history: restore it from a backup |
-| `/data` | `settings.json` (backups, AI providers), `secrets.age` (the keys and passwords set in the web app), `known-secrets.age`, `passkeys/`, `sessions/`, `cli-keys/`, `setup.json`, `backup.json`; the folders `mirrors/`, `imports/`, `restic-cache/`, `restore-check/`; `chat/`, the conversations of the Chat page, which hold the document text their models were given; `ai-usage.json`, the tokens each AI provider's calls used, month by month | You are signed out until you run `chiro passkeys enroll` in the container. You set backups and AI providers again on their pages, with their keys and passwords (the backups' password from your offline copy). You copy `secrets.age` and the known-secrets list back, with the same master key, or enter them again. Mirrors fill themselves again. The conversations are gone. The month's token counts start at zero, and with them each provider's budget. The archive is not touched. |
+| `/data` | `settings.json` (backups, AI providers, mail accounts), `secrets.age` (the keys and passwords set in the web app), `known-secrets.age`, `passkeys/`, `sessions/`, `cli-keys/`, `setup.json`, `backup.json`; the folders `mirrors/`, `imports/`, `restic-cache/`, `restore-check/`; `chat/`, the conversations of the Chat page, which hold the document text their models were given; `ai-usage.json`, the tokens each AI provider's calls used, month by month; `mail.json`, how the mail accounts stand (how far each folder is read, the day's counts, what was left and why, and hashes of the mails taken, so that none comes in twice), and `mail/`, where a mail's files wait while chiro reads them, emptied at every start | You are signed out until you run `chiro passkeys enroll` in the container. You set backups, AI providers and mail accounts again on their pages, with their keys and passwords (the backups' password from your offline copy). chiro starts each mail folder anew: with the next mail, or from its first where "Also the mail already in it" is ticked; a file the vault holds is not taken twice. You copy `secrets.age` and the known-secrets list back, with the same master key, or enter them again. Mirrors fill themselves again. The conversations are gone. The month's token counts start at zero, and with them each provider's budget. The archive is not touched. |
 | `.chiro/` | the search index, embeddings, extracted text, thumbnails, the PII and injection results, plans and approvals that wait, OCR results that wait for their plan, what the classifier and the chats' models were sent and what came back (30 days) | Time: chiro builds it again. Waiting plans and approvals end as if they had expired. |
 
 Deleting `.chiro/` never signs you out and never forgets a setting.
 
 **Without a data folder**, chiro keeps `settings.json`, `passkeys/`, `sessions/`, `cli-keys/`,
-`setup.json`, `backup.json`, `ai-usage.json` and `chat/` in `.chiro/`. That happens when `CHIRO_DATA` is not set and `/data`
+`setup.json`, `backup.json`, `ai-usage.json`, `mail.json` and `chat/` in `.chiro/`. That happens when `CHIRO_DATA` is not set and `/data`
 is missing, not writable, or, in a container, not mounted: for example with the CLI on a laptop. Deleting `.chiro/` then signs
-you out. Mirrors are off, and imports and test restores use the temporary folder. chiro says
+you out. Mirrors are off, and imports, test restores and mail that is being read use the temporary folder. chiro says
 which case it is in at start, and the Server page shows the data folder. Each instance needs a
 data folder of its own; two instances must never share one.
 

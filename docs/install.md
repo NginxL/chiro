@@ -279,9 +279,10 @@ elsewhere, or one several instances share), set its address instead.
 |---|---|---|---|
 | Semantic search | search by meaning, not only words | profile `ollama` | `CHIRO_OLLAMA_URL` to an [Ollama](https://ollama.com); chiro gets its model (`embeddinggemma`, 0.6 GB, under the Gemma Terms of Use) into it by itself |
 | PII detection | redacted text for cloud AI clients beyond Open documents | profile `pii` (3.5 GB of memory; its models download at the first start) | `CHIRO_PII_URL` to a container of `ghcr.io/verbindolai/chiro-pii`, such as `http://chiro-pii:3000` |
-| Pushes | approvals, failed backups and paused mirrors reach your phone | profile `ntfy`, with `NTFY_BASE_URL`, `CHIRO_NTFY_TOKEN` and `NTFY_PHONE_HASH` in `.env` (`.env.example` says how; this token stays there, as the ntfy container reads it too) | `CHIRO_NTFY_URL` ([ntfy](https://ntfy.sh), your own or the public one); a server with accounts needs a token, set in the setup's phone step |
+| Pushes | approvals, failed backups, paused mirrors and a mail account that fails or is held back reach your phone | profile `ntfy`, with `NTFY_BASE_URL`, `CHIRO_NTFY_TOKEN` and `NTFY_PHONE_HASH` in `.env` (`.env.example` says how; this token stays there, as the ntfy container reads it too) | `CHIRO_NTFY_URL` ([ntfy](https://ntfy.sh), your own or the public one); a server with accounts needs a token, set in the setup's phone step |
 | Known secrets | your names, IBANs, addresses are replaced before anything leaves | the master key (step 2), then entries in the web app | the same |
 | Cloud classifier | a model reviews where new inbox files belong | a key for Claude, or another provider, on **AI providers**; then turn it on in **Clients** | the same |
+| Mail | attachments, and the mails you choose, come into the inbox by themselves | an account on **Mail**: your provider's IMAP server, your login and an app password ([operations.md](operations.md#mail)) | the same |
 | Chat | you ask a model about your archive in the web app | a provider on **AI providers** with its key (Anthropic's API is there already; a model on your own machines usually needs none); then add a chat in **Clients** | the same |
 
 The PII service is built and measured for German documents: names, addresses, IBANs, German tax and

@@ -1,7 +1,7 @@
 # Running chiro
 
-What you do with a running chiro, after [install.md](install.md): passkeys, AI clients, approvals
-on your phone, the optional services, OCR, backups, restores and mirrors. Every setting is in
+What you do with a running chiro, after [install.md](install.md): passkeys, mail, AI clients,
+approvals on your phone, the optional services, OCR, backups, restores and mirrors. Every setting is in
 [configuration.md](configuration.md).
 
 The `chiro` command runs inside the container, next to the vault (`/vault`). The examples use
@@ -69,6 +69,108 @@ key for 12 hours, which opens imports and nothing else. The folder is only read:
 hashed, uploaded in pieces (a run that broke off resumes where it stopped) and wait in chiro's data
 folder until the plans the import proposes are applied, rejected or expired. Review and apply them
 in the web app's Plans. The mapping file is described in [cli.md](cli.md#moving-an-existing-johnnydecimal-folder-in).
+
+## Mail
+
+chiro can read your mailboxes and take what they bring into the inbox: every attachment it reads
+(PDFs, pictures, text files) and, for the folders you say so, the mail itself. Nothing a mail
+brings is filed by itself: each document waits in the inbox like an upload, with the same checks.
+
+### Adding an account
+
+On the web app's **Mail** page, add an account: a name, the mail server (its IMAP address, such as
+`imap.example.org`), the login name, and TLS (port 993) or STARTTLS (port 143). chiro never signs
+in over a connection without encryption, and checks the server's certificate.
+
+Then set the account's password on its card. It is kept like every key and password
+([Keys and passwords](#keys-and-passwords)): encrypted with the master key and never shown
+again. In the environment its name is `CHIRO_MAIL_<ID>_PASSWORD`, the account's id in capitals
+with `_` for `-`.
+
+Use an **app password** where your provider offers one: a password made for this one program,
+which you can take back without changing your own. Many providers want IMAP turned on first, in
+the mailbox's settings. Signing in through the provider's website (OAuth) is not supported, so an
+account that allows nothing else, as most Microsoft 365 accounts do, cannot be read.
+
+**Test the connection** signs in and lists the account's folders. It takes and marks no mail.
+chiro looks at every account every 5 minutes; the Mail page changes that, and **Check now** looks
+at once. An account can be turned off without removing it. Removing an account leaves the
+documents it brought.
+
+### Folders and their rules
+
+An account reads `INBOX` unless you say otherwise, and up to 20 folders. Each folder has a rule:
+
+- **What chiro takes from a mail:** the attachments; or the attachments and the mail itself, as
+  it came (the file is the mail, an `.eml`, and its notes file holds the text a reader sees) or
+  as a PDF (that text printed, with the mail attached to the PDF).
+- **What happens to a finished mail:** nothing, it is marked read, or it moves to a folder you
+  name, which chiro makes if the account has none of that name. chiro never deletes a mail.
+- **The mail already in the folder** is left alone unless you tick "Also the mail already in
+  it": a new rule starts with the next mail that arrives.
+
+A folder you move mail into, or one a rule at your provider fills, keeps the rest of your mail
+out of chiro's sight: it opens only the folders you name.
+
+### What comes in, and what stays
+
+- Each attachment becomes a document in the inbox, with `source: mail:<id>` and, for your review,
+  the address and the subject the mail gave. They are the mail's own words, not something chiro
+  verified, and no AI client is shown them. The mail itself, where a rule keeps it, is titled by
+  its subject and dated by the day it was sent.
+- Not taken, and listed on the account's card with the reason: programs, archives (never
+  unpacked), office files, Markdown files, calendar invites, a file that is not what its name
+  says, more than 30 files of one mail, a mail over 50 MiB, a mail built of more parts than a mail
+  has. Small pictures a mail shows inline (logos, signatures, counting pixels) are left out
+  without a word. A mail attached to a mail is opened, three deep at most.
+- The same mail in two accounts, or in a folder read again, comes in once, and so does a file
+  the vault holds already.
+
+### Every mail is untrusted
+
+Whoever knows the address can send to it, so chiro treats a mail as it treats a file from a
+stranger:
+
+- **Nothing is fetched.** No picture, no link, nothing a mail points to; a mail's HTML is read as
+  text and never shown as a page. A picture becomes its description, a link its words with its
+  address beside them.
+- **The same checks as every upload:** hidden text and scripts in a PDF, and text written for an
+  AI model. A mail's own text, its subject and the names of its files are checked too, also the
+  text its HTML hides from a reader, which never becomes part of the document. A hit puts the
+  document into quarantine.
+- **A mail's text is only text.** In the notes file it is written so that no word of it is
+  Markdown: no link, picture, tag or block of code for the program that shows the note.
+
+### A list of senders
+
+Without a list, chiro takes every sender's mail. With one (addresses, or whole domains written
+`@musterbank.example`), it takes a mail only when its sender is on the list and your mail
+provider confirmed the sender. The `From` line of a mail is whatever its writer typed, so chiro
+goes by the checks (SPF, DKIM, DMARC) your provider ran when the mail arrived and wrote into it.
+For that it needs the name your provider signs these checks with; **Test the connection**
+proposes it from your newest mails.
+
+Mail from other senders stays in the mailbox, and the card only counts it. A mail from a listed
+sender that the provider did not confirm is listed on the card with that reason. Forwarded mail
+often fails the checks, since it no longer comes from its sender's servers. A mail chiro passed
+over is not read again when you change the list: only mail that arrives later is.
+
+### The daily limit
+
+Each account brings at most 50 documents a day, unless you change the number on its card. A mail
+that would cross the limit waits whole in the mailbox, chiro pushes once, and the card offers to
+let one more daily limit in today. The next day it goes on by itself. One look takes at most 25
+mails from a folder; the rest follow at the next looks.
+
+### When something fails
+
+The card says why the last look failed: the server refused the login, the account has no such
+folder, the certificate did not hold. After three failed looks in a row chiro pushes once. An
+account that waits for its password is no failure.
+
+Adding, changing and removing an account is in the audit log and pushed to your phone, as a new
+way into your inbox should be. Each mail chiro decided on is in the audit log too (`tool: mail`):
+what it added, what it knew already, what it refused and why.
 
 ## AI clients (MCP)
 
@@ -409,7 +511,8 @@ server's responsiveness meanwhile.
 chiro's environment holds one secret, its master key `CHIRO_SECRETS_KEY`
 ([install.md](install.md#the-master-key) makes it). Every other key and password is set in the web
 app where it is used: an AI provider's key on its card, the backups' password and a target's
-account on the Backups page, an ntfy token in the setup's phone step. The Server page lists them
+account on the Backups page, a mail account's password on its card, an ntfy token in the setup's
+phone step. The Server page lists them
 all, with where each comes from and when it changed. chiro keeps them in `/data/secrets.age`,
 encrypted with the master key, and never shows one again: to change one, set it anew.
 
