@@ -261,7 +261,7 @@ class MailIntake(
     private fun about(mail: ParsedMail): Map<String, JsonElement> =
         buildMap {
             // Several senders, or none: nothing chiro could name as the sender.
-            mail.from.singleOrNull()?.let { put(FROM, JsonPrimitive(it)) }
+            mail.sender?.let { put(FROM, JsonPrimitive(it)) }
             mail.subject?.let { put(SUBJECT, JsonPrimitive(it)) }
         }
 
@@ -429,19 +429,17 @@ class MailIntake(
                 ?.toList()
                 .orEmpty()
 
-        /** The one address a mail says it is from, by its first bytes; null for none or several. */
+        /** The one address a mail says it is from ([MailParser.sender]), by its first bytes; null for none or several. */
         fun sender(head: ByteArray): String? =
-            MailParser
-                .addresses(headers(head)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() })
-                .singleOrNull()
+            MailParser.sender(headers(head)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() })
 
         /** The one address the mail in [raw] says it is from, read from its headers alone; null for none or several. */
         fun sender(
             raw: Path,
             maxHeaderBytes: Long = MailLimits().maxHeaderBytes,
         ): String? =
-            MailParser
-                .addresses(headers(raw, maxHeaderBytes)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() })
-                .singleOrNull()
+            MailParser.sender(
+                headers(raw, maxHeaderBytes)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() },
+            )
     }
 }

@@ -637,6 +637,37 @@ class MailControlTest {
     }
 
     @Test
+    fun `a From that names a listed address beside anything else is no sender`() {
+        fun statement(
+            n: Int,
+            from: String,
+        ) = checked(
+            MailSamples.mail(
+                subject = "Ihr Kontoauszug $n",
+                id = "<auszug-$n@musterbank.example>",
+                files =
+                    listOf(
+                        Attached("Kontoauszug $n.pdf", MailSamples.pdf("Kontoauszug", "Nr. $n"), "application/pdf"),
+                    ),
+            ),
+            "$PROVIDER; dmarc=pass header.from=musterbank.example",
+        ).apply {
+            saveChanges()
+            setHeader("From", from)
+        }
+        erika.deliver(statement(1, "\"x\"@musterbank.example, konto@musterbank.example"))
+        erika.deliver(statement(2, "Kunden:;, konto@musterbank.example"))
+        erika.deliver(statement(3, "<>, konto@musterbank.example"))
+        erika.deliver(statement(4, "konto@musterbank.example").apply { addHeader("From", "\"x\"@musterbank.example") })
+        erika.deliver(statement(5, "Musterbank <konto@musterbank.example>"))
+        control().run(listed)
+
+        assertEquals(listOf("Ihr Kontoauszug 5"), fromMail().map { it.meta.raw["mail_subject"] })
+        assertEquals(listOf("konto@musterbank.example"), fromMail().map { it.meta.raw["mail_from"] })
+        assertEquals(4, states.get(ACCOUNT).unlisted)
+    }
+
+    @Test
     fun `a stranger's mail is decided by its first bytes, whatever its size`() {
         erika.deliver(
             MailSamples.mail(

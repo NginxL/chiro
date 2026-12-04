@@ -469,7 +469,7 @@ class MailControl(
                     refused(account, rule, from, null, key, e.why.wire, e.message ?: e.why.wire)
                     return true
                 }
-            val from = taken.mail.from.singleOrNull()
+            val from = taken.mail.sender
             if (taken.duplicate) {
                 // The same mail, in a second account or in a folder read again.
                 audit(account, "known", rule, from, key)

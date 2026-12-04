@@ -61,7 +61,10 @@ data class MailBody(
 data class ParsedMail(
     /** The `Message-ID` header, trimmed; null when the mail has none. */
     val messageId: String?,
-    /** The addresses in `From`, lower case. Not verified by anything: any sender can write any address. */
+    /**
+     * The addresses in `From` that can be read, lower case, for showing them. Not verified by
+     * anything: any sender can write any address. Who the mail is from is [sender].
+     */
     val from: List<String>,
     val subject: String?,
     /** The `Date` header; null when it is missing or cannot be read. */
@@ -75,6 +78,8 @@ data class ParsedMail(
     val cc: List<String> = emptyList(),
     /** The mail's own text, when it was asked for. */
     val body: MailBody? = null,
+    /** The one address the mail says it is from ([MailParser.sender]); null for none, several or a `From` that says more. */
+    val sender: String? = null,
 )
 
 /** A mail chiro does not take apart at all: it is past a limit, or not a mail. */
@@ -133,6 +138,7 @@ class MailParser(
                     to = addresses(runCatching { message.getHeader("To", ",") }.getOrNull()),
                     cc = addresses(runCatching { message.getHeader("Cc", ",") }.getOrNull()),
                     body = texts?.let { MailBody(it.shown, it.unseen, walk.bodyCut) },
+                    sender = sender(runCatching { message.getHeader("From", ",") }.getOrNull()),
                 )
             }
         } catch (e: MailRefused) {
@@ -620,25 +626,80 @@ class MailParser(
 
         private val ADDRESS = Regex("""[^\s@<>"]{1,64}@[^\s@<>"]{1,255}""")
 
-        /** The addresses a `From` header names, lower case; none when it cannot be read as addresses. */
+        /**
+         * The addresses an address header names that can be read, lower case; none when it cannot
+         * be read as addresses. For showing who a mail names: what cannot be read is left out, so
+         * this never says who a mail is from ([sender]).
+         */
         fun addresses(header: String?): List<String> {
             if (header.isNullOrBlank()) return emptyList()
             return runCatching { InternetAddress.parseHeader(header, false) }
                 .getOrNull()
                 .orEmpty()
                 .take(MAX_ADDRESSES)
-                .mapNotNull {
-                    it.address
-                        ?.trim()
-                        ?.lowercase()
-                        ?.ifEmpty { null }
-                }.filter { address ->
+                .mapNotNull(::readable)
+        }
+
+        /**
+         * The one address a `From` header names, lower case: the header names one mailbox and
+         * nothing else. Null when it names none or several, and when it lists anything beside an
+         * address chiro can read: a group (`Kunden:;`), an empty `<>`, a name in quotation marks
+         * before the `@`, a second `From` line. Leaving such a part out and taking the rest would
+         * make chiro's sender one a mail program does not show, and one the provider's check of
+         * the sender may not have been about.
+         */
+        fun sender(header: String?): String? {
+            if (header.isNullOrBlank() || !alone(header)) return null
+            val named = runCatching { InternetAddress.parseHeader(header, false) }.getOrNull() ?: return null
+            return named.singleOrNull()?.let(::readable)
+        }
+
+        /** [address] in lower case; null when it is not an address as a reader sees it. */
+        private fun readable(address: InternetAddress): String? =
+            address.address
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf {
                     // An address with a character no reader sees, or one that turns into another
                     // when a text is put in order (NFC), is not the address it looks like.
-                    ADDRESS.matches(address) &&
-                        MailFiles.seen(address) == address &&
-                        Normalizer.isNormalized(address, Normalizer.Form.NFC)
+                    ADDRESS.matches(it) && MailFiles.seen(it) == it && Normalizer.isNormalized(it, Normalizer.Form.NFC)
                 }
+
+        /**
+         * Whether [header] lists one thing: outside quotation marks and comments it has no `,`
+         * (a list), no `:` or `;` (a group, a route), and at most one pair of angle brackets.
+         */
+        private fun alone(header: String): Boolean {
+            var quoted = false
+            var comments = 0
+            var open = false
+            var pairs = 0
+            var i = 0
+            while (i < header.length) {
+                val c = header[i]
+                when {
+                    c == '\\' && (quoted || comments > 0) -> i++
+                    quoted -> if (c == '"') quoted = false
+                    comments > 0 ->
+                        when (c) {
+                            '(' -> comments++
+                            ')' -> comments--
+                        }
+                    c == '"' -> quoted = true
+                    c == '(' -> comments = 1
+                    c == ',' || c == ';' || c == ':' -> return false
+                    c == '<' -> if (open || pairs > 0) return false else open = true
+                    c == '>' ->
+                        if (!open) {
+                            return false
+                        } else {
+                            open = false
+                            pairs++
+                        }
+                }
+                i++
+            }
+            return !quoted && comments == 0 && !open
         }
 
         /** Parts that carry a signature, a key or a delivery report: neither the mail's text nor a document. */

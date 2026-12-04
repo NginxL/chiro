@@ -459,11 +459,57 @@ class MailParserTest {
                 "From: \"Musterbank AG <service@musterbank.example>\" <x@anders.example>\nSubject: Hallo\n\nText\n",
             )
         assertEquals(listOf("x@anders.example"), named.from)
+        assertEquals("x@anders.example", named.sender)
         val two = parseRaw("From: a@beispiel.example, b@beispiel.example\nSubject: Hallo\n\nText\n")
         assertEquals(2, two.from.size)
+        assertNull(two.sender)
         val none = parseRaw("Subject: Hallo\n\nText\n")
         assertTrue(none.from.isEmpty())
+        assertNull(none.sender)
         assertNull(none.messageId)
+    }
+
+    /**
+     * What chiro cannot read of a `From` was left out, and the rest was the sender: a mail from
+     * anyone could name a listed address behind a part no pattern takes for an address, and a mail
+     * program shows the first part, not the second.
+     */
+    @Test
+    fun `a From that says more than one address has no sender`() {
+        val more =
+            listOf(
+                "\"x\"@bank.example, rechnung@bank.example",
+                "Kunden:;, rechnung@bank.example",
+                "Kunden: rechnung@bank.example;",
+                "<>, rechnung@bank.example",
+                "rechnung@bank.example, <>",
+                "rechnung@bank.example,",
+                ", rechnung@bank.example",
+                "<x@anders.example> <rechnung@bank.example>",
+                "x@anders.example rechnung@bank.example",
+                "<@weg.example:rechnung@bank.example>",
+                "rechnung@bank.example (offen",
+                "\"offen <rechnung@bank.example>",
+                "<rechnung@bank.example",
+                "rechnung@bank.example>",
+                "rechnung",
+                "",
+            )
+        for (header in more) assertNull(MailParser.sender(header), header)
+        val twice = parseRaw("From: \"x\"@bank.example\nFrom: rechnung@bank.example\nSubject: Hallo\n\nText\n")
+        assertNull(twice.sender)
+        assertEquals(listOf("rechnung@bank.example"), twice.from)
+
+        val one =
+            listOf(
+                "rechnung@bank.example",
+                "<Rechnung@Bank.example>",
+                "Musterbank AG <rechnung@bank.example>",
+                "\"Bank, Muster: AG; \\\"Service\\\" <x@anders.example>\" <rechnung@bank.example>",
+                "Musterbank <rechnung@bank.example> (Kunden, Service: alle; (innen))",
+                "=?UTF-8?Q?M=C3=BCnchner_Bank?= <rechnung@bank.example>",
+            )
+        for (header in one) assertEquals("rechnung@bank.example", MailParser.sender(header), header)
     }
 
     @Test
