@@ -1075,11 +1075,15 @@ class PlanEngine(
                 requireHome(folder)
                 val name = freeName(folder, sanitize("${today()} ${op.title}") + ".md", null)
                 val now = OffsetDateTime.ofInstant(clock.instant(), zone).withNano(0)
+                // An AI client's title, as its text (formatted when the plan was made): no template
+                // command in the head, nothing in the heading that a note program fetches or runs.
+                val client = plan.by.startsWith("client:")
+                val heading = if (client) NoteText.formatted("# ${op.title}") else "# ${op.title}"
                 val data =
                     linkedMapOf<String, Any?>(
                         "chiro" to 0,
                         "id" to id,
-                        "title" to op.title,
+                        "title" to if (client) NoteText.inert(op.title) else op.title,
                         "date" to today().toString(),
                         "date_source" to "document",
                         "added" to now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
@@ -1088,7 +1092,7 @@ class PlanEngine(
                     )
                 filedOnArrival(folder, data)
                 val file = root.resolve("$folder/$name")
-                writeText(file, FrontmatterWriter.write("", data) + "\n# ${op.title}\n\n${op.body.trim()}\n", rollback)
+                writeText(file, FrontmatterWriter.write("", data) + "\n$heading\n\n${op.body.trim()}\n", rollback)
                 docs[id] =
                     Document(
                         "$folder/$name",

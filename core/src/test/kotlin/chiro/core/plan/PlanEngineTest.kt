@@ -315,4 +315,22 @@ class PlanEngineTest {
         val body = Frontmatter.parse(vault.resolve(doc(bill).notesPath!!).readText())!!.body
         assertTrue(body.contains("## Notes\nGuthaben kam am 20.03.\n"), body)
     }
+
+    @Test
+    fun `a client's note title opens no template command and starts no markup, the owner's stays as given`() {
+        val title = "Zähler <% tp.date.now() %> #strom [[Vertrag]]"
+
+        fun created(by: String): Frontmatter {
+            val plan = service.propose(listOf(CreateNote(strom, title, "Neuer Zähler ab 3.12.")), by)
+            service.apply(plan.id)
+            return Frontmatter.parse(vault.resolve(doc((plan.ops.single() as CreateNote).id!!).path).readText())!!
+        }
+
+        val own = created("user")
+        assertEquals(title, own.data["title"])
+        assertTrue("# $title\n" in own.body, own.body)
+        val client = created("client:k1")
+        assertEquals("Zähler < % tp.date.now() %> #strom [[Vertrag]]", client.data["title"])
+        assertTrue("# Zähler \\<\\% tp.date.now() %> \\#strom \\[\\[Vertrag]]\n" in client.body, client.body)
+    }
 }

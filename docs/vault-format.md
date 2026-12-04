@@ -80,16 +80,21 @@ Your own notes. chiro never edits this section.
   command there. A file that comes in through chiro (an upload, a client, a mail) gets such a
   name too. `file` names the file as it is on disk, so a file you put into the vault yourself
   keeps the name you gave it, there and in the embed. A Markdown document's own head and text
-  are its author's, and are written as given, except one an AI client added to the inbox: a
-  client can be talked into writing anything by what it reads. Its head holds no `<%` either,
-  and no key that is not a plain word (letters, digits, blanks, `_`, `-`, `.`). Its text keeps
-  headings, bold, italics, strikethrough, lists, task boxes, quotes, tables, rules, and links to
-  a web page or a mail address (`[text](https://…)`, `[text](mailto:…)`); everything else that
-  starts markup gets a backslash, as in `## Extracted text`: code of every kind (so no plugin finds
-  a block or a query to run), HTML, pictures and other embeds, links into the vault, tags,
-  formulas, comments and fields. A Markdown document's title is its own `title`, else its first
-  `# Heading` as it reads, without Markdown's backslashes. Text an older chiro wrote stays as it
-  was written.
+  are its author's, and are written as given, except what an AI client writes: a document it
+  added to the inbox, and a note it creates or edits with a plan (you approve the text, but the
+  plan does not show what a plugin would do with it). A client can be talked into writing
+  anything by what it reads. Its head holds no `<%` either, and no key that is not a plain word (letters,
+  digits, blanks, `_`, `-`, `.`). Its text, a new note's heading included, keeps headings, bold,
+  italics, strikethrough, lists, task boxes, quotes, tables, rules, and links to a web page or a
+  mail address (`[text](https://…)`, `[text](mailto:…)`); everything else that starts markup gets
+  a backslash, as in `## Extracted text`: code of every kind (so no plugin finds a block or a query
+  to run), HTML, pictures and other embeds, links into the vault, tags, formulas, comments and
+  fields. A backslash the text already has before a sign stays the escape it is, so a text written
+  this way reads the same when it is written again. A client's edit sends a note's whole new text,
+  or the whole `## Notes` of a document, and all of it is written this way: your own links, tags
+  and code in that note show as characters after a client edits it. A Markdown document's title is
+  its own `title`, else its first `# Heading` as it reads, without Markdown's backslashes. Text an
+  older chiro wrote stays as it was written.
 - A Markdown document carries the same frontmatter itself, instead of a notes file beside it.
 - In the inbox, `suggested_*` keys hold chiro's suggestion of where the document belongs.
   `suggested_by` names the cloud classifier when it chose the folder. What the classifier

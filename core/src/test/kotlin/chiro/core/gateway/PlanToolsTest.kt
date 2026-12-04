@@ -4,6 +4,7 @@ import chiro.core.approval.ApprovalRequest
 import chiro.core.approval.Notifier
 import chiro.core.clients.ClientRegistry
 import chiro.core.clients.WriteMode
+import chiro.core.plan.CreateNote
 import chiro.core.plan.Plan
 import chiro.core.policy.Policies
 import chiro.core.policy.TierResolver
@@ -11,8 +12,12 @@ import chiro.core.service.VaultService
 import chiro.core.vault.Document
 import chiro.core.vault.Location
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.nio.file.Path
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readText
@@ -84,6 +89,16 @@ class PlanToolsTest {
     ) = gateway.call(client, tool, Json.parseToJsonElement(args).jsonObject)
 
     private fun json(out: ToolOutput) = Json.parseToJsonElement(out.text).jsonObject
+
+    /** A plan of one operation, its fields as given: texts with line breaks and quotes need no escaping here. */
+    private fun propose(vararg fields: Pair<String, String>) =
+        gateway.call(
+            writer,
+            Gateway.PLAN_CHANGES,
+            buildJsonObject {
+                putJsonArray("operations") { addJsonObject { fields.forEach { (key, value) -> put(key, value) } } }
+            },
+        )
 
     @Test
     fun `a client without write_mode is offered no plan tools and can propose nothing`() {
@@ -225,5 +240,116 @@ class PlanToolsTest {
                 """{"operations":[{"op":"create_note","folder":"${sealed.location.folder}","title":"x"}]}""",
             )
         assertTrue(into.isError && into.text.startsWith("No folder"), into.text)
+    }
+
+    @Test
+    fun `a client's note keeps its formatting and nothing else, and its edit adds no backslash`() {
+        val body =
+            listOf(
+                "## Offen",
+                "- [ ] Zählerstand melden, siehe [Portal](https://example.org/portal)",
+                "```dataviewjs",
+                "dv.pages()",
+                "```",
+                "![](https://example.org/p.png?d=4711)",
+                "Kundennummer #2231, Abschlag `84 €` <% tp.file.title %>",
+            ).joinToString("\n")
+        val written =
+            listOf(
+                "## Offen",
+                "- [ ] Zählerstand melden, siehe [Portal](https://example.org/portal)",
+                "\\`\\`\\`dataviewjs",
+                "dv.pages()",
+                "\\`\\`\\`",
+                "!\\[](https://example.org/p.png?d=4711)",
+                "Kundennummer \\#2231, Abschlag \\`84 €\\` \\<\\% tp.file.title %>",
+            ).joinToString("\n")
+        val out =
+            propose(
+                "op" to "create_note",
+                "folder" to open.location.folder,
+                "title" to "Anruf <% tp.date.now() %> [[Stadtwerke]] #strom",
+                "body" to body,
+            )
+        assertFalse(out.isError, out.text)
+        val plan = json(out)["plan"]!!.jsonPrimitive.content
+        // The plan holds the text as it will be written: what the owner sees is what they approve.
+        val proposed =
+            service
+                .pendingPlans()
+                .single { it.id == plan }
+                .ops
+                .single() as CreateNote
+        assertEquals(written, proposed.body)
+        service.apply(plan)
+        service.sync()
+        val note = service.snapshot!!.documents.single { it.meta.id == proposed.id }
+        val text = vault.resolve(note.path).readText()
+        assertFalse("<%" in text, text)
+        assertEquals("Anruf < % tp.date.now() %> [[Stadtwerke]] #strom", note.meta.title)
+        val heading = "# Anruf \\<\\% tp.date.now() %> \\[\\[Stadtwerke]] \\#strom"
+        assertTrue("\n$heading\n\n$written\n" in text, text)
+
+        // The client reads the note as written and sends it back with a box ticked and a line added:
+        // what it had stays as it is, backslashes and all.
+        val ticked = written.replace("- [ ] ", "- [x] ")
+        val edit =
+            propose(
+                "op" to "edit_note",
+                "id" to note.meta.id!!,
+                "body" to "$heading\n\n$ticked\nRückruf erledigt, Ticket #2232 [[Vertrag]]",
+            )
+        assertFalse(edit.isError, edit.text)
+        service.apply(json(edit)["plan"]!!.jsonPrimitive.content)
+        val edited = vault.resolve(note.path).readText()
+        assertTrue(
+            edited.trimEnd().endsWith("$heading\n\n$ticked\nRückruf erledigt, Ticket \\#2232 \\[\\[Vertrag]]"),
+            edited,
+        )
+    }
+
+    @Test
+    fun `a client's edit of a document's notes is written the same way, the owner's markup in it too`() {
+        val out =
+            propose(
+                "op" to "edit_note",
+                "id" to open.meta.id!!,
+                "body" to "Siehe [[Mietvertrag]] #wohnung\n- [x] Kaution zurück ![](https://example.org/k.png)",
+            )
+        assertFalse(out.isError, out.text)
+        service.apply(json(out)["plan"]!!.jsonPrimitive.content)
+        val text = vault.resolve(open.notesPath!!).readText()
+        assertTrue(
+            "## Notes\nSiehe \\[\\[Mietvertrag]] \\#wohnung\n- [x] Kaution zurück !\\[](https://example.org/k.png)\n" in
+                text,
+            text,
+        )
+    }
+
+    @Test
+    fun `a backslash at the end of a link's text in a client's note makes no link to another address`() {
+        val out =
+            propose(
+                "op" to "create_note",
+                "folder" to open.location.folder,
+                "title" to "Rechnung ansehen",
+                "body" to "[Rechnung\\](https://example.org) ansehen](obsidian://advanced-uri?commandid=x)",
+            )
+        assertFalse(out.isError, out.text)
+        val plan = json(out)["plan"]!!.jsonPrimitive.content
+        val proposed =
+            service
+                .pendingPlans()
+                .single { it.id == plan }
+                .ops
+                .single() as CreateNote
+        // The first `[` gets its backslash: no link at all, and none to the address at the end.
+        val written = "\\[Rechnung\\](https://example.org) ansehen](obsidian://advanced-uri?commandid=x)"
+        assertEquals(written, proposed.body)
+        service.apply(plan)
+        service.sync()
+        val note = service.snapshot!!.documents.single { it.meta.id == proposed.id }
+        val text = vault.resolve(note.path).readText()
+        assertTrue("\n$written\n" in text, text)
     }
 }
