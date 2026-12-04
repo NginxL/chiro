@@ -326,6 +326,9 @@ function BackupStep({ step, onDone, onSkip }: { step?: SetupStep; onDone: () => 
   )
 }
 
+/** The token chiro sends pushes with, to an ntfy server with accounts. */
+const NTFY_TOKEN = 'CHIRO_NTFY_TOKEN'
+
 function PhoneStep({ step, onDone, onSkip }: { step?: SetupStep; onDone: () => void; onSkip: () => void }) {
   const services = useLoad(() => api.get<SetupService[]>('/api/setup/services'), [])
   const pushes = services.data?.find((s) => s.id === 'pushes')?.state === 'on'
@@ -338,7 +341,8 @@ function PhoneStep({ step, onDone, onSkip }: { step?: SetupStep; onDone: () => v
   // The token for an ntfy with accounts, set here; the ntfy companion's stays in .env, which it shares with ntfy.
   const server = useLoad(() => api.get<ServerView>('/api/server'), [])
   const [tokenSaid, setTokenSaid] = useState<string | null>(null)
-  const token = server.data?.keys.secrets.find((k) => k.name === 'CHIRO_NTFY_TOKEN')
+  // The list holds only the keys that are set: an unset token is just its name.
+  const token = server.data && (server.data.keys.secrets.find((k) => k.name === NTFY_TOKEN) ?? { name: NTFY_TOKEN })
   const companion = !!server.data && 'ntfy' in server.data.companions
   // A topic nobody can guess, made here: on ntfy.sh, whoever knows a topic's name can read it.
   const topic = useMemo(() => {
