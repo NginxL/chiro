@@ -9,6 +9,7 @@ import chiro.core.vault.Frontmatter
 import chiro.core.vault.Location
 import chiro.core.vault.Problem
 import chiro.core.vault.VaultScanner
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Path
 import java.time.LocalDate
 import kotlin.io.path.createTempDirectory
@@ -252,5 +253,34 @@ class InboxTest {
         assertTrue(refused.reasons.isNotEmpty())
         assertTrue(refused.reasons.none { it.startsWith("operation ") }, refused.reasons.toString())
         assertTrue(refused.reasons.any { it.startsWith("Rechnung_8817.pdf: ") }, refused.reasons.toString())
+    }
+
+    /**
+     * A suggestion is made of the document's own words: a letterhead, a classifier's answer to its
+     * text. In the head of the notes file none of them opens a template command.
+     */
+    @Test
+    fun `a suggestion's values open no template command in the head`() {
+        val said = SuggestedFields(type = "<%a", title = "<%b", correspondent = "<%c", tags = listOf("<%d"))
+        val head =
+            Inbox.toMetadata(
+                FilingSuggestion(
+                    folder = "10-19 Finanzen/12 Rechnungen/12.09 <%e",
+                    newFolder = true,
+                    title = "<%* tp.user.run() %> Rechnung",
+                    date = null,
+                    correspondent = "<%f",
+                    type = "<%g",
+                    tags = listOf("bank", "<%h"),
+                    confidence = 0.5,
+                    classifier = said,
+                    rules = said,
+                ),
+            )
+        assertFalse(head.values.any { "<%" in it.toString() }, head.toString())
+        assertEquals(JsonPrimitive("< %* tp.user.run() %> Rechnung"), head["suggested_title"])
+        assertEquals(JsonPrimitive("< %c"), head["suggested_classifier_correspondent"])
+        assertEquals(JsonPrimitive(true), head["suggested_new_folder"])
+        assertEquals("[\"bank\",\"< %h\"]", head["suggested_tags"].toString())
     }
 }

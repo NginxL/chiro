@@ -13,6 +13,7 @@ import chiro.core.plan.toJsonElement
 import chiro.core.policy.Policies
 import chiro.core.policy.TierResolver
 import chiro.core.service.VaultService
+import chiro.core.text.NoteText
 import chiro.core.text.PdfInspection
 import chiro.core.text.TextExtractor
 import chiro.core.util.Ulid
@@ -380,6 +381,11 @@ class Importer(
                         put("status", JsonPrimitive("inbox"))
                         putAll(Inbox.toMetadata(suggestion))
                     }
+                }.let { head ->
+                    // The head chiro writes beside a file holds a stranger's words (the file's name,
+                    // a letterhead, what a classifier made of the text): none of them starts a
+                    // template command. A Markdown document is its author's own, head and all.
+                    if (own == null) head.mapValues { NoteText.inert(it.value) } else head
                 }
             items +=
                 ImportItem(

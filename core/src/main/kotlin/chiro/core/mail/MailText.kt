@@ -1,5 +1,6 @@
 package chiro.core.mail
 
+import chiro.core.text.NoteText
 import java.text.Normalizer
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -140,35 +141,11 @@ data class MailText(
                 .trim()
                 .take(MailHtml.MAX_TEXT)
 
-        private val RULE = Regex("""[-=]+""")
-
         /**
-         * One line of a mail's text as Markdown that reads as those characters and nothing more.
-         * A backslash goes before what would start markup: a link, a picture or an embed (`[`), an
-         * element (`<`), a tag or a heading (`#`), code (a backtick, or tildes in a row), a formula
-         * (`$`), an Obsidian comment (`%%`), a template command (`<%`), and a field a note's
-         * queries would read (`key:: value`). Stars in a row are kept from making bold: the lines
-         * above the text are told from the text by their bold labels.
+         * One line of a mail's text as Markdown that reads as those characters and nothing more
+         * ([NoteText.escape]). The lines above the text are told from the text by their bold
+         * labels, which is one reason stars in a row are kept from making bold.
          */
-        fun escape(line: String): String {
-            val out = StringBuilder(line.length + 16)
-            for ((i, c) in line.withIndex()) {
-                val before = line.getOrNull(i - 1)
-                val after = line.getOrNull(i + 1)
-                val markup =
-                    when (c) {
-                        '\\', '`', '[', '<', '#', '$' -> true
-                        '%' -> before == '%' || before == '<' || after == '%'
-                        '~' -> before == '~' || after == '~'
-                        '*' -> before == '*' || after == '*'
-                        ':' -> before == ':'
-                        else -> false
-                    }
-                if (markup) out.append('\\')
-                out.append(c)
-            }
-            // A line of dashes or of equals signs makes a heading of the line above it.
-            return if (RULE.matches(out)) "\\$out" else out.toString()
-        }
+        fun escape(line: String): String = NoteText.escape(line)
     }
 }
