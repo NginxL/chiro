@@ -20,6 +20,7 @@ import Requests from './pages/Requests.tsx'
 import Secrets from './pages/Secrets.tsx'
 import Server from './pages/Server.tsx'
 import Setup from './pages/Setup.tsx'
+import Shared from './pages/Shared.tsx'
 import SetupSteps from './pages/SetupSteps.tsx'
 import SignIn from './pages/SignIn.tsx'
 import Trash from './pages/Trash.tsx'
@@ -51,6 +52,8 @@ type Page = {
 const PAGES: Page[] = [
   { path: '/', label: 'Overview', icon: 'overview', group: 'Archive', render: () => <Overview /> },
   { path: '/inbox', label: 'Inbox', icon: 'inbox', group: 'Archive', count: 'inbox', render: () => <Inbox /> },
+  // What another app shared with chiro on this device (the share target), until the owner adds it.
+  { path: '/inbox/shared', render: () => <Shared /> },
   { path: '/vault', label: 'Vault', icon: 'vault', group: 'Archive', render: () => <Vault /> },
   // Search and browse became the Vault; their old addresses lead there.
   { path: '/search', render: () => <Redirect to={`/vault${window.location.search}`} /> },

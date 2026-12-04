@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { api, message } from '../api.ts'
-import { bytes, clearable, fileKind, folderName, isQuarantined, tierName } from '../format.ts'
+import { bytes, clearable, count, fileKind, folderName, isQuarantined, tierName } from '../format.ts'
 import { useLoad, useMedia } from '../hooks.ts'
 import { NotAnAttackChecklist, NotAnAttackPanel, PlanCard } from '../planview.tsx'
 import { SuggestInput, TagInput } from '../combobox.tsx'
@@ -12,6 +12,7 @@ import { ActionBar, ConfirmButton, Empty, ErrorBox, FolderName, Link, Loading, M
 import { Icon } from '../icons.tsx'
 import { PdfView } from '../pdfview.tsx'
 import { findNode } from '../vault.ts'
+import { SHARE_PATH, countShared } from '../shared.ts'
 
 /** The inbox: chiro's suggestion for each new document; file one, or accept them all. */
 export default function Inbox() {
@@ -19,7 +20,10 @@ export default function Inbox() {
   // The forms' suggestions: the folders and what filed documents say.
   const tree = useLoad(() => api.get<FolderNode>('/api/tree'), [])
   const vocabulary = useLoad(() => api.get<Vocabulary>('/api/vocabulary'), [])
-  const [selected, setSelected] = useState<string | null>(null)
+  // The document a link opened (`?item=`, from the page of shared files too), until another is picked.
+  const [selected, setSelected] = useState<string | null>(() => new URLSearchParams(window.location.search).get('item'))
+  // Files shared from another app that still wait in this browser for the owner to add them.
+  const shared = useLoad(() => countShared(), [])
   const [review, setReview] = useState<PlanView | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -228,6 +232,14 @@ export default function Inbox() {
       </PageHeader>
       {error && <ErrorBox error={error} />}
       {notice && <Notice kind="ok">{notice}</Notice>}
+      {!single && (shared.data ?? 0) > 0 && (
+        <Notice>
+          <span>
+            {count(shared.data!, 'shared file waits', 'shared files wait')} in this browser.{' '}
+            <Link to={SHARE_PATH}>{shared.data === 1 ? 'Add it to the inbox' : 'Add them to the inbox'}</Link>
+          </span>
+        </Notice>
+      )}
       {trashed && (
         <Notice kind="ok">
           <span className="undo-line">
