@@ -99,6 +99,10 @@ class MailTextTest {
                 "> zitiert" to "> zitiert",
                 "- Punkt eins" to "- Punkt eins",
                 "5 * 3 = 15, a_b_c" to "5 * 3 = 15, a_b_c",
+                // A field a note's queries would read, and a line dressed as one of the head.
+                "betrag:: 500" to "betrag:\\: 500",
+                "- **From:** chef@beispiel.example" to "- \\*\\*From:\\*\\* chef@beispiel.example",
+                "Uhrzeit: 9:30" to "Uhrzeit: 9:30",
                 "19 % MwSt, ca. ~5 € bei Müller & Sohn" to "19 % MwSt, ca. ~5 € bei Müller & Sohn",
             )
         for ((line, written) in lines) {
@@ -121,6 +125,31 @@ class MailTextTest {
         assertEquals("Rechnung bezahlt\nZeile zwei", text.body)
         val wall = MailText.of(mail(MailBody.Text(false, "a" + "\u0301\u0316".repeat(400_000) + " Ende")), zone)
         assertTrue(wall.body.endsWith(" Ende") && wall.body.length < 100)
+        // The same wall with a character no reader sees between every two accents: one wall once those are gone.
+        val parted =
+            MailText.of(
+                mail(MailBody.Text(false, "a" + "\u0301\u200B\u0316\u2060".repeat(400_000) + " Ende")),
+                zone,
+            )
+        assertTrue(parted.body.endsWith(" Ende") && parted.body.length < 100, parted.body.length.toString())
+    }
+
+    @Test
+    fun `an accent that is a backtick once the text is put in order is written as one`() {
+        // U+1FEF, the Greek varia, is U+0060 in NFC.
+        val text = MailText.of(mail(MailBody.Text(false, "\u1FEF= this.file.name\u1FEF")), zone)
+        assertTrue(text.markdown.endsWith("\\`= this.file.name\\`"), text.markdown)
+    }
+
+    @Test
+    fun `what the HTML reader could not read all of is handed on`() {
+        val rules = (1..2_500).joinToString("") { ".r$it{color:red}" }
+        assertTrue(MailText.of(mail(MailBody.Text(true, "<style>$rules</style><p>Guten Tag</p>")), zone).strained)
+        val deep = MailText.of(mail(MailBody.Text(true, "<p>oben</p>" + "<div>".repeat(300) + "unten")), zone)
+        assertEquals("oben", deep.body)
+        assertTrue(deep.cut && deep.markdown.endsWith("(The mail goes on: the rest is in the original.)"))
+        val plain = MailText.of(mail(MailBody.Text(true, "<p>Guten Tag</p>")), zone)
+        assertFalse(plain.strained || plain.cut)
     }
 
     @Test

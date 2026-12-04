@@ -100,7 +100,7 @@ class MailIntake(
         val key = key(mail.messageId, raw)
         val text = if (whole) MailText.of(mail, zone) else null
         val filesKey = mail.files.takeIf { it.isNotEmpty() }?.let { all -> ledgerKey(key, all.map { it.sha256 }) }
-        val wholeKey = text?.let { wholeKey(key, it) }
+        val wholeKey = if (whole) wholeKey(key, mail) else null
         val ledger = listOfNotNull(filesKey, wholeKey)
         val filesSeen = filesKey != null && seen(filesKey)
         val wholeSeen = wholeKey != null && seen(wholeKey)
@@ -215,7 +215,17 @@ class MailIntake(
                 },
                 "the mail's text reads like instructions to a model"
                     .takeIf {
-                        InjectionScanner.scan(text.body).isNotEmpty() || InjectionScanner.scan(text.other).isNotEmpty()
+                        InjectionScanner.scan(text.body).isNotEmpty() ||
+                            InjectionScanner.scan(text.other).isNotEmpty() ||
+                            // Where chiro could not read all of a mail's styles, what it counts as
+                            // seen may be hidden from a reader: the patterns for hidden text read it too.
+                            (
+                                text.strained &&
+                                    (
+                                        Instructions.found(text.body, visible = false) ||
+                                            Instructions.found(text.other, visible = false)
+                                    )
+                            )
                     },
                 "text the mail hides from its reader reads like instructions to a model"
                     .takeIf {
@@ -313,19 +323,33 @@ class MailIntake(
         }
 
         /**
-         * What the ledger knows a mail itself by, as a document: its [key] and every word of its
-         * [text], also those no reader is shown. Another text under the same Message-ID is another
-         * document.
+         * What the ledger knows a mail itself by, as a document: its [key], what its head says, and
+         * every character of its text parts as they came, also those no reader is shown. Another
+         * text under the same Message-ID is another document. Nothing chiro makes of the mail goes
+         * into it (not the text it reads from the HTML, not a date in the server's time zone): the
+         * same mail has the same key after an update of chiro.
          */
         fun wholeKey(
             key: String,
-            text: MailText,
+            mail: ParsedMail,
         ): String {
             val digest = MessageDigest.getInstance("SHA-256")
-            digest.update("mail:$key".toByteArray())
-            listOf(text.plain, text.hidden, text.other).forEach {
+
+            fun add(text: String?) {
                 digest.update(0)
-                digest.update(it.toByteArray())
+                digest.update((text ?: "").toByteArray())
+            }
+            digest.update("mail:$key".toByteArray())
+            add(mail.from.joinToString("\n"))
+            add(mail.to.joinToString("\n"))
+            add(mail.cc.joinToString("\n"))
+            add(mail.date?.epochSecond?.toString())
+            add(mail.subject)
+            for ((kind, parts) in listOf("shown" to mail.body?.shown, "unseen" to mail.body?.unseen)) {
+                parts.orEmpty().forEach { part ->
+                    add(if (part.html) "$kind html" else "$kind text")
+                    add(part.text)
+                }
             }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }

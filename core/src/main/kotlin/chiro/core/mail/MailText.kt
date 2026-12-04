@@ -21,6 +21,11 @@ data class MailText(
     val other: String,
     /** Whether the mail's text is longer than what chiro kept of it. */
     val cut: Boolean,
+    /**
+     * Whether the mail's HTML holds more styles, or more hidden text, than chiro reads: its text
+     * may then be hidden from a reader, and is checked as hidden text is.
+     */
+    val strained: Boolean = false,
 ) {
     /** Head and body as plain lines, for a printed page. */
     val plain: String
@@ -65,24 +70,25 @@ data class MailText(
             val shown = mutableListOf<String>()
             val hidden = mutableListOf<String>()
             val other = mutableListOf<String>()
-            mail.body?.shown?.forEach { part ->
-                if (part.html) {
-                    val read = MailHtml.text(part.text)
-                    shown += read.visible
-                    hidden += read.hidden
-                } else {
-                    shown += lines(part.text)
+            var cut = mail.body?.cut == true
+            var strained = false
+
+            fun read(
+                part: MailBody.Text,
+                into: MutableList<String>,
+            ) {
+                if (!part.html) {
+                    into += lines(part.text)
+                    return
                 }
+                val read = MailHtml.text(part.text)
+                into += read.visible
+                hidden += read.hidden
+                if (into === shown && read.cut) cut = true
+                if (read.strained) strained = true
             }
-            mail.body?.unseen?.forEach { part ->
-                if (part.html) {
-                    val read = MailHtml.text(part.text)
-                    other += read.visible
-                    hidden += read.hidden
-                } else {
-                    other += lines(part.text)
-                }
-            }
+            mail.body?.shown?.forEach { read(it, shown) }
+            mail.body?.unseen?.forEach { read(it, other) }
             val body = shown.filter { it.isNotBlank() }.joinToString("\n\n")
             val head =
                 buildList {
@@ -97,7 +103,8 @@ data class MailText(
                 body.take(MAX_BODY),
                 hidden.filter { it.isNotBlank() }.joinToString("\n").take(MAX_BODY),
                 other.filter { it.isNotBlank() }.joinToString("\n").take(MAX_BODY),
-                cut = body.length > MAX_BODY || mail.body?.cut == true,
+                cut = cut || body.length > MAX_BODY,
+                strained = strained,
             )
         }
 
@@ -139,7 +146,9 @@ data class MailText(
          * One line of a mail's text as Markdown that reads as those characters and nothing more.
          * A backslash goes before what would start markup: a link, a picture or an embed (`[`), an
          * element (`<`), a tag or a heading (`#`), code (a backtick, or tildes in a row), a formula
-         * (`$`), an Obsidian comment (`%%`) and a template command (`<%`).
+         * (`$`), an Obsidian comment (`%%`), a template command (`<%`), and a field a note's
+         * queries would read (`key:: value`). Stars in a row are kept from making bold: the lines
+         * above the text are told from the text by their bold labels.
          */
         fun escape(line: String): String {
             val out = StringBuilder(line.length + 16)
@@ -151,6 +160,8 @@ data class MailText(
                         '\\', '`', '[', '<', '#', '$' -> true
                         '%' -> before == '%' || before == '<' || after == '%'
                         '~' -> before == '~' || after == '~'
+                        '*' -> before == '*' || after == '*'
+                        ':' -> before == ':'
                         else -> false
                     }
                 if (markup) out.append('\\')
