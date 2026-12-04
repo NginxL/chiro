@@ -83,7 +83,8 @@ class MailIntake(
      * is not taken again, so a mail read under two rules, or in two accounts, becomes each document
      * once. [room] is how many documents the account's bulk brake still allows today: a mail that
      * would bring more is not taken at all, so the limit holds to the document and no mail comes in
-     * by halves.
+     * by halves. [gaveUp] is asked before anything is written into the vault: whoever waited for
+     * this mail no longer does, and nothing of it comes in.
      */
     fun take(
         account: MailAccount,
@@ -92,6 +93,7 @@ class MailIntake(
         take: String = MailFolder.TAKE_ATTACHMENTS,
         room: Int = Int.MAX_VALUE,
         seen: (String) -> Boolean = { false },
+        gaveUp: () -> Boolean = { false },
     ): MailTaken {
         val files = workspace.resolve("files").createDirectories()
         val whole = take == MailFolder.TAKE_MARKDOWN || take == MailFolder.TAKE_PDF
@@ -169,7 +171,11 @@ class MailIntake(
         preview.skipped.forEach { (relative, reason) -> left += MailLeft(relative, reason) }
         val plans =
             try {
-                importer.propose(preview).onEach { vault.apply(it.id) }
+                check(!gaveUp()) { "the mail's time was over" }
+                importer.propose(preview).onEach {
+                    check(!gaveUp()) { "the mail's time was over" }
+                    vault.apply(it.id)
+                }
             } catch (e: Throwable) {
                 // The files go with the workspace: a plan left waiting would ask the owner to import what is gone.
                 runCatching {

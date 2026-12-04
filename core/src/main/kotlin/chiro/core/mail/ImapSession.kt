@@ -41,6 +41,12 @@ data class WaitingMail(
     val size: Long,
 )
 
+/** A time as a failure names it: `40 seconds`, `1 minute`, `10 minutes`. */
+internal fun Duration.said(): String {
+    val (count, unit) = if (seconds < 60) seconds to "second" else toMinutes() to "minute"
+    return "$count $unit${if (count == 1L) "" else "s"}"
+}
+
 /** A mail server said no, or could not be reached: [message] is a sentence for the owner, without the password. */
 class MailFailure(
     message: String,
@@ -427,9 +433,9 @@ class ImapSession private constructor(
             val late =
                 if (left != null && left < limit) {
                     val (all, of) = whole!!
-                    MailFailure("The mail server took more than ${said(all)} for $of.")
+                    MailFailure("The mail server took more than ${all.said()} for $of.")
                 } else {
-                    MailFailure("The mail server took more than ${said(limit)} to $what.")
+                    MailFailure("The mail server took more than ${limit.said()} to $what.")
                 }
             val time = if (left != null && left < limit) left else limit
             if (time <= Duration.ZERO) {
@@ -472,11 +478,6 @@ class ImapSession private constructor(
             val TIMER =
                 ScheduledThreadPoolExecutor(1) { Thread(it, "chiro-mail-watch").apply { isDaemon = true } }
                     .apply { removeOnCancelPolicy = true }
-
-            fun said(time: Duration): String {
-                val (count, unit) = if (time.seconds < 60) time.seconds to "second" else time.toMinutes() to "minute"
-                return "$count $unit${if (count == 1L) "" else "s"}"
-            }
         }
     }
 

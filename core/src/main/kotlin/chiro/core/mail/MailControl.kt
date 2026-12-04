@@ -14,10 +14,12 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** One mail account as the web app shows it. */
 data class MailView(
@@ -71,6 +73,8 @@ class MailControl(
     ) -> ImapSession = { account, secret -> ImapSession.connect(account, secret) },
     /** After a look that took documents: the server wakes what reads the inbox. */
     private val onTaken: () -> Unit = {},
+    /** The longest chiro reads one mail: taking it apart, reading its files, writing them into the inbox. */
+    private val readingTime: Duration = Duration.ofMinutes(10),
 ) : AutoCloseable {
     private val intake = MailIntake(vault, staging, classifier, limits, clock, vault.zone)
     private val executor: ScheduledExecutorService =
@@ -88,6 +92,89 @@ class MailControl(
 
     /** Whether the owner was told that chiro's own file on mail cannot be read. */
     private var unreadablePushed = false
+
+    /** The mail that is read now, or the last one. */
+    @Volatile
+    private var reading: Reading? = null
+
+    /** One mail's reading, on a thread of its own. */
+    private class Reading(
+        val workspace: Path,
+    ) {
+        val done = CountDownLatch(1)
+
+        /** Under this object's lock: whether the reading came to its end, */
+        var ended = false
+
+        /** and whether the look stopped waiting for it before that. Its files are then its own to clear. */
+        var left = false
+    }
+
+    /**
+     * Whether a mail that ran out of its time is still read. No other mail is read meanwhile: at
+     * most one mail holds a thread, however many such mails come.
+     */
+    internal val stillReading: Boolean get() = reading?.let { it.done.count > 0 } == true
+
+    /**
+     * Runs [block], the reading of the mail in [workspace], on a thread of its own, and waits for
+     * it for [readingTime]. A mail is written by a stranger, and reading one has no end chiro can
+     * promise (a PDF's pages, an archive of text): without a limit, one mail would hold the thread
+     * that reads every account. Past the limit the reading is told to stop and [TookTooLong] is
+     * thrown; [block] is handed the question whether that has happened, and writes nothing into the
+     * vault once it has.
+     */
+    private fun <T> read(
+        workspace: Path,
+        block: (gaveUp: () -> Boolean) -> T,
+    ): T {
+        val reading = Reading(workspace)
+        this.reading = reading
+        val outcome = AtomicReference<Result<T>>()
+        val thread =
+            Thread(
+                {
+                    // An error too: a mail that ran the memory or the stack out failed its try, no more.
+                    outcome.set(runCatching { block { synchronized(reading) { reading.left } } })
+                    val clear =
+                        synchronized(reading) {
+                            reading.ended = true
+                            reading.left
+                        }
+                    if (clear) intake.done(workspace)
+                    reading.done.countDown()
+                },
+                "chiro-mail-import",
+            ).apply { isDaemon = true }
+        thread.start()
+        val inTime =
+            try {
+                reading.done.await(readingTime.toNanos(), TimeUnit.NANOSECONDS)
+            } catch (e: InterruptedException) {
+                // chiro is stopping.
+                thread.interrupt()
+                synchronized(reading) { reading.left = !reading.ended }
+                throw e
+            }
+        if (!inTime) {
+            // Told to stop: a read of a file or of the network ends there, a calculation may not.
+            thread.interrupt()
+            runCatching { reading.done.await(minOf(GRACE, readingTime).toMillis(), TimeUnit.MILLISECONDS) }
+            val goesOn =
+                synchronized(reading) {
+                    reading.left = !reading.ended
+                    reading.left
+                }
+            // Done after all, a moment late: then it is done.
+            if (goesOn || outcome.get().isFailure) throw TookTooLong(readingTime)
+        }
+        return outcome.get().getOrThrow()
+    }
+
+    /** A mail's reading did not come to an end in [time]. */
+    private class TookTooLong(
+        val time: Duration,
+    ) : Exception()
 
     /** Looks at the accounts every [MailSettings.everyMinutes], from a minute after the start. */
     fun start(): MailControl {
@@ -231,6 +318,10 @@ class MailControl(
             states.update(id) { it.copy(failure = "${account.name} has no password yet.") }
             return
         }
+        if (stillReading) {
+            failed(account, MailFailure(STILL_READING))
+            return
+        }
         val before = states.get(id).taken
         try {
             connect(account, secret).use { session ->
@@ -345,6 +436,11 @@ class MailControl(
                     held = true
                     break
                 }
+                if (stillReading) {
+                    // The mail before ran out of its time and is still read: that was its try, and this is none.
+                    failure = MailFailure(STILL_READING)
+                    break
+                }
                 // Counted before the try, not after it failed: a mail that takes the whole process down
                 // with it is counted too, and cannot do so at every start for ever.
                 val tried = triesAt(id, rule, mail.uid)
@@ -378,7 +474,11 @@ class MailControl(
                         // This folder waits at the mail for the next look; the account's other folders are still read.
                         failure = e as? MailFailure
                             ?: MailFailure(
-                                "chiro could not import a mail from ${rule.folder}: ${e.javaClass.simpleName}.",
+                                if (e is TookTooLong) {
+                                    "chiro did not get through a mail from ${rule.folder} in ${e.time.said()}."
+                                } else {
+                                    "chiro could not import a mail from ${rule.folder}: ${e.javaClass.simpleName}."
+                                },
                             )
                         break
                     }
@@ -513,7 +613,9 @@ class MailControl(
             val key = MailIntake.key(MailIntake.messageId(raw, limits.maxHeaderBytes), raw)
             val taken =
                 try {
-                    intake.take(account, raw, workspace, rule.take, room, states::seen)
+                    read(workspace) { gaveUp ->
+                        intake.take(account, raw, workspace, rule.take, room, states::seen, gaveUp)
+                    }
                 } catch (e: MailRefused) {
                     val from = MailIntake.sender(raw, limits.maxHeaderBytes)
                     refused(account, rule, from, null, key, e.why.wire, e.message ?: e.why.wire)
@@ -561,7 +663,9 @@ class MailControl(
             }
             return true
         } finally {
-            intake.done(workspace)
+            // A reading that still goes on clears its files itself, when it ends.
+            val goesOn = reading?.takeIf { it.workspace == workspace }?.let { synchronized(it) { it.left } } == true
+            if (!goesOn) intake.done(workspace)
         }
     }
 
@@ -709,6 +813,13 @@ class MailControl(
 
         /** The audit record's `error` for a mail from a listed address that the provider did not confirm. */
         const val NOT_VERIFIED = "sender not verified"
+
+        /** How long a reading that was told to stop is waited for, before the look goes on without it. */
+        private val GRACE: Duration = Duration.ofSeconds(5)
+
+        private const val STILL_READING =
+            "chiro is still reading a mail that did not come to an end in its time. No other mail is read until " +
+                "it has, or until chiro is started again."
 
         /** The longest a test of an account takes once chiro is logged in. */
         private val TEST: Duration = Duration.ofMinutes(1)

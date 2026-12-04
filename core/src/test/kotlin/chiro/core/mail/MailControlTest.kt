@@ -99,6 +99,7 @@ class MailControlTest {
         limits: MailLimits = MailLimits(),
         trusting: Boolean = true,
         classifier: () -> chiro.core.classify.CloudClassifier? = { null },
+        readingTime: Duration = Duration.ofMinutes(10),
     ) = MailControl(
         service,
         settings,
@@ -111,6 +112,7 @@ class MailControlTest {
         classifier = classifier,
         limits = limits,
         connect = { a, secret -> ImapSession.connect(a, secret, if (trusting) MailTestServer.trust else null) },
+        readingTime = readingTime,
     ).also { controls += it }
 
     private fun inboxDocs(): List<Document> =
@@ -472,6 +474,74 @@ class MailControlTest {
         assertEquals(2, fromMail().size)
         assertNull(states.get(ACCOUNT).failure)
         assertEquals(0, states.get(ACCOUNT).failures)
+    }
+
+    /**
+     * Reading a stranger's mail has no end chiro can promise. Without a limit one mail held the
+     * thread that reads every account, and nothing said so.
+     */
+    @Test
+    fun `a mail that is not read in its time fails its try, and no other mail is read while it still is`() {
+        erika.deliver(invoice(1))
+        erika.deliver(invoice(2))
+        val release =
+            java.util.concurrent.atomic
+                .AtomicBoolean(false)
+        val asked =
+            java.util.concurrent.atomic
+                .AtomicInteger()
+        val control =
+            control(
+                readingTime = Duration.ofSeconds(1),
+                classifier = {
+                    // The first reading goes on and on, and does not stop when it is told to.
+                    if (asked.getAndIncrement() == 0) while (!release.get()) runCatching { Thread.sleep(20) }
+                    null
+                },
+            )
+        val account = account()
+        control.run(account)
+        assertTrue(fromMail().isEmpty())
+        assertEquals("chiro did not get through a mail from INBOX in 1 second.", states.get(ACCOUNT).failure)
+        assertEquals(
+            1,
+            states
+                .get(ACCOUNT)
+                .folders
+                .getValue("INBOX")
+                .stuckTries,
+        )
+        assertTrue(control.stillReading)
+
+        // The next look reads no second mail beside it, and counts no try for any.
+        control.run(account)
+        assertTrue(fromMail().isEmpty())
+        assertContains(states.get(ACCOUNT).failure!!, "still reading a mail")
+        assertEquals(
+            1,
+            states
+                .get(ACCOUNT)
+                .folders
+                .getValue("INBOX")
+                .stuckTries,
+        )
+        assertEquals(2, states.get(ACCOUNT).failures)
+        assertEquals(1, asked.get())
+
+        // It ends at last: nothing of it comes in behind the look's back, and its files are cleared.
+        release.set(true)
+        val until = System.nanoTime() + Duration.ofSeconds(20).toNanos()
+        while (control.stillReading && System.nanoTime() < until) Thread.sleep(20)
+        assertFalse(control.stillReading)
+        service.sync()
+        assertTrue(fromMail().isEmpty())
+        assertTrue(service.pendingPlans().isEmpty(), service.pendingPlans().toString())
+        assertTrue(Files.list(temp.resolve("staging")).use { it.toList() }.isEmpty())
+
+        control.run(account)
+        assertEquals(2, fromMail().size)
+        assertNull(states.get(ACCOUNT).failure)
+        assertEquals(2, states.get(ACCOUNT).taken)
     }
 
     /** The plan of an import that broke pointed at files that were gone, and waited for the owner. */
