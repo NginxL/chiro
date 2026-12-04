@@ -23,8 +23,22 @@ object OcrNoise {
         return tokens.count { WORD.matches(it) } * 2 < tokens.size
     }
 
-    /** Punctuation a token may start or end with. */
-    private val EDGES = Regex("""^[(\[{"'„“”‚‘’«»<]+|[)\]}"'„“”‚‘’«».,;:!?>]+$""")
+    /** Punctuation a token may start with, and what it may end with. */
+    private const val OPENING = "([{\"'„“”‚‘’«»<"
+    private const val CLOSING = ")]}\"'„“”‚‘’«».,;:!?>"
+
+    /**
+     * [token] without the punctuation at its edges. Read by hand: a pattern for "punctuation up to
+     * the end" starts anew at every character of a token made of nothing else but its last one, and
+     * a token can be as long as the text.
+     */
+    internal fun core(token: String): String {
+        var from = 0
+        while (from < token.length && token[from] in OPENING) from++
+        var to = token.length
+        while (to > from && token[to - 1] in CLOSING) to--
+        return token.substring(from, to)
+    }
 
     /** A digit or a symbol between two letters: "a1r", "J!l", "s}aq". Not ' or - or . (z.B., E-Mail, it's). */
     private val INSIDE = Regex("""\p{L}[^\p{L}\s'’.\-/&]+\p{L}""")
@@ -37,7 +51,7 @@ object OcrNoise {
 
     /** A token no reader takes a word from. */
     fun salad(token: String): Boolean {
-        val core = EDGES.replace(token, "")
+        val core = core(token)
         if (core.isEmpty()) {
             return token.length >= 2 &&
                 token.none { it.isLetterOrDigit() } &&
@@ -51,24 +65,31 @@ object OcrNoise {
 
     private fun looksLikeAddress(core: String) = core.contains('@') || core.contains("://") || core.startsWith("www.")
 
-    /** A token and the blanks before it. */
-    private val TOKEN = Regex("""(\s*)(\S+)""")
-
     /**
      * [text] without its [salad] tokens, the rest as it is (lines and blanks between the words that
-     * stay). What is left is what a reader can read.
+     * stay). What is left is what a reader can read. A token goes with the blanks before it; blanks
+     * at the end of the text stay. Read by hand, as the edges of a token are and for the same reason:
+     * a pattern for "blanks, then a token" starts anew at every blank of a run that no token follows.
      */
     fun readable(text: String): String {
         var removed = false
-        val left =
-            TOKEN.replace(text) {
-                if (salad(it.groupValues[2])) {
-                    removed = true
-                    ""
-                } else {
-                    it.value
-                }
+        val left = StringBuilder(text.length)
+        var at = 0
+        while (at < text.length) {
+            var start = at
+            while (start < text.length && blank(text[start])) start++
+            var end = start
+            while (end < text.length && !blank(text[end])) end++
+            if (end == start) {
+                left.append(text, at, start)
+                break
             }
-        return if (removed) left.trimStart() else text
+            if (salad(text.substring(start, end))) removed = true else left.append(text, at, end)
+            at = end
+        }
+        return if (removed) left.toString().trimStart() else text
     }
+
+    /** What a pattern calls `\s`: a blank, a tab, a line break. */
+    private fun blank(c: Char): Boolean = c == ' ' || c in '\t'..'\r'
 }

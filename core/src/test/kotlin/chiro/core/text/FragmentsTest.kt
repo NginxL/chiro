@@ -1,5 +1,6 @@
 package chiro.core.text
 
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -27,5 +28,45 @@ class FragmentsTest {
                 "Haus-\nund Gartenarbeit",
             )
         for (text in prose) assertEquals(text, Fragments.join(text), text)
+    }
+
+    /** The pattern the hand-written reading took the place of: it finds the runs that found. */
+    private val pattern = Regex("""(?<!\S)(?:\p{L}{1,2}(?: |\r?\n)){3,}\p{L}{1,2}(?!\S)""")
+
+    @Test
+    fun `runs of letters in pairs are found as the pattern before found them`() {
+        val pieces =
+            listOf(
+                "a",
+                "ab",
+                "abc",
+                "A",
+                "é",
+                "\uD835\uDC00",
+                " ",
+                " ",
+                "  ",
+                "\n",
+                "\r\n",
+                "\r",
+                "\t",
+                ".",
+                "1",
+                "\u00A0",
+            )
+        val random = Random(20261204)
+        repeat(200_000) {
+            val text = (1..random.nextInt(2, 24)).joinToString("") { pieces[random.nextInt(pieces.size)] }
+            assertEquals(
+                pattern.findAll(text).map { it.range }.toList(),
+                Fragments.pairs(text),
+                text.replace("\n", "\\n"),
+            )
+        }
+        assertEquals(listOf(0..10), Fragments.pairs("ab cd ef gh"))
+        assertEquals(emptyList(), Fragments.pairs("ab cd ef"))
+        assertEquals(listOf(0..10), Fragments.pairs("ab cd ef gh ijk"))
+        assertEquals(listOf(3..13), Fragments.pairs("x. ab cd ef gh ."))
+        assertEquals(emptyList(), Fragments.pairs("x. ab cd ef gh."))
     }
 }

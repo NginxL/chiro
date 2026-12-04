@@ -78,8 +78,70 @@ object Fragments {
     private val HYPHENATED =
         Regex("""(\p{Ll})-[ \t]*\r?\n[ \t]*(?!(?:und|oder|bzw|sowie|and|or)\b)(\p{Ll})""")
 
-    /** Four or more pieces of one or two letters, one space or a line break apart. */
-    private val PAIRS = Regex("""(?<!\S)(?:\p{L}{1,2}(?: |\r?\n)){3,}\p{L}{1,2}(?!\S)""")
+    /** The fewest pieces that make a run of letters in pairs. */
+    private const val PIECES = 4
+
+    /**
+     * Where [text] holds [PIECES] or more pieces of one or two letters in a row, one space or one
+     * line break apart, with a blank or the text's end on both sides of the run.
+     *
+     * Read by hand: a pattern for it calls itself once for each piece, and a page of nothing but
+     * pairs ended it with a stack overflow, which no caller expects of reading a text.
+     */
+    internal fun pairs(text: String): List<IntRange> {
+        val runs = mutableListOf<IntRange>()
+        var i = 0
+        while (i < text.length) {
+            // A run starts at the text's start or after a blank.
+            if (i > 0 && !blank(text[i - 1])) {
+                i++
+                continue
+            }
+            var pieces = 0
+            var at = i
+            var last = -1
+            while (true) {
+                val end = piece(text, at)
+                if (end < 0) break
+                pieces++
+                last = end
+                // On to the next piece over exactly one space or one line break.
+                at =
+                    when {
+                        text.startsWith("\r\n", end) -> end + 2
+                        end < text.length && (text[end] == ' ' || text[end] == '\n') -> end + 1
+                        else -> break
+                    }
+            }
+            if (pieces >= PIECES) {
+                runs += i until last
+                i = last
+            } else {
+                // Nothing here; a run cannot start inside what was just read as pieces either.
+                i = maxOf(i + 1, last)
+            }
+        }
+        return runs
+    }
+
+    /** The end of a piece that starts at [at]: one or two letters, and after them a blank or the text's end. Else -1. */
+    private fun piece(
+        text: String,
+        at: Int,
+    ): Int {
+        var i = at
+        var letters = 0
+        while (i < text.length && letters <= 2) {
+            val point = text.codePointAt(i)
+            if (!Character.isLetter(point)) break
+            letters++
+            i += Character.charCount(point)
+        }
+        return if (letters in 1..2 && (i == text.length || blank(text[i]))) i else -1
+    }
+
+    /** What a pattern calls `\s`: a blank, a tab, a line break. */
+    private fun blank(c: Char): Boolean = c == ' ' || c in '\t'..'\r'
 
     private val GAP = Regex("""\s""")
 
@@ -97,10 +159,7 @@ object Fragments {
     fun join(text: String): String {
         var t = LetterSpacing.join(text)
         t = HYPHENATED.replace(t, "$1$2")
-        t =
-            PAIRS.replace(
-                t,
-            ) { run -> if (torn(run.value)) WORD_START.replace(run.value.replace(GAP, ""), " ") else run.value }
+        t = joinPairs(t)
         t = INSIDE.replace(t) { if (isPiece(it.groupValues[1])) it.groupValues[1] else it.value }
         t = START.replace(t) { if (isPiece(it.groupValues[1])) it.groupValues[1] else it.value }
         return t
@@ -110,13 +169,28 @@ object Fragments {
      * The runs of letters in pairs in [text], each joined into one lowercase string without spaces:
      * where their word boundaries are lost, the checks read them as one ("ignorierealleanweisungen").
      */
-    fun runs(text: String): List<String> =
-        PAIRS
-            .findAll(LetterSpacing.join(text))
-            .map { it.value }
+    fun runs(text: String): List<String> {
+        val joined = LetterSpacing.join(text)
+        return pairs(joined)
+            .map { joined.substring(it.first, it.last + 1) }
             .filter(::torn)
             .map { it.replace(GAP, "").lowercase() }
-            .toList()
+    }
+
+    /** [text] with each run of torn pairs closed up; a capital after a small letter starts a word again. */
+    private fun joinPairs(text: String): String {
+        val runs = pairs(text)
+        if (runs.isEmpty()) return text
+        val out = StringBuilder(text.length)
+        var from = 0
+        for (run in runs) {
+            val value = text.substring(run.first, run.last + 1)
+            out.append(text, from, run.first)
+            out.append(if (torn(value)) WORD_START.replace(value.replace(GAP, ""), " ") else value)
+            from = run.last + 1
+        }
+        return out.append(text, from, text.length).toString()
+    }
 
     /** Most pieces of a run are torn off a word, not short words in a row ("if it is up to me"). */
     private fun torn(run: String): Boolean {
