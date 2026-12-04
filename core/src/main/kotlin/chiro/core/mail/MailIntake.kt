@@ -9,6 +9,7 @@ import chiro.core.text.InjectionScanner
 import chiro.core.text.Instructions
 import chiro.core.vault.FileNames
 import chiro.core.vault.Flags
+import chiro.core.vault.VaultScanner
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Files
@@ -17,7 +18,10 @@ import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.io.path.createDirectories
+import kotlin.io.path.exists
 
 /** What became of one mail. */
 data class MailTaken(
@@ -28,8 +32,8 @@ data class MailTaken(
     val known: Int,
     /** Parts chiro did not take, each with its reason. */
     val left: List<MailLeft>,
-    /** What the ledger knows this mail by ([MailIntake.ledgerKey]). */
-    val ledger: String,
+    /** What the ledger knows this mail by: its files ([MailIntake.ledgerKey]) and, where the rule takes it, the mail itself. */
+    val ledger: List<String>,
     /** The ledger knew the mail: nothing of it was looked at further. */
     val duplicate: Boolean = false,
     /** The documents the mail would have brought, when they are more than the bulk brake had room for: none was taken. */
@@ -50,6 +54,8 @@ class MailIntake(
     private val classifier: () -> CloudClassifier? = { null },
     private val limits: MailLimits = MailLimits(),
     private val clock: Clock = Clock.systemUTC(),
+    /** Where a mail's date and time are read: the day a mail of 23:30 UTC belongs to. */
+    private val zone: ZoneId = ZoneId.systemDefault(),
 ) {
     private val parser = MailParser(limits)
 
@@ -69,39 +75,62 @@ class MailIntake(
 
     /**
      * The mail in [raw] (a file in [workspace]) taken apart and its files imported into the inbox,
-     * with `source` [MailAccount.source]. Throws [MailRefused] for a mail past a limit.
+     * with `source` [MailAccount.source]. [take] is the folder's rule: the attachments, or also the
+     * mail itself as a document ([MailFolder.TAKE_MARKDOWN], [MailFolder.TAKE_PDF]). Throws
+     * [MailRefused] for a mail past a limit.
      *
-     * [seen] asks the ledger: a mail it knows is not looked at further. [room] is how many
-     * documents the account's bulk brake still allows today: a mail that would bring more is not
-     * taken at all, so the limit holds to the document and no mail comes in by halves.
+     * [seen] asks the ledger, once for the mail's files and once for the mail itself: what it knows
+     * is not taken again, so a mail read under two rules, or in two accounts, becomes each document
+     * once. [room] is how many documents the account's bulk brake still allows today: a mail that
+     * would bring more is not taken at all, so the limit holds to the document and no mail comes in
+     * by halves.
      */
     fun take(
         account: MailAccount,
         raw: Path,
         workspace: Path,
+        take: String = MailFolder.TAKE_ATTACHMENTS,
         room: Int = Int.MAX_VALUE,
         seen: (String) -> Boolean = { false },
     ): MailTaken {
         val files = workspace.resolve("files").createDirectories()
-        val mail = parser.parse(raw, files)
+        val whole = take == MailFolder.TAKE_MARKDOWN || take == MailFolder.TAKE_PDF
+        val mail = parser.parse(raw, files, withBody = whole)
         val left = mail.left.toMutableList()
-        val ledger = ledgerKey(key(mail.messageId, raw), mail.files.map { it.sha256 })
-        if (seen(ledger)) return MailTaken(mail, emptyList(), 0, left, ledger, duplicate = true)
+        val key = key(mail.messageId, raw)
+        val text = if (whole) MailText.of(mail, zone) else null
+        val filesKey = mail.files.takeIf { it.isNotEmpty() }?.let { all -> ledgerKey(key, all.map { it.sha256 }) }
+        val wholeKey = if (whole) wholeKey(key, mail) else null
+        val ledger = listOfNotNull(filesKey, wholeKey)
+        val filesSeen = filesKey != null && seen(filesKey)
+        val wholeSeen = wholeKey != null && seen(wholeKey)
+        // Everything this rule takes of the mail is known: the same mail, in a second account or a folder read again.
+        if (if (whole) wholeSeen && (filesKey == null || filesSeen) else filesSeen) {
+            return MailTaken(mail, emptyList(), 0, left, ledger, duplicate = true)
+        }
+        // Its files came before, under a rule that takes the attachments alone: now only the mail itself.
+        if (filesSeen) mail.files.forEach { Files.deleteIfExists(it.file) }
         val snapshot = vault.snapshot ?: vault.sync().let { vault.snapshot!! }
         val held = snapshot.hashes.values.toSet()
-        val (known, fresh) = mail.files.partition { it.sha256 in held }
+        val (known, fresh) = (if (filesSeen) emptyList() else mail.files).partition { it.sha256 in held }
         known.forEach { Files.deleteIfExists(it.file) }
-        if (fresh.isEmpty()) return MailTaken(mail, emptyList(), known.size, left, ledger)
-        if (fresh.size > room) return MailTaken(mail, emptyList(), known.size, left, ledger, over = fresh.size)
+        // The very bytes of this mail lie in the vault: not a second time.
+        val same = text != null && !wholeSeen && take == MailFolder.TAKE_MARKDOWN && VaultScanner.sha256(raw) in held
+        val itself = text?.takeIf { !wholeSeen && !same }
+        val there = known.size + if (same) 1 else 0
+        val coming = fresh.size + if (itself != null) 1 else 0
+        if (coming == 0) return MailTaken(mail, emptyList(), there, left, ledger)
+        if (coming > room) return MailTaken(mail, emptyList(), there, left, ledger, over = coming)
 
         // A file without a date of its own gets the mail's: the day it was sent, never one still to come.
         val now = clock.instant()
-        val sent = mail.date?.takeIf { it.isBefore(now) && it.isAfter(EARLIEST) } ?: now
+        val dated = mail.date?.takeIf { it.isBefore(now) && it.isAfter(EARLIEST) }
+        val sent = dated ?: now
         fresh.forEach { runCatching { Files.setLastModifiedTime(it.file, FileTime.from(sent)) } }
 
         val subjectAims = aimsAtModel(mail.subject, hidden = false)
         val given =
-            fresh.associate { file ->
+            fresh.associateTo(mutableMapOf()) { file ->
                 val why =
                     listOfNotNull(
                         "the mail's subject reads like instructions to a model".takeIf { subjectAims },
@@ -120,6 +149,10 @@ class MailIntake(
                         why = why.joinToString("; ").ifEmpty { null },
                     )
             }
+        if (itself != null) {
+            val (name, known) = itself(mail, itself, raw, files, take == MailFolder.TAKE_PDF, sent, dated)
+            given[name] = known
+        }
         val importer =
             Importer(
                 vault,
@@ -136,7 +169,92 @@ class MailIntake(
         val plans = importer.propose(preview)
         plans.forEach { vault.apply(it.id) }
         val docs = plans.flatMap { plan -> plan.ops.filterIsInstance<ImportFile>().mapNotNull { it.id } }
-        return MailTaken(mail, docs, known.size, left, ledger)
+        return MailTaken(mail, docs, there, left, ledger)
+    }
+
+    /**
+     * The mail itself as a file in [files], and what chiro knows of it: its text, its subject as
+     * the title, its day. As [MailFolder.TAKE_MARKDOWN] the file is the mail as it came, and the
+     * text goes into the notes file; as [MailFolder.TAKE_PDF] the file is the text printed, with
+     * the mail attached to it.
+     */
+    private fun itself(
+        mail: ParsedMail,
+        text: MailText,
+        raw: Path,
+        files: Path,
+        pdf: Boolean,
+        sent: Instant,
+        dated: Instant?,
+    ): Pair<String, Importer.Given> {
+        val name = free(files, "Mail", if (pdf) "pdf" else "eml")
+        val file = files.resolve(name)
+        if (pdf) {
+            val original =
+                (
+                    MailFiles
+                        .clean(mail.subject)
+                        ?.take(MAX_ORIGINAL_NAME)
+                        ?.trim(' ', '.')
+                        ?.ifEmpty { null } ?: "Mail"
+                ) +
+                    ".eml"
+            MailPdf.write(file, text.plain, raw, original, sent)
+        } else {
+            Files.copy(raw, file)
+        }
+        runCatching { Files.setLastModifiedTime(file, FileTime.from(sent)) }
+        val why =
+            listOfNotNull(
+                // The subject is this document's title, which a client may be shown.
+                "the mail's subject reads like instructions to a model".takeIf {
+                    aimsAtModel(
+                        mail.subject,
+                        hidden = true,
+                    )
+                },
+                "the mail's text reads like instructions to a model"
+                    .takeIf {
+                        InjectionScanner.scan(text.body).isNotEmpty() ||
+                            InjectionScanner.scan(text.other).isNotEmpty() ||
+                            // Where chiro could not read all of a mail's styles, what it counts as
+                            // seen may be hidden from a reader: the patterns for hidden text read it too.
+                            (
+                                text.strained &&
+                                    (
+                                        Instructions.found(text.body, visible = false) ||
+                                            Instructions.found(text.other, visible = false)
+                                    )
+                            )
+                    },
+                "text the mail hides from its reader reads like instructions to a model"
+                    .takeIf {
+                        InjectionScanner.scan(text.hidden).isNotEmpty() ||
+                            Instructions.found(text.hidden, visible = false)
+                    },
+            )
+        return FileNames.nfc(name) to
+            Importer.Given(
+                set = about(mail),
+                flags = if (why.isEmpty()) emptyList() else listOf(Flags.INJECTION_SUSPECT),
+                why = why.joinToString("; ").ifEmpty { null },
+                // A PDF is read from its own pages; the original's text stands beside it in the notes file.
+                text = if (pdf) null else text.markdown,
+                title = mail.subject ?: "Mail",
+                date = dated?.let { LocalDate.ofInstant(it, zone) },
+            )
+    }
+
+    /** `stem.ext`, or `stem (2).ext` when an attachment has that name. */
+    private fun free(
+        folder: Path,
+        stem: String,
+        ext: String,
+    ): String {
+        var name = "$stem.$ext"
+        var n = 2
+        while (folder.resolve(name).exists()) name = "$stem (${n++}).$ext"
+        return name
     }
 
     /** What a mail says about itself, for the owner's review of its documents. No client gets these keys. */
@@ -178,6 +296,9 @@ class MailIntake(
 
         private const val MAX_TEXT = 1_000_000
 
+        /** The longest name the mail attached to its PDF gets. */
+        private const val MAX_ORIGINAL_NAME = 100
+
         /** More lines than this before a mail's text are no headers chiro reads. */
         private const val MAX_HEADER_LINES = 5_000
 
@@ -198,6 +319,38 @@ class MailIntake(
             val digest = MessageDigest.getInstance("SHA-256")
             digest.update(key.toByteArray())
             files.sorted().forEach { digest.update("\n$it".toByteArray()) }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * What the ledger knows a mail itself by, as a document: its [key], what its head says, and
+         * every character of its text parts as they came, also those no reader is shown. Another
+         * text under the same Message-ID is another document. Nothing chiro makes of the mail goes
+         * into it (not the text it reads from the HTML, not a date in the server's time zone): the
+         * same mail has the same key after an update of chiro.
+         */
+        fun wholeKey(
+            key: String,
+            mail: ParsedMail,
+        ): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+
+            fun add(text: String?) {
+                digest.update(0)
+                digest.update((text ?: "").toByteArray())
+            }
+            digest.update("mail:$key".toByteArray())
+            add(mail.from.joinToString("\n"))
+            add(mail.to.joinToString("\n"))
+            add(mail.cc.joinToString("\n"))
+            add(mail.date?.epochSecond?.toString())
+            add(mail.subject)
+            for ((kind, parts) in listOf("shown" to mail.body?.shown, "unseen" to mail.body?.unseen)) {
+                parts.orEmpty().forEach { part ->
+                    add(if (part.html) "$kind html" else "$kind text")
+                    add(part.text)
+                }
+            }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
 

@@ -113,7 +113,8 @@ object MailFiles {
         }
         // A name that is only an extension, or only dots and blanks, names nothing.
         val stem = name.substringBeforeLast('.', name).trim(' ', '.')
-        return name.takeIf { stem.isNotEmpty() }
+        // The name becomes the document's title.
+        return inert(name).takeIf { stem.isNotEmpty() }
     }
 
     /** The kinds of character no reader sees, or that are no character at all. */
@@ -128,27 +129,54 @@ object MailFiles {
             Character.UNASSIGNED,
         ).map { it.toInt() }.toSet()
 
+    private val MARKS =
+        setOf(
+            Character.NON_SPACING_MARK,
+            Character.COMBINING_SPACING_MARK,
+            Character.ENCLOSING_MARK,
+        ).map { it.toInt() }.toSet()
+
+    /** The most marks one letter carries: no writing stacks more, and putting a longer run in order costs its square. */
+    private const val MAX_MARKS = 16
+
     /**
      * [text] without what no reader sees: control characters, the format characters that turn text
      * around or hide in it (direction overrides, zero-width marks), the tag characters that spell
      * words only a program reads, private-use and unassigned characters and halves of a pair. Read
      * by code point: the tag characters lie outside the first plane, where a `Char` is half of one.
-     * [lineBreaks] keeps `\n`, for a text of several lines.
+     * Of the marks stacked on one letter the first [MAX_MARKS] stay. [lineBreaks] keeps `\n`, for a
+     * text of several lines.
      */
     fun seen(
         text: String,
         lineBreaks: Boolean = false,
     ): String {
         val out = StringBuilder(text.length)
+        var marks = 0
         var i = 0
         while (i < text.length) {
             val point = text.codePointAt(i)
             i += Character.charCount(point)
-            val kept = if (point == '\n'.code) lineBreaks else Character.getType(point) !in UNSEEN
-            if (kept) out.appendCodePoint(point)
+            val type = Character.getType(point)
+            val kept = if (point == '\n'.code) lineBreaks else type !in UNSEEN
+            if (!kept) continue
+            // Counted over what stays: a character that is dropped between two marks does not part them.
+            if (type in MARKS) {
+                if (++marks > MAX_MARKS) continue
+            } else {
+                marks = 0
+            }
+            out.appendCodePoint(point)
         }
         return out.toString()
     }
+
+    /**
+     * [text] for the head of a notes file (a title, a subject, a file's name) without the opening
+     * of a template command: a note program's plugin that fills in new notes runs `<%` wherever it
+     * stands in the file, and no backslash stops it. A blank between the two characters does.
+     */
+    fun inert(text: String): String = text.replace("<%", "< %")
 
     /**
      * Whether a file's first bytes are what its extension says. A program named `invoice.pdf` is not

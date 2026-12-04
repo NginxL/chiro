@@ -66,9 +66,9 @@ Your own notes. chiro never edits this section.
 
 - `id` is the document's identity for life: it survives renames and moves, and the `sha256`
   lets chiro find a document again after a move outside chiro.
-- chiro owns the keys it defines and the `## Extracted text` section (OCR text of images). You
-  own `## Notes`, every other section and every other key; chiro keeps unknown keys and their
-  order.
+- chiro owns the keys it defines and the `## Extracted text` section (OCR text of images, and
+  the text of a mail kept as it came). You own `## Notes`, every other section and every other
+  key; chiro keeps unknown keys and their order.
 - A Markdown document carries the same frontmatter itself, instead of a notes file beside it.
 - In the inbox, `suggested_*` keys hold chiro's suggestion of where the document belongs.
   `suggested_by` names the cloud classifier when it chose the folder. What the classifier
@@ -81,9 +81,19 @@ Your own notes. chiro never edits this section.
   proposed.
 - A document from a mail account also has `mail_from`, the one address the mail said it was from,
   and `mail_subject`, its subject. Both are what the mail claimed, not what chiro verified, and
-  they are for your review: no AI client is shown them.
+  they are for your review: no AI client is shown them. A subject, and a title made of a subject
+  or of an attachment's name, never holds `<%`: chiro writes a blank between the two characters,
+  so that a note program's template plugin finds no command in a notes file's head.
+- A mail account's folder can be set to keep the mail itself beside its attachments. The mail is
+  then a document of its own, titled by its subject and dated by the day it was sent, in one of
+  two forms. As it came: the file is the mail (`.eml`), and `## Extracted text` holds who it was
+  from and to, when, its subject and the text a reader of it sees, written so that no word of it
+  is Markdown (`\[`, `\<`, `\#`): nothing in it is a link, a picture, a tag or code to the
+  program that shows the note. Or printed: the file is a PDF of that text, with the mail attached
+  to it. Either way the text is what the mail shows its reader: what its HTML hides, and pictures
+  and other content it would load from the web, are only in the original.
 - `flags` (`hidden_text`, `javascript`, `injection_suspect`) are set by chiro's checks of what a
-  PDF hides from a reader; only you take one out.
+  PDF hides from a reader, and of a mail's text, also the text it hides; only you take one out.
 
 ## Folder notes and tiers
 

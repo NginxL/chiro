@@ -80,6 +80,8 @@ object MailSamples {
         id: String? = "<${subject.hashCode()}.${body.hashCode()}@stadtwerke-musterstadt.example>",
         sent: Date = Date(1_796_000_000_000),
         files: List<Attached> = emptyList(),
+        /** The text once more as HTML: the mail then offers both, as most mail programs send it. */
+        html: String? = null,
         extra: (MimeMultipart) -> Unit = {},
     ): MimeMessage {
         val message =
@@ -94,7 +96,15 @@ object MailSamples {
         message.setSubject(subject, "UTF-8")
         message.sentDate = sent
         val multipart = MimeMultipart("mixed")
-        multipart.addBodyPart(MimeBodyPart().apply { setText(body, "UTF-8") })
+        val text = MimeBodyPart().apply { setText(body, "UTF-8") }
+        if (html == null) {
+            multipart.addBodyPart(text)
+        } else {
+            val forms = MimeMultipart("alternative")
+            forms.addBodyPart(text)
+            forms.addBodyPart(MimeBodyPart().apply { setText(html, "UTF-8", "html") })
+            multipart.addBodyPart(MimeBodyPart().apply { setContent(forms) })
+        }
         files.forEach { multipart.addBodyPart(part(it)) }
         extra(multipart)
         message.setContent(multipart)
