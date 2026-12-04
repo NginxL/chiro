@@ -64,6 +64,18 @@ class MailFilesTest {
     }
 
     @Test
+    fun `accents parted by characters no reader sees are one run of accents`() {
+        val seen = MailFiles.seen("a" + "\u0301\u200B".repeat(100_000) + "b")
+        assertTrue(seen.startsWith("a\u0301") && seen.endsWith("b") && seen.length < 30, seen.length.toString())
+    }
+
+    @Test
+    fun `a name never opens a template command in a note's head`() {
+        assertEquals("Rechnung < %* tp.user.senden() %>.pdf", MailFiles.clean("Rechnung <%* tp.user.senden() %>.pdf"))
+        assertEquals("<< %< %", MailFiles.inert("<<%<%"))
+    }
+
+    @Test
     fun `a name that names nothing is none`() {
         for (name in listOf(
             null,

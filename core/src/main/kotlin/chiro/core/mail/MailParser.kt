@@ -19,6 +19,7 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.Path
+import java.text.Normalizer
 import java.time.Instant
 import java.util.Properties
 import kotlin.io.path.exists
@@ -243,10 +244,15 @@ class MailParser(
         val decoded = runCatching { MimeUtility.decodeText(MimeUtility.unfold(raw)) }.getOrDefault(raw)
         return decoded
             .replace(Regex("""\s+"""), " ")
-            .let { MailFiles.seen(it) }
+            // In NFC before anything is made of it: a character that only becomes markup when a
+            // later step puts the text in order (a Greek accent that is a backtick then) is that
+            // markup from here on.
+            .let { Normalizer.normalize(MailFiles.seen(it), Normalizer.Form.NFC) }
             .replace(Regex("""\s+"""), " ")
             .trim()
             .take(MAX_SUBJECT)
+            // It is the title of the mail's documents and stands in their notes files' heads.
+            .let { MailFiles.inert(it) }
             .ifEmpty { null }
     }
 
@@ -360,8 +366,18 @@ class MailParser(
                     ContentType(
                         part.contentType,
                     ).getParameter("charset")?.let { Charset.forName(MimeUtility.javaCharset(it)) }
-                }.getOrNull()
+                }.getOrNull()?.takeIf { readable(it) }
             return MailBody.Text(html, decode(bytes, named)).takeIf { it.text.isNotBlank() }
+        }
+
+        /**
+         * Whether [charset] is one mail programs read. The JVM knows hundreds more (EBCDIC among
+         * them): text in one of those is garbage to a reader of the mail and words to chiro, so it
+         * is read as a reader's program would, as if no character set were named.
+         */
+        private fun readable(charset: Charset): Boolean {
+            val name = charset.name().lowercase()
+            return name in CHARSETS || CHARSET_FAMILIES.any { name.startsWith(it) }
         }
 
         /** [bytes] as text: in the [named] character set, else UTF-8, else (not UTF-8 after all) Latin-1. */
@@ -572,6 +588,33 @@ class MailParser(
         private const val MAX_PART_HEADER_BYTES = 8L shl 20
         private const val MAX_HEADER_LINES = 50_000L
 
+        /** The character sets of mail, by their names in the JVM, lower case. */
+        private val CHARSETS =
+            setOf(
+                "utf-8",
+                "us-ascii",
+                "utf-16",
+                "utf-16be",
+                "utf-16le",
+                "koi8-r",
+                "koi8-u",
+                "shift_jis",
+                "windows-31j",
+                "euc-jp",
+                "iso-2022-jp",
+                "euc-kr",
+                "iso-2022-kr",
+                "gb2312",
+                "gbk",
+                "gb18030",
+                "big5",
+                "big5-hkscs",
+                "tis-620",
+                "x-windows-874",
+                "x-macroman",
+            )
+        private val CHARSET_FAMILIES = listOf("iso-8859-", "windows-125")
+
         /** A `Content-Transfer-Encoding` that changes nothing. */
         private val AS_IT_IS = setOf("7bit", "8bit", "binary", "")
 
@@ -590,8 +633,11 @@ class MailParser(
                         ?.lowercase()
                         ?.ifEmpty { null }
                 }.filter { address ->
-                    // An address with a character no reader sees is not the address it looks like.
-                    ADDRESS.matches(address) && MailFiles.seen(address) == address
+                    // An address with a character no reader sees, or one that turns into another
+                    // when a text is put in order (NFC), is not the address it looks like.
+                    ADDRESS.matches(address) &&
+                        MailFiles.seen(address) == address &&
+                        Normalizer.isNormalized(address, Normalizer.Form.NFC)
                 }
         }
 

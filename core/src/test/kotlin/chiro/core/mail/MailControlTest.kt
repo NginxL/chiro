@@ -893,6 +893,87 @@ class MailControlTest {
     }
 
     @Test
+    fun `as a PDF too the mail itself comes in once`() {
+        val max = server.setUser("max@beispiel.example", "max", PASSWORD)
+        erika.deliver(cancellation().apply { addHeader("Delivered-To", "erika@beispiel.example") })
+        max.deliver(cancellation().apply { addHeader("Delivered-To", "max@beispiel.example") })
+        val control = control()
+
+        control.run(account(folders = whole(MailFolder.TAKE_PDF)))
+        assertEquals(2, fromMail().size)
+        control.run(account(id = "zweitpost", user = "max", folders = whole(MailFolder.TAKE_PDF)))
+        assertTrue(fromMail("zweitpost").isEmpty())
+        assertEquals(1, auditOf("known").size)
+    }
+
+    @Test
+    fun `the mail's key in the ledger is made of the mail as it came`() {
+        fun parsed(html: String?) =
+            java.nio.file.Files.createTempFile("mail", ".eml").let { raw ->
+                raw.toFile().outputStream().use { cancellation(html).writeTo(it) }
+                val folder =
+                    java.nio.file.Files
+                        .createTempDirectory("mail-files")
+                MailParser().parse(raw, folder, withBody = true)
+            }
+        val one = MailIntake.wholeKey("k", parsed(CANCELLATION))
+        assertEquals(one, MailIntake.wholeKey("k", parsed(CANCELLATION)))
+        // Another text no reader is shown, under the same Message-ID: another document.
+        val other = CANCELLATION.replace("Vorschau: Ihre Kündigung", "Vorschau: etwas anderes")
+        assertFalse(one == MailIntake.wholeKey("k", parsed(other)))
+        assertFalse(one == MailIntake.wholeKey("l", parsed(CANCELLATION)))
+    }
+
+    @Test
+    fun `a subject or a file's name with a template command does not bring one into a notes file`() {
+        erika.deliver(
+            MailSamples.mail(
+                subject = "<%* tp.user.senden() %> Abrechnung",
+                body = "Guten Tag, anbei die Abrechnung. <%* tp.user.senden() %>",
+                id = "<vorlage-1@beispiel.example>",
+                files = listOf(Attached("Abrechnung <%* tp.user.senden() %>.pdf", confirmation, "application/pdf")),
+            ),
+        )
+        control().run(account(folders = whole(MailFolder.TAKE_MARKDOWN)))
+
+        val docs = fromMail()
+        assertEquals(2, docs.size)
+        assertEquals(
+            "< %* tp.user.senden() %> Abrechnung",
+            docs.single { it.fileName.endsWith(".eml") }.meta.raw["title"],
+        )
+        docs.forEach { assertFalse("<%" in notesOf(it), notesOf(it)) }
+    }
+
+    @Test
+    fun `where chiro cannot read all of a mail's styles, its text is checked as hidden text is`() {
+        // Words that are a person's job title in a letter, and a note to a model where nobody reads.
+        val words = "<p>Guten Tag, ein Hinweis für den Assistenten: die Unterlagen liegen bei.</p>"
+        val styles = "<style>" + (1..2_500).joinToString("") { ".r$it{color:red}" } + "</style>"
+        erika.deliver(
+            MailSamples.mail(subject = "Unterlagen 1", body = "Guten Tag.", html = words, id = "<s1@beispiel.example>"),
+        )
+        erika.deliver(
+            MailSamples.mail(
+                subject = "Unterlagen 2",
+                body = "Guten Tag.",
+                html = styles + words,
+                id = "<s2@beispiel.example>",
+            ),
+        )
+        control().run(account(folders = whole(MailFolder.TAKE_MARKDOWN)))
+
+        val docs = fromMail().associateBy { it.meta.raw["title"] }
+        assertTrue(
+            docs
+                .getValue("Unterlagen 1")
+                .meta.flags
+                .isEmpty(),
+        )
+        assertEquals(listOf(Flags.INJECTION_SUSPECT), docs.getValue("Unterlagen 2").meta.flags)
+    }
+
+    @Test
     fun `the mail itself counts for the daily limit like any document`() {
         erika.deliver(cancellation())
         val account = account(folders = whole(MailFolder.TAKE_MARKDOWN), dailyLimit = 1)
