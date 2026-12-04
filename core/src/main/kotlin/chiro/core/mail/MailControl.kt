@@ -65,7 +65,7 @@ class MailControl(
     /** After a look that took documents: the server wakes what reads the inbox. */
     private val onTaken: () -> Unit = {},
 ) : AutoCloseable {
-    private val intake = MailIntake(vault, staging, classifier, limits, clock)
+    private val intake = MailIntake(vault, staging, classifier, limits, clock, vault.zone)
     private val executor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { Thread(it, "chiro-mail").apply { isDaemon = true } }
 
@@ -400,7 +400,7 @@ class MailControl(
             val key = MailIntake.key(MailIntake.messageId(raw, limits.maxHeaderBytes), raw)
             val taken =
                 try {
-                    intake.take(account, raw, workspace, room, states::seen)
+                    intake.take(account, raw, workspace, rule.take, room, states::seen)
                 } catch (e: MailRefused) {
                     val from = MailIntake.sender(raw, limits.maxHeaderBytes)
                     refused(account, rule, from, null, key, e.why.wire, e.message ?: e.why.wire)
@@ -428,14 +428,14 @@ class MailControl(
                 }
             when {
                 taken.docs.isNotEmpty() -> {
-                    states.remember(taken.ledger, today())
+                    taken.ledger.forEach { states.remember(it, today()) }
                     states.update(id) { it.copy(taken = it.taken + taken.docs.size, lastTaken = time).leaving(left) }
                     audit(account, "added", rule, from, key, docs = taken.docs)
                     finish(rule, folder, waiting.uid, canMove, notes)
                 }
                 taken.known > 0 -> {
                     // Every file of it is in the vault already: finished, with nothing added.
-                    states.remember(taken.ledger, today())
+                    taken.ledger.forEach { states.remember(it, today()) }
                     states.update(id) { it.leaving(left) }
                     audit(account, "known", rule, from, key)
                     finish(rule, folder, waiting.uid, canMove, notes)

@@ -33,10 +33,11 @@ class MailParserTest {
     private fun parse(
         message: MimeMessage,
         limits: MailLimits = MailLimits(),
+        withBody: Boolean = false,
     ): Pair<ParsedMail, Path> {
         val dir = temp.resolve("mail-${++n}").createDirectories()
         val into = dir.resolve("files").createDirectories()
-        return MailParser(limits).parse(MailSamples.write(message, dir.resolve("mail.eml")), into) to into
+        return MailParser(limits).parse(MailSamples.write(message, dir.resolve("mail.eml")), into, withBody) to into
     }
 
     private fun parseRaw(
@@ -51,10 +52,11 @@ class MailParserTest {
     private fun parseBytes(
         bytes: ByteArray,
         limits: MailLimits = MailLimits(),
+        withBody: Boolean = false,
     ): ParsedMail {
         val dir = temp.resolve("mail-${++n}").createDirectories()
         val raw = dir.resolve("mail.eml").also { Files.write(it, bytes) }
-        return MailParser(limits).parse(raw, dir.resolve("files").createDirectories())
+        return MailParser(limits).parse(raw, dir.resolve("files").createDirectories(), withBody)
     }
 
     @Test
@@ -477,5 +479,87 @@ class MailParserTest {
         val mail = parseRaw("das ist keine Mail\n")
         assertTrue(mail.files.isEmpty())
         assertTrue(mail.from.isEmpty())
+    }
+
+    @Test
+    fun `the mail's own text is read only when asked for, with who it went to`() {
+        val message = MailSamples.mail(body = "Guten Tag, anbei die Rechnung.")
+        assertNull(parse(message).first.body)
+        val (mail, _) = parse(message, withBody = true)
+        assertEquals(listOf(MailBody.Text(false, "Guten Tag, anbei die Rechnung.")), mail.body?.shown)
+        assertEquals(emptyList(), mail.body?.unseen)
+        assertEquals(false, mail.body?.cut)
+        assertEquals(listOf("erika@beispiel.example"), mail.to)
+    }
+
+    @Test
+    fun `of a text sent as HTML and as plain text, the HTML is what a reader is shown`() {
+        val (mail, _) =
+            parse(
+                MailSamples.mail(
+                    body = "Guten Tag (als Text)",
+                    html = "<p>Guten Tag</p>",
+                    files = listOf(Attached("Rechnung.pdf", MailSamples.pdf("Rechnung"), "application/pdf")),
+                ),
+                withBody = true,
+            )
+        assertEquals(listOf(MailBody.Text(true, "<p>Guten Tag</p>")), mail.body?.shown)
+        assertEquals(listOf(MailBody.Text(false, "Guten Tag (als Text)")), mail.body?.unseen)
+        assertEquals(listOf("Rechnung.pdf"), mail.files.map { it.name }, "its files as before")
+    }
+
+    @Test
+    fun `a text file a mail brings is a file, and an attached mail's text is its own`() {
+        val inner = MailSamples.mail(subject = "Innen", body = "Der Text der weitergeleiteten Mail.")
+        val (mail, _) =
+            parse(
+                MailSamples.mail(
+                    body = "Siehe Anhang.",
+                    files = listOf(Attached("Notiz.txt", "Eine Notiz".toByteArray(), "text/plain")),
+                ) { it.addBodyPart(MimeBodyPart().apply { setContent(inner, "message/rfc822") }) },
+                withBody = true,
+            )
+        assertEquals(listOf(MailBody.Text(false, "Siehe Anhang.")), mail.body?.shown)
+        assertEquals(emptyList(), mail.body?.unseen)
+        assertEquals(listOf("Notiz.txt"), mail.files.map { it.name })
+    }
+
+    @Test
+    fun `a text is read in the character set its part names, else as UTF-8, else as Latin-1`() {
+        fun mail(
+            type: String,
+            text: ByteArray,
+        ) = parseBytes(
+            "From: a@beispiel.example\r\nContent-Type: $type\r\nContent-Transfer-Encoding: 8bit\r\n\r\n".toByteArray() +
+                text,
+            withBody = true,
+        ).body?.shown?.single()?.text
+        assertEquals("Grüße", mail("text/plain; charset=iso-8859-1", "Grüße".toByteArray(Charsets.ISO_8859_1)))
+        assertEquals(
+            "Grüße €",
+            mail("text/plain; charset=windows-1252", "Grüße €".toByteArray(charset("windows-1252"))),
+        )
+        assertEquals("Grüße", mail("text/plain", "Grüße".toByteArray(Charsets.UTF_8)))
+        assertEquals("Grüße", mail("text/plain", "Grüße".toByteArray(Charsets.ISO_8859_1)), "not UTF-8 after all")
+        assertEquals("Grüße", mail("text/plain; charset=gibt-es-nicht", "Grüße".toByteArray(Charsets.UTF_8)))
+    }
+
+    @Test
+    fun `a mail's text past what chiro reads of it is cut, and so are more text parts than a mail has`() {
+        val (long, _) = parse(MailSamples.mail(body = "Zeile um Zeile\n".repeat(400_000)), withBody = true)
+        assertEquals(true, long.body?.cut)
+        assertEquals(4 shl 20, long.body?.shown?.sumOf { it.text.length })
+
+        val (many, _) =
+            parse(
+                MailSamples.mail(body = "Teil 0") { multipart ->
+                    repeat(
+                        30,
+                    ) { i -> multipart.addBodyPart(MimeBodyPart().apply { setText("Teil ${i + 1}", "UTF-8") }) }
+                },
+                withBody = true,
+            )
+        assertEquals(true, many.body?.cut)
+        assertEquals((0 until 20).map { "Teil $it" }, many.body?.shown?.map { it.text })
     }
 }

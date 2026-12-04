@@ -120,8 +120,18 @@ data class ImportFile(
     val name: String,
     val set: Map<String, JsonElement> = emptyMap(),
     val id: String? = null,
+    /**
+     * The `## Extracted text` its notes file starts with: the text of a file chiro cannot read in
+     * place, which whoever hands the file over read from it (a mail's text, for its `.eml`).
+     */
+    val text: String? = null,
 ) : Op {
     override val target get() = id
+
+    companion object {
+        /** The most characters of [text]: a notes file is a note, not a store. */
+        const val MAX_TEXT = 300_000
+    }
 }
 
 /** Undoes [Adopt]: removes the notes file chiro wrote; the document file stays. */

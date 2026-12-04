@@ -11,7 +11,11 @@ import java.nio.file.Path
 data class MailFolder(
     /** The folder's name as the mail server has it, such as `INBOX` or `Archive/Invoices`. */
     val folder: String,
-    /** What chiro takes from a mail: [TAKE_ATTACHMENTS]. */
+    /**
+     * What chiro takes from a mail: its attachments ([TAKE_ATTACHMENTS]), or the attachments and
+     * the mail itself as a document, as its original with the text beside it ([TAKE_MARKDOWN]) or
+     * printed as a PDF that carries the original ([TAKE_PDF]).
+     */
     val take: String = TAKE_ATTACHMENTS,
     /** What happens to a mail chiro is done with: [AFTER_LEAVE], [AFTER_READ] or [AFTER_MOVE]. */
     val after: String = AFTER_LEAVE,
@@ -38,7 +42,9 @@ data class MailFolder(
 
     companion object {
         const val TAKE_ATTACHMENTS = "attachments"
-        val TAKES = listOf(TAKE_ATTACHMENTS)
+        const val TAKE_MARKDOWN = "markdown"
+        const val TAKE_PDF = "pdf"
+        val TAKES = listOf(TAKE_ATTACHMENTS, TAKE_MARKDOWN, TAKE_PDF)
 
         const val AFTER_LEAVE = "leave"
         const val AFTER_READ = "read"
