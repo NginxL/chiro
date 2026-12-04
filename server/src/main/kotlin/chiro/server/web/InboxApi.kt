@@ -71,9 +71,9 @@ data class InboxDoc(
     val ocr: Boolean? = null,
     val pages: Int? = null,
     val size: Long? = null,
-    /** Its `source`, such as `upload`, `mirror:laptop` or `client:<id>`. */
+    /** Its `source`, such as `upload`, `mirror:laptop`, `client:<id>` or `mail:<id>`. */
     val source: String? = null,
-    /** Who brought it in, by name, for a client or a mirror; null for the owner's own. */
+    /** Who brought it in, by name, for a client, a mirror or a mail account; null for the owner's own. */
     val addedBy: String? = null,
 )
 
@@ -148,6 +148,12 @@ internal fun Route.inboxRoutes(context: OwnerContext) {
         val policies = context.policies(snapshot)
         val resolver = context.resolver(snapshot)
         val clients = runCatching { ClientRegistry.of(snapshot).clients.associateBy { it.by } }.getOrDefault(emptyMap())
+        val accounts =
+            context.mailSettings
+                ?.get()
+                ?.accounts
+                .orEmpty()
+                .associate { it.id to it.name }
         val documents =
             snapshot.documents
                 .filter { it.location.zone == Location.Zone.INBOX }
@@ -189,6 +195,9 @@ internal fun Route.inboxRoutes(context: OwnerContext) {
                                 when {
                                     source.startsWith("client:") -> clients[source]?.name ?: "a removed client"
                                     source.startsWith("mirror:") -> "mirror ${source.removePrefix("mirror:")}"
+                                    source.startsWith("mail:") ->
+                                        accounts[source.removePrefix("mail:")]?.let { "mail account $it" }
+                                            ?: "a removed mail account"
                                     else -> null
                                 }
                             },

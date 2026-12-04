@@ -1,5 +1,6 @@
 package chiro.core.ocr
 
+import chiro.core.text.NoteText
 import java.text.Normalizer
 
 /**
@@ -25,6 +26,17 @@ object OcrText {
             .joinToString("\n")
             .replace(Regex("\n{3,}"), "\n\n")
             .trim()
+
+    /**
+     * OCR text as the section holds it: [clean], and no part of it markup ([NoteText.escape]).
+     * What a scan shows is a stranger's words, and the program that shows the note would act on
+     * them: fetch a picture they embed, run a block of code, fill in a template command.
+     */
+    fun inert(extracted: String): String =
+        clean(extracted).lines().joinToString("\n") { line ->
+            // clean() keeps a line from starting with `#` by a backslash of its own: the escape writes that one.
+            NoteText.escape(if (line.startsWith("\\#")) line.substring(1) else line)
+        }
 
     /** The section's text in [body], or null when it has none. */
     fun of(body: String): String? {

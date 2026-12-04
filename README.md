@@ -21,9 +21,9 @@ one gate that limits what it sees and turns every change it wants into a plan yo
 - **Plain files, no lock-in.** The vault is an ordinary folder you can open in Finder, back up with
   anything, or read as an [Obsidian](https://obsidian.md) vault. chiro's cache is disposable; the
   [vault format](docs/vault-format.md) is documented, with JSON Schemas.
-- **An inbox that files.** Scans, uploads, phone photos and files dropped into a synced folder land
-  in the inbox, get OCR'd (German and English), and come with a suggestion of where they belong,
-  learned from what you filed before. Optionally a model reviews the suggestions, on redacted
+- **An inbox that files.** Scans, uploads, phone photos, files dropped into a synced folder and the
+  attachments of your mail land in the inbox, get OCR'd (German and English), and come with a
+  suggestion of where they belong, learned from what you filed before. Optionally a model reviews the suggestions, on redacted
   text: Claude, or one at a provider you choose.
 - **Search** by words and, with [Ollama](https://ollama.com), by meaning.
 - **A web app** for one owner, signed in with passkeys, installable on a phone. On Android it is in

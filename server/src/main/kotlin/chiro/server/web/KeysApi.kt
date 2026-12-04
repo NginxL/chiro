@@ -117,8 +117,9 @@ internal fun Route.keysRoutes(context: OwnerContext) {
 
 /**
  * The page's view: the store, the master key, and the secrets that are set or have a problem. One
- * nothing sets is left out: each is set where it is used (a provider's card, the Backups page, the
- * setup's phone step), and a list of every name chiro could read is mostly ones nobody needs.
+ * nothing sets is left out: each is set where it is used (a provider's card, the Backups page, a
+ * mail account's card, the setup's phone step), and a list of every name chiro could read is
+ * mostly ones nobody needs.
  */
 internal fun keysView(context: OwnerContext): KeysView {
     val resolver = context.secretResolver

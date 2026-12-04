@@ -2,6 +2,7 @@ package chiro.core.mail
 
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Comment
+import org.jsoup.nodes.DataNode
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -35,10 +36,12 @@ object MailHtml {
         /** Whether the HTML holds more text than chiro kept of it. */
         val cut: Boolean = false,
         /**
-         * Whether the HTML holds more styles, or more hidden text, than chiro reads: what it counts
-         * as seen may then be hidden from a reader, and is checked as hidden text is.
+         * Whether the HTML holds more styles than chiro reads: what it counts as seen may then be
+         * hidden from a reader, and is checked as hidden text is.
          */
         val strained: Boolean = false,
+        /** Whether the HTML holds more hidden text than [hidden] has: the rest was read by no check. */
+        val unread: Boolean = false,
     )
 
     /** The most characters of HTML chiro reads, and of text it makes of them. */
@@ -67,6 +70,10 @@ object MailHtml {
     private const val MAX_MATCHING = 3_000_000
     private const val MAX_ADDRESS = 500
 
+    /** The longest words of a link that are compared with its address, and what all comparing in a mail may cost. */
+    private const val LINK_WORDS = 2 * MAX_ADDRESS
+    private const val LINK_WORK = 50_000_000L
+
     /** Letters smaller than this many pixels no reader reads; the size letters have where nothing sets one. */
     private const val TINY = 5.0
     private const val ROOT_SIZE = 16.0
@@ -93,7 +100,9 @@ object MailHtml {
             tidy(walk.visible.text.toString()),
             tidy(walk.hidden.text.toString()),
             cut = html.length > MAX_HTML || walk.cut || walk.visible.over,
-            strained = sheet.strained || walk.hidden.over,
+            strained = sheet.strained,
+            // Past the HTML chiro reads there may be text of either kind.
+            unread = walk.hidden.over || html.length > MAX_HTML,
         )
     }
 
@@ -476,9 +485,11 @@ object MailHtml {
         var over = false
             private set
 
+        /** Adds [more] as far as there is room: one piece of text may be as long as the mail. */
         fun add(more: CharSequence): Stream {
-            if (text.length >= MAX_TEXT) over = true else text.append(more)
-            if (text.length > MAX_TEXT) over = true
+            val room = MAX_TEXT - text.length
+            if (more.length > room) over = true
+            if (room > 0) text.append(more, 0, minOf(more.length, room))
             return this
         }
     }
@@ -494,6 +505,9 @@ object MailHtml {
         private val path = ArrayList<Seen>()
         private var lists = 0
         private var pre = false
+
+        /** How many characters the comparing of links with their words may still cost ([LINK_WORK]). */
+        private var linkWork = LINK_WORK
 
         fun node(
             node: Node,
@@ -515,7 +529,27 @@ object MailHtml {
                     if (concealed) hidden.add(" ").add(text) else visible.add(text)
                 }
                 is Element -> element(node, depth, state)
-                else -> {}
+                // Text an element holds as it is: a mail program shows that of `xmp`, and of the
+                // others (a frame's or a plug-in's stand-in) nothing.
+                is DataNode ->
+                    if ((node.parent() as? Element)?.normalName() == "xmp" && !state.concealed) {
+                        visible.add("\n\n").add(node.wholeData).add("\n\n")
+                    } else {
+                        hidden.add(" ").add(node.wholeData)
+                    }
+                // A declaration, a document type: in the mail, and before no reader's eyes.
+                else ->
+                    hidden.add(" ").add(
+                        node.outerHtml().let {
+                            if (it.length >
+                                MAX_STYLE
+                            ) {
+                                it.substring(0, MAX_STYLE)
+                            } else {
+                                it
+                            }
+                        },
+                    )
             }
         }
 
@@ -617,9 +651,8 @@ object MailHtml {
             if (tag == "a") {
                 // Cut before it is compared with the words: an address may be as long as the mail.
                 val address = oneLine(element.attr("href").take(4 * MAX_ADDRESS)).take(MAX_ADDRESS)
-                val words = out.text.substring(start.coerceAtMost(out.text.length)).trim()
                 // Where it goes, in words beside what it says: never a link a reader's program dresses up.
-                if (shown(address) && !words.contains(address.substringAfter("mailto:"), ignoreCase = true)) {
+                if (shown(address) && !says(out.text, start, address.substringAfter("mailto:"))) {
                     out.add(" (").add(address).add(")")
                 }
                 // No reader reads an address word by word: what it spells is checked as hidden text.
@@ -627,6 +660,24 @@ object MailHtml {
             }
             if (tag == "tr") out.add("\n")
             if (block) out.add("\n\n")
+        }
+
+        /**
+         * Whether the words of a link, [text] from [start] on, already say its [address]. Only
+         * words about as long as an address can: a link around the whole mail does not, and
+         * links may lie in each other, each around a megabyte. And only while the comparing has
+         * cost less than [LINK_WORK]: past it every address is written out, which is never wrong.
+         */
+        private fun says(
+            text: StringBuilder,
+            start: Int,
+            address: String,
+        ): Boolean {
+            val from = start.coerceAtMost(text.length)
+            if (text.length - from > LINK_WORDS) return false
+            linkWork -= (text.length - from).toLong() * address.length
+            if (linkWork < 0) return false
+            return text.substring(from).contains(address, ignoreCase = true)
         }
     }
 

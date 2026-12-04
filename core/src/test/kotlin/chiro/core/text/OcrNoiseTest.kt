@@ -1,5 +1,6 @@
 package chiro.core.text
 
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -56,5 +57,51 @@ class OcrNoiseTest {
         )
         val letter = "Bitte überweisen Sie\n12.852,00 € bis zum 08.12.2026."
         assertEquals(letter, OcrNoise.readable(letter))
+    }
+
+    /** The two patterns the hand-written reading took the place of: it leaves what they left. */
+    private val edges = Regex("""^[(\[{"'„“”‚‘’«»<]+|[)\]}"'„“”‚‘’«».,;:!?>]+$""")
+    private val token = Regex("""(\s*)(\S+)""")
+
+    @Test
+    fun `tokens and their edges are read as the patterns before read them`() {
+        val pieces =
+            listOf(
+                "a",
+                "Wort",
+                "1",
+                "(",
+                ")",
+                "\"",
+                "'",
+                "„",
+                "“",
+                ".",
+                ",",
+                "<",
+                ">",
+                "#",
+                "::",
+                "J!l",
+                " ",
+                " ",
+                "  ",
+                "\n",
+                "\t",
+                "\u000B",
+            )
+        val random = Random(20261204)
+        repeat(100_000) {
+            val text = (1..random.nextInt(1, 14)).joinToString("") { pieces[random.nextInt(pieces.size)] }
+            for (word in text.split(' ', '\n', '\t', '\u000B')) {
+                assertEquals(edges.replace(word, ""), OcrNoise.core(word), word)
+            }
+            val before = token.replace(text) { if (OcrNoise.salad(it.groupValues[2])) "" else it.value }
+            assertEquals(if (before == text) text else before.trimStart(), OcrNoise.readable(text), text)
+        }
+        assertEquals("", OcrNoise.core("\"\"\""))
+        assertEquals(".\"(", OcrNoise.core("\".\"("))
+        assertEquals("Wort", OcrNoise.core("(„Wort“)."))
+        assertEquals("ein Wort  \n", OcrNoise.readable(" ## ein :::> Wort  \n"))
     }
 }

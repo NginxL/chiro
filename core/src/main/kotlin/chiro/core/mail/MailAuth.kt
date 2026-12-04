@@ -39,7 +39,8 @@ object MailAuth {
      * `Authentication-Results` [headers], top first as they stand in the mail.
      *
      * - A DMARC result decides when the provider gives one: every one it gives must be `pass`, for
-     *   the domain in `From`.
+     *   the domain in `From`. One about another domain, whatever its result, means the provider
+     *   read another `From` than chiro does: not verified.
      * - Without one (a domain that publishes no policy), a DKIM signature that verified counts
      *   when it is the `From` domain's or a parent's, and so does an SPF pass for an envelope
      *   sender of such a domain. A child's does not: without the list of public suffixes, a
@@ -56,6 +57,8 @@ object MailAuth {
         val domain = domainOf(from) ?: return false
         val header = decisive(headers, authserv) ?: return false
         val dmarc = header.results.filter { it.method == "dmarc" }
+        // Whatever a DMARC result says: where it names the domain it was about, that is the domain chiro reads.
+        if (dmarc.any { it.properties["header.from"]?.let { about -> domainOf(about) != domain } == true }) return false
         if (dmarc.any { it.result !in NO_POLICY }) {
             return dmarc.all { it.result == "pass" && domainOf(it.properties["header.from"]) == domain }
         }

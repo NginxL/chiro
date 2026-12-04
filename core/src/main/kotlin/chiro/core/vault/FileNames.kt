@@ -33,7 +33,7 @@ object FileNames {
      * The first [length] characters of [text], or one less: never half of a character that is two
      * (an emoji), which no file's name can end in.
      */
-    private fun whole(
+    fun whole(
         text: String,
         length: Int,
     ): String {

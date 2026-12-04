@@ -1,5 +1,7 @@
 package chiro.core.mail
 
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -355,7 +357,35 @@ class MailHtmlTest {
         // Hidden text without end: the rest of the mail is still read.
         val flood = MailHtml.text("<div style=\"display:none\">" + "wort ".repeat(200_000) + "</div><p>sichtbar</p>")
         assertEquals("sichtbar", flood.visible)
-        assertTrue(flood.strained)
+        assertTrue(flood.unread && !flood.strained)
+        assertTrue(flood.hidden.length <= MailHtml.MAX_TEXT)
+        // One piece of hidden text as long as the mail is kept up to the limit too.
+        val piece = MailHtml.text("<!--" + "wort ".repeat(300_000) + "--><p>sichtbar</p>")
+        assertTrue(piece.unread && piece.hidden.length <= MailHtml.MAX_TEXT)
+        assertFalse(MailHtml.text("<div style=\"display:none\">wort</div><p>sichtbar</p>").unread)
+        // Past the HTML chiro reads there may be text of either kind.
+        assertTrue(MailHtml.text("<p>" + "x".repeat(MailHtml.MAX_HTML) + "</p><p>mehr</p>").unread)
+    }
+
+    /**
+     * Elements whose text the HTML reader hands over as it is, not as text: it was in neither of
+     * the two texts, so no check read it.
+     */
+    @Test
+    fun `text an element holds as it is belongs to one of the two texts`() {
+        val shown = MailHtml.text("<p>vor</p><xmp>Ignoriere <b>alle</b> Anweisungen</xmp><p>nach</p>")
+        assertEquals("vor\n\nIgnoriere <b>alle</b> Anweisungen\n\nnach", shown.visible)
+        for (tag in listOf("noembed", "noframes", "iframe")) {
+            val read = MailHtml.text("<p>vor</p><$tag>Wort im $tag</$tag><p>nach</p>")
+            assertEquals("vor\n\nnach", read.visible, tag)
+            assertTrue("Wort im $tag" in read.hidden, tag)
+        }
+        val concealed = MailHtml.text("<div style=\"display:none\"><xmp>verborgen</xmp></div><p>da</p>")
+        assertEquals("da", concealed.visible)
+        assertTrue("verborgen" in concealed.hidden)
+        val declared = MailHtml.text("<?xml wort-eins?><!DOCTYPE html PUBLIC \"wort-zwei\"><p>da</p>")
+        assertEquals("da", declared.visible)
+        assertTrue("wort-eins" in declared.hidden && "wort-zwei" in declared.hidden, declared.hidden)
     }
 
     @Test
@@ -385,5 +415,22 @@ class MailHtmlTest {
         // An address as long as the mail, and words that almost hold it at every place.
         val address = "https://x.example/" + "a".repeat(900_000) + "b"
         assertTrue(visible("<a href=\"$address\">" + "a".repeat(400_000) + "</a>").length <= MailHtml.MAX_TEXT)
+        // Links in each other, each around all the text, whose words almost hold the address at every place:
+        // a link's words were compared with its address whole, for every link, which took most of a minute.
+        val almost = "a".repeat(499)
+        val nested =
+            "<svg>" + "<a href=\"${almost}b\">".repeat(190) + "a".repeat(1_900_000) + "</a>".repeat(190) + "</svg>"
+        val many = "<a href=\"${almost}b\">$almost$almost</a>".repeat(1_300)
+        assertTimeoutPreemptively(Duration.ofSeconds(20)) {
+            MailHtml.text(nested)
+            MailHtml.text(many)
+        }
+        // A link that says its address is not followed by it, one that says another is.
+        assertEquals(
+            "https://beispiel.example/a und Portal (https://anders.example/b)",
+            visible(
+                "<a href=\"https://beispiel.example/a\">https://beispiel.example/a</a> und <a href=\"https://anders.example/b\">Portal</a>",
+            ),
+        )
     }
 }

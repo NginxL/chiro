@@ -87,7 +87,8 @@ export default function Server() {
         <p className="muted">
           Those that are set. Each is set where it is used: an AI provider’s key on its card in{' '}
           <Link to="/ai">AI providers</Link>, the backups’ password and accounts in{' '}
-          <Link to="/backups">Backups</Link>, an ntfy token in the setup’s <Link to="/setup?step=phone">phone step</Link>.
+          <Link to="/backups">Backups</Link>, a mail account’s password on its card in <Link to="/mail">Mail</Link>, an
+          ntfy token in the setup’s <Link to="/setup?step=phone">phone step</Link>.
           Set in the web app, each is kept encrypted with chiro’s master key, never shown again, and every change is in
           the audit log and on your phone. One set in the environment comes first, also as <code>NAME_FILE</code> (Docker
           secrets), and can be moved here.

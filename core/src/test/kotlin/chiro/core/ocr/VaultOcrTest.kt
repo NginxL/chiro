@@ -37,6 +37,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -66,14 +67,17 @@ class VaultOcrTest {
      * Stand-ins for OCRmyPDF and Tesseract, so the flow runs where the real ones are not
      * installed: the "OCR'd" PDF is a copy of the scan, the text is made up. [ocrmypdfExit] fails
      * before any text; [failAfterText] fails as OCRmyPDF does on a damaged JPEG, with the sidecar
-     * written and a broken PDF left behind.
+     * written and a broken PDF left behind. With [text], both read that instead of their own.
      */
     private fun fakeTools(
         ocrmypdfExit: Int = 0,
         failAfterText: Int = 0,
+        text: String? = null,
     ): OcrTools {
         assumeFalse(System.getProperty("os.name").startsWith("Windows"), "the stand-ins are shell scripts")
         val bin = temp.resolve("bin").createDirectories()
+        val said = bin.resolve("text.txt")
+        text?.let { said.writeText(it) }
         val ocrmypdf =
             bin.resolve("ocrmypdf").also {
                 it.writeText(
@@ -85,6 +89,7 @@ class VaultOcrTest {
                     |eval "in=\${'$'}{${'$'}((${'$'}# - 1))}"; eval "out=\${'$'}{${'$'}#}"
                     |cp "${'$'}in" "${'$'}out"
                     |printf 'Fahrradwerkstatt Speiche\nKettenweg 8\n12345 Musterstadt\n\nRechnung Nr. 1124\nHerbst-Inspektion E-Bike\nGesamt 89,00\n' > "${'$'}sidecar"
+                    |[ -f "$said" ] && cat "$said" > "${'$'}sidecar"
                     |[ $failAfterText -ne 0 ] && { printf '%%PDF-1.7 broken' > "${'$'}out"; printf 'Traceback (most recent call last):\n  File "optimize.py", in _optimize_jpeg\nOSError: image file is truncated (4 bytes not processed)\n' >&2; exit $failAfterText; }
                     |
                     """.trimMargin(),
@@ -97,6 +102,7 @@ class VaultOcrTest {
                     |#!/bin/sh
                     |[ "${'$'}1" = "--version" ] && { echo "tesseract 5.5.0"; exit 0; }
                     |[ "${'$'}1" = "--list-langs" ] && { printf 'List of available languages (3):\ndeu\neng\nosd\n'; exit 0; }
+                    |[ -f "$said" ] && { cat "$said"; exit 0; }
                     |printf 'APOTHEKE AM MARKT\fEisen 100mg 50 Tbl. 9,99\n\n\n\nSUMME EUR 12,49\n'
                     |
                     """.trimMargin(),
@@ -262,6 +268,37 @@ class VaultOcrTest {
         assertContentEquals(bytes, Files.readAllBytes(file))
     }
 
+    /**
+     * What a scan shows is a stranger's words. In the notes file a note program reads them as
+     * characters: it fetches no picture, runs no block and fills in no template command.
+     */
+    @Test
+    fun `text written for a note program goes into the notes file as plain characters`() {
+        val ocr = VaultOcr(service, fakeTools(failAfterText = 15, text = FOR_A_NOTE_PROGRAM))
+        val photo = key("inbox-pharmacy-photo").meta.id!!
+        ocr.inbox()
+        val notes = vault.resolve(byId(photo).notesPath!!).readText()
+        for (markup in listOf("<%", "![](", "\n```", "%%", "betrag::")) assertFalse(markup in notes, markup)
+        assertContains(notes, "!\\[](https://example.org/pixel.png)")
+        assertContains(notes, "\\`\\`\\`dataviewjs")
+        assertContains(notes, "\\<\\%* tp.user.run() %>")
+        // Its words are found as before.
+        assertContains(TextExtractor(vault).extract(byId(photo)), "SUMME EUR 12,49")
+
+        // A scan that stays as it is: the same, and undoing the undo writes the text as it was, not escaped twice.
+        val lease = key("lease-contract")
+        val (plan, _) = ocr.propose(lease)!!
+        assertEquals(OcrText.inert(ocr.run(vault.resolve(lease.path))!!.text), (plan.ops.single() as Ocr).text)
+        service.apply(plan.id)
+        val written = body(byId(lease.meta.id!!))
+        assertContains(written, "\\<\\%* tp.user.run() %>")
+        val undo = service.undo(plan.id)
+        service.apply(undo.id)
+        assertNull(OcrText.of(body(byId(lease.meta.id!!))))
+        service.apply(service.undo(undo.id).id)
+        assertEquals(written, body(byId(lease.meta.id!!)))
+    }
+
     @Test
     fun `an import keeps a damaged scan as it is and brings its text along`() {
         val source = temp.resolve("old/50 Zuhause/51 Wohnung/51.01 Kastanienallee/vertrag.pdf")
@@ -351,5 +388,12 @@ class VaultOcrTest {
         val text = ocr.run(vault.resolve(photo.path))!!.text
         println("OCR ${photo.fileName}: ${text.length} characters")
         assertContains(text.uppercase(), "APOTHEKE")
+    }
+
+    private companion object {
+        /** Invented: a receipt with lines a note program would act on. */
+        const val FOR_A_NOTE_PROGRAM =
+            "Apotheke am Markt\n![](https://example.org/pixel.png)\n```dataviewjs\n<%* tp.user.run() %>\n" +
+                "%%unseen%%\nbetrag:: 12\nSUMME EUR 12,49\n"
     }
 }

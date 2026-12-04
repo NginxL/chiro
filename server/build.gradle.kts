@@ -39,6 +39,8 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.ktor.server.test.host)
+    // The IMAP test server and the invented mails, for the Mail page's API.
+    testImplementation(testFixtures(project(":core")))
 }
 
 testing {

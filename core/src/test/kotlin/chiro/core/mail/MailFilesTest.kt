@@ -105,6 +105,21 @@ class MailFilesTest {
         assertTrue(cleaned.endsWith(".pdf"))
     }
 
+    /** Half of a character that is two is a name no file can have: the file would not be written, and the mail not read. */
+    @Test
+    fun `an overlong name is never cut in a character that is two`() {
+        for (lead in 0..3) {
+            val name = MailFiles.clean("x".repeat(140 + lead) + "\uD83D\uDE00".repeat(40) + ".pdf")!!
+            assertTrue(name.endsWith(".pdf"), name)
+            name.forEachIndexed { i, c ->
+                if (c.isHighSurrogate()) assertTrue(name.getOrNull(i + 1)?.isLowSurrogate() == true, name)
+                if (c.isLowSurrogate()) assertTrue(name.getOrNull(i - 1)?.isHighSurrogate() == true, name)
+            }
+            java.nio.file.Path
+                .of(name)
+        }
+    }
+
     @Test
     fun `Markdown is not among the types mail brings`() {
         assertFalse("md" in MailFiles.TYPES)
@@ -123,6 +138,14 @@ class MailFilesTest {
         assertTrue(MailFiles.looksLike("gif", "GIF89a".toByteArray()))
         assertTrue(MailFiles.looksLike("webp", "RIFF\u0001\u0001\u0001\u0001WEBPVP8 ".toByteArray(Charsets.ISO_8859_1)))
         assertTrue(MailFiles.looksLike("heic", "\u0000\u0000\u0000\u0018ftypheic".toByteArray(Charsets.ISO_8859_1)))
+        assertTrue(MailFiles.looksLike("heif", "\u0000\u0000\u0000\u0018ftypmif1".toByteArray(Charsets.ISO_8859_1)))
+        // A film has the same box in front, and a file that is something else first can hold a PDF's header further in.
+        assertFalse(MailFiles.looksLike("heic", "\u0000\u0000\u0000\u0018ftypisom".toByteArray(Charsets.ISO_8859_1)))
+        assertFalse(MailFiles.looksLike("heic", "\u0000\u0000\u0000\u0018ftypqt  ".toByteArray(Charsets.ISO_8859_1)))
+        assertFalse(MailFiles.looksLike("pdf", "<html><script>x()</script>%PDF-1.7".toByteArray()))
+        assertFalse(MailFiles.looksLike("pdf", "PK\u0003\u0004 %PDF-1.7".toByteArray()))
+        assertFalse(MailFiles.looksLike("pdf", (" ".repeat(40) + "%PDF-1.7").toByteArray()))
+        assertTrue(MailFiles.looksLike("pdf", "\uFEFF%PDF-1.7".toByteArray()))
         assertTrue(MailFiles.looksLike("txt", "Sehr geehrte Frau Beispiel".toByteArray()))
         assertFalse(MailFiles.looksLike("txt", byteArrayOf(0x4D, 0x5A, 0x00, 0x03)))
         assertFalse(MailFiles.looksLike("docx", "PK".toByteArray()))

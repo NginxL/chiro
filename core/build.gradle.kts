@@ -2,6 +2,8 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ktlint)
+    // The IMAP test server and the invented mails, for this module's tests and the server's.
+    `java-test-fixtures`
 }
 
 kotlin {
@@ -28,7 +30,9 @@ dependencies {
     implementation(libs.jsoup)
     testImplementation(kotlin("test"))
     // An IMAP server in the test's own process, for the mail intake.
-    testImplementation(libs.greenmail)
+    testFixturesApi(libs.greenmail)
+    testFixturesImplementation(libs.angus.mail)
+    testFixturesImplementation(libs.pdfbox)
 }
 
 testing {

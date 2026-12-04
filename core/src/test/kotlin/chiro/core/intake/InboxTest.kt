@@ -9,6 +9,7 @@ import chiro.core.vault.Frontmatter
 import chiro.core.vault.Location
 import chiro.core.vault.Problem
 import chiro.core.vault.VaultScanner
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Path
 import java.time.LocalDate
 import kotlin.io.path.createTempDirectory
@@ -252,5 +253,63 @@ class InboxTest {
         assertTrue(refused.reasons.isNotEmpty())
         assertTrue(refused.reasons.none { it.startsWith("operation ") }, refused.reasons.toString())
         assertTrue(refused.reasons.any { it.startsWith("Rechnung_8817.pdf: ") }, refused.reasons.toString())
+    }
+
+    /**
+     * A suggestion is made of the document's own words: a letterhead, a classifier's answer to its
+     * text. In the head of the notes file none of them opens a template command.
+     */
+    @Test
+    fun `a suggestion's values open no template command in the head`() {
+        val said = SuggestedFields(type = "<%a", title = "<%b", correspondent = "<%c", tags = listOf("<%d"))
+        val head =
+            Inbox.toMetadata(
+                FilingSuggestion(
+                    folder = "10-19 Finanzen/12 Rechnungen/12.09 <%e",
+                    newFolder = true,
+                    title = "<%* tp.user.run() %> Rechnung",
+                    date = null,
+                    correspondent = "<%f",
+                    type = "<%g",
+                    tags = listOf("bank", "<%h"),
+                    confidence = 0.5,
+                    classifier = said,
+                    rules = said,
+                ),
+            )
+        assertFalse(head.values.any { "<%" in it.toString() }, head.toString())
+        assertEquals(JsonPrimitive("< %* tp.user.run() %> Rechnung"), head["suggested_title"])
+        assertEquals(JsonPrimitive("< %c"), head["suggested_classifier_correspondent"])
+        assertEquals(JsonPrimitive(true), head["suggested_new_folder"])
+        assertEquals("[\"bank\",\"< %h\"]", head["suggested_tags"].toString())
+    }
+
+    /** What a filing sets comes from the suggestion, and so from the document's text, or from a client. */
+    @Test
+    fun `filing writes no template command into the notes file, and a captured file's name holds none`() {
+        vault.resolve("$inbox/$letter.md").deleteExisting()
+        val service = VaultService(vault).also { it.sync() }
+        val box = Inbox(service)
+        box.intake()
+        val id = Frontmatter.parse(vault.resolve("$inbox/$letter.md").readText())!!.data["id"] as String
+        val folder = "10-19 Finanzen/13 Kredite & Schulden/13.01 Inkasso Nordwest"
+        val filing =
+            Filing(
+                folder,
+                "<%* tp.user.run() %> Mahnung",
+                LocalDate.of(2026, 11, 25),
+                "Inkasso <% x %>",
+                "letter",
+                tags = listOf("<%y"),
+                createFolder = true,
+            )
+        service.apply(box.file(id, filing).id)
+        val filed = service.snapshot!!.documents.single { it.meta.id == id }
+        val notes = vault.resolve(filed.notesPath!!).readText()
+        assertFalse("<%" in notes, notes)
+        assertEquals("< %* tp.user.run() %> Mahnung", filed.meta.title)
+
+        assertEquals("< %* tp.user.run() %>.pdf", Capture.name("<%* tp.user.run() %>.pdf"))
+        assertEquals("Rechnung 12 < 13 %.pdf", Capture.name("Rechnung 12 < 13 %.pdf"))
     }
 }

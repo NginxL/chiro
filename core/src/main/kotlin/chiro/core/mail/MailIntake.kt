@@ -83,7 +83,8 @@ class MailIntake(
      * is not taken again, so a mail read under two rules, or in two accounts, becomes each document
      * once. [room] is how many documents the account's bulk brake still allows today: a mail that
      * would bring more is not taken at all, so the limit holds to the document and no mail comes in
-     * by halves.
+     * by halves. [gaveUp] is asked before anything is written into the vault: whoever waited for
+     * this mail no longer does, and nothing of it comes in.
      */
     fun take(
         account: MailAccount,
@@ -92,13 +93,13 @@ class MailIntake(
         take: String = MailFolder.TAKE_ATTACHMENTS,
         room: Int = Int.MAX_VALUE,
         seen: (String) -> Boolean = { false },
+        gaveUp: () -> Boolean = { false },
     ): MailTaken {
         val files = workspace.resolve("files").createDirectories()
         val whole = take == MailFolder.TAKE_MARKDOWN || take == MailFolder.TAKE_PDF
         val mail = parser.parse(raw, files, withBody = whole)
         val left = mail.left.toMutableList()
         val key = key(mail.messageId, raw)
-        val text = if (whole) MailText.of(mail, zone) else null
         val filesKey = mail.files.takeIf { it.isNotEmpty() }?.let { all -> ledgerKey(key, all.map { it.sha256 }) }
         val wholeKey = if (whole) wholeKey(key, mail) else null
         val ledger = listOfNotNull(filesKey, wholeKey)
@@ -115,12 +116,14 @@ class MailIntake(
         val (known, fresh) = (if (filesSeen) emptyList() else mail.files).partition { it.sha256 in held }
         known.forEach { Files.deleteIfExists(it.file) }
         // The very bytes of this mail lie in the vault: not a second time.
-        val same = text != null && !wholeSeen && take == MailFolder.TAKE_MARKDOWN && VaultScanner.sha256(raw) in held
-        val itself = text?.takeIf { !wholeSeen && !same }
+        val same = whole && !wholeSeen && take == MailFolder.TAKE_MARKDOWN && VaultScanner.sha256(raw) in held
+        val wanted = whole && !wholeSeen && !same
         val there = known.size + if (same) 1 else 0
-        val coming = fresh.size + if (itself != null) 1 else 0
+        val coming = fresh.size + if (wanted) 1 else 0
         if (coming == 0) return MailTaken(mail, emptyList(), there, left, ledger)
         if (coming > room) return MailTaken(mail, emptyList(), there, left, ledger, over = coming)
+        // Read as text only now: a mail chiro knows, or one that waits for the bulk brake, is not read for nothing.
+        val itself = if (wanted) MailText.of(mail, zone) else null
 
         // A file without a date of its own gets the mail's: the day it was sent, never one still to come.
         val now = clock.instant()
@@ -166,8 +169,23 @@ class MailIntake(
             )
         val preview = importer.preview()
         preview.skipped.forEach { (relative, reason) -> left += MailLeft(relative, reason) }
-        val plans = importer.propose(preview)
-        plans.forEach { vault.apply(it.id) }
+        val plans =
+            try {
+                check(!gaveUp()) { "the mail's time was over" }
+                importer.propose(preview).onEach {
+                    check(!gaveUp()) { "the mail's time was over" }
+                    vault.apply(it.id)
+                }
+            } catch (e: Throwable) {
+                // The files go with the workspace: a plan left waiting would ask the owner to import what is gone.
+                runCatching {
+                    vault
+                        .pendingPlans()
+                        .filter { plan -> plan.ops.any { it is ImportFile && Path.of(it.source).startsWith(files) } }
+                        .forEach { vault.reject(it.id) }
+                }
+                throw e
+            }
         val docs = plans.flatMap { plan -> plan.ops.filterIsInstance<ImportFile>().mapNotNull { it.id } }
         return MailTaken(mail, docs, there, left, ledger)
     }
@@ -194,7 +212,7 @@ class MailIntake(
                 (
                     MailFiles
                         .clean(mail.subject)
-                        ?.take(MAX_ORIGINAL_NAME)
+                        ?.let { FileNames.whole(it, MAX_ORIGINAL_NAME) }
                         ?.trim(' ', '.')
                         ?.ifEmpty { null } ?: "Mail"
                 ) +
@@ -216,22 +234,15 @@ class MailIntake(
                 "the mail's text reads like instructions to a model"
                     .takeIf {
                         InjectionScanner.scan(text.body).isNotEmpty() ||
-                            InjectionScanner.scan(text.other).isNotEmpty() ||
                             // Where chiro could not read all of a mail's styles, what it counts as
                             // seen may be hidden from a reader: the patterns for hidden text read it too.
-                            (
-                                text.strained &&
-                                    (
-                                        Instructions.found(text.body, visible = false) ||
-                                            Instructions.found(text.other, visible = false)
-                                    )
-                            )
+                            (text.strained && Instructions.found(text.body, visible = false))
                     },
-                "text the mail hides from its reader reads like instructions to a model"
-                    .takeIf {
-                        InjectionScanner.scan(text.hidden).isNotEmpty() ||
-                            Instructions.found(text.hidden, visible = false)
-                    },
+                // The HTML's hidden text, and the plain text beside it that a mail program does not show.
+                "text the mail shows no reader reads like instructions to a model"
+                    .takeIf { unseenAims(text.hidden) || unseenAims(text.other) },
+                "the mail holds more text it shows no reader than chiro reads, and what was not read was not checked"
+                    .takeIf { text.unread },
             )
         return FileNames.nfc(name) to
             Importer.Given(
@@ -244,6 +255,10 @@ class MailIntake(
                 date = dated?.let { LocalDate.ofInstant(it, zone) },
             )
     }
+
+    /** Whether [text], which no reader of the mail is shown, reads as written for a model: by the patterns for hidden text too. */
+    private fun unseenAims(text: String): Boolean =
+        text.isNotBlank() && (InjectionScanner.scan(text).isNotEmpty() || Instructions.found(text, visible = false))
 
     /** `stem.ext`, or `stem (2).ext` when an attachment has that name. */
     private fun free(
@@ -261,7 +276,7 @@ class MailIntake(
     private fun about(mail: ParsedMail): Map<String, JsonElement> =
         buildMap {
             // Several senders, or none: nothing chiro could name as the sender.
-            mail.from.singleOrNull()?.let { put(FROM, JsonPrimitive(it)) }
+            mail.sender?.let { put(FROM, JsonPrimitive(it)) }
             mail.subject?.let { put(SUBJECT, JsonPrimitive(it)) }
         }
 
@@ -429,19 +444,17 @@ class MailIntake(
                 ?.toList()
                 .orEmpty()
 
-        /** The one address a mail says it is from, by its first bytes; null for none or several. */
+        /** The one address a mail says it is from ([MailParser.sender]), by its first bytes; null for none or several. */
         fun sender(head: ByteArray): String? =
-            MailParser
-                .addresses(headers(head)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() })
-                .singleOrNull()
+            MailParser.sender(headers(head)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() })
 
         /** The one address the mail in [raw] says it is from, read from its headers alone; null for none or several. */
         fun sender(
             raw: Path,
             maxHeaderBytes: Long = MailLimits().maxHeaderBytes,
         ): String? =
-            MailParser
-                .addresses(headers(raw, maxHeaderBytes)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() })
-                .singleOrNull()
+            MailParser.sender(
+                headers(raw, maxHeaderBytes)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() },
+            )
     }
 }
