@@ -1,0 +1,231 @@
+package chiro.core.mail
+
+import chiro.core.classify.CloudClassifier
+import chiro.core.intake.ImportMapping
+import chiro.core.intake.Importer
+import chiro.core.plan.ImportFile
+import chiro.core.service.VaultService
+import chiro.core.text.InjectionScanner
+import chiro.core.text.Instructions
+import chiro.core.vault.Flags
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+import java.security.MessageDigest
+import java.time.Clock
+import java.time.Instant
+import kotlin.io.path.createDirectories
+
+/** What became of one mail. */
+data class MailTaken(
+    val mail: ParsedMail,
+    /** The documents now in the inbox. */
+    val docs: List<String>,
+    /** Files of the mail whose bytes the vault holds already. */
+    val known: Int,
+    /** Parts chiro did not take, each with its reason. */
+    val left: List<MailLeft>,
+)
+
+/**
+ * One mail into the inbox. Its files are written into a staging folder outside the vault and
+ * handed to the import engine, as the owner's own capture is: so every one of them gets the same
+ * check for hidden text, the same patterns, the same suggestion, and a plan that puts it into the
+ * inbox and nowhere else. Nothing here files a document, sets a tier or trusts the sender: who a
+ * mail says it is from is written down for the owner's review, and decides nothing.
+ */
+class MailIntake(
+    private val vault: VaultService,
+    /** Where a mail's files wait while they are read: outside the vault. */
+    private val staging: Path,
+    private val classifier: () -> CloudClassifier? = { null },
+    private val limits: MailLimits = MailLimits(),
+    private val clock: Clock = Clock.systemUTC(),
+) {
+    private val parser = MailParser(limits)
+
+    /** A new, empty folder for one mail; [done] deletes it. */
+    fun workspace(): Path = Files.createTempDirectory(staging.createDirectories(), "mail-")
+
+    fun done(workspace: Path) {
+        workspace.toFile().deleteRecursively()
+    }
+
+    /** Deletes what a stopped chiro left in the staging folder. */
+    fun sweep() {
+        runCatching {
+            Files.newDirectoryStream(staging).use { dirs -> dirs.forEach { it.toFile().deleteRecursively() } }
+        }
+    }
+
+    /**
+     * The mail in [raw] (a file in [workspace]) taken apart and its files imported into the inbox,
+     * with `source` [MailAccount.source]. Throws [MailRefused] for a mail past a limit.
+     */
+    fun take(
+        account: MailAccount,
+        raw: Path,
+        workspace: Path,
+    ): MailTaken {
+        val files = workspace.resolve("files").createDirectories()
+        val mail = parser.parse(raw, files)
+        val left = mail.left.toMutableList()
+        val snapshot = vault.snapshot ?: vault.sync().let { vault.snapshot!! }
+        val held = snapshot.hashes.values.toSet()
+        val (known, fresh) = mail.files.partition { it.sha256 in held }
+        known.forEach { Files.deleteIfExists(it.file) }
+        if (fresh.isEmpty()) return MailTaken(mail, emptyList(), known.size, left)
+
+        // A file without a date of its own gets the mail's: the day it was sent, never one still to come.
+        val now = clock.instant()
+        val sent = mail.date?.takeIf { it.isBefore(now) && it.isAfter(EARLIEST) } ?: now
+        fresh.forEach { runCatching { Files.setLastModifiedTime(it.file, FileTime.from(sent)) } }
+
+        val subjectAims = aimsAtModel(mail.subject, hidden = false)
+        val given =
+            fresh.associate { file ->
+                val why =
+                    listOfNotNull(
+                        "the mail's subject reads like instructions to a model".takeIf { subjectAims },
+                        "its name reads like instructions to a model"
+                            .takeIf {
+                                aimsAtModel(file.givenName, hidden = true) ||
+                                    aimsAtModel(file.name, hidden = true)
+                            },
+                        "its text reads like instructions to a model".takeIf { textAims(file) },
+                    )
+                file.name to
+                    Importer.Given(
+                        set = about(mail),
+                        flags = if (why.isEmpty()) emptyList() else listOf(Flags.INJECTION_SUSPECT),
+                        why = why.joinToString("; ").ifEmpty { null },
+                    )
+            }
+        val importer =
+            Importer(
+                vault,
+                files,
+                ImportMapping(),
+                classifier = classifier(),
+                // chiro's own job, as the inbox's intake is: a mail account is no client and makes no plan.
+                by = "chiro",
+                origin = account.source,
+                given = given,
+            )
+        val preview = importer.preview()
+        preview.skipped.forEach { (relative, reason) -> left += MailLeft(relative, reason) }
+        val plans = importer.propose(preview)
+        plans.forEach { vault.apply(it.id) }
+        val docs = plans.flatMap { plan -> plan.ops.filterIsInstance<ImportFile>().mapNotNull { it.id } }
+        return MailTaken(mail, docs, known.size, left)
+    }
+
+    /** What a mail says about itself, for the owner's review of its documents. No client gets these keys. */
+    private fun about(mail: ParsedMail): Map<String, JsonElement> =
+        buildMap {
+            // Several senders, or none: nothing chiro could name as the sender.
+            mail.from.singleOrNull()?.let { put(FROM, JsonPrimitive(it)) }
+            mail.subject?.let { put(SUBJECT, JsonPrimitive(it)) }
+        }
+
+    /**
+     * Whether a line a mail brought (its subject, a file's name) is written for a model. A file's
+     * name becomes its document's title, which a client may be shown: there the looser patterns
+     * count too ([hidden]), since a file name has no reason to address anyone.
+     */
+    private fun aimsAtModel(
+        line: String?,
+        hidden: Boolean,
+    ): Boolean {
+        if (line.isNullOrBlank()) return false
+        val words = line.replace('_', ' ').replace('.', ' ')
+        return InjectionScanner.scan(line).isNotEmpty() || (hidden && Instructions.found(words, visible = false))
+    }
+
+    /** Whether a plain-text file's text is written for a model; a PDF's own check is the import engine's. */
+    private fun textAims(file: MailFile): Boolean {
+        if (MailFiles.extension(file.name) != "txt") return false
+        val text =
+            runCatching {
+                Files.newInputStream(file.file).use { String(it.readNBytes(MAX_TEXT), Charsets.UTF_8) }
+            }.getOrDefault("")
+        return InjectionScanner.scan(text).isNotEmpty()
+    }
+
+    companion object {
+        /** The notes-file keys a document from mail carries for the owner. */
+        const val FROM = "mail_from"
+        const val SUBJECT = "mail_subject"
+
+        private const val MAX_TEXT = 1_000_000
+
+        /** More lines than this before a mail's text are no headers chiro reads. */
+        private const val MAX_HEADER_LINES = 5_000
+
+        /** A `Date` before this is a mistake or a lie; the file then gets today's date. */
+        private val EARLIEST: Instant = Instant.parse("1990-01-01T00:00:00Z")
+
+        /**
+         * What chiro knows a mail by across accounts and folders: the SHA-256 of its Message-ID, or
+         * of the whole mail when it has none. The same mail delivered to two accounts differs in its
+         * delivery headers, so the file's hash alone would not find it.
+         */
+        fun key(
+            messageId: String?,
+            raw: Path,
+        ): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val id = messageId?.trim()?.ifEmpty { null }
+            if (id != null) {
+                digest.update("message-id:".toByteArray())
+                digest.update(id.toByteArray())
+            } else {
+                Files.newInputStream(raw).use { input ->
+                    val buffer = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        digest.update(buffer, 0, n)
+                    }
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /**
+         * The headers the mail in [raw] starts with; null when they cannot be read, or are more
+         * than a mail's headers are: at most [maxHeaderBytes] and [MAX_HEADER_LINES] lines, since
+         * the mail library keeps an object for each.
+         */
+        private fun headers(
+            raw: Path,
+            maxHeaderBytes: Long,
+        ): jakarta.mail.internet.InternetHeaders? =
+            runCatching {
+                val head = Files.newInputStream(raw).use { it.readNBytes(maxHeaderBytes.toInt()) }
+                val lineEnds = head.count { it == '\n'.code.toByte() || it == '\r'.code.toByte() }
+                if (lineEnds > 2 * MAX_HEADER_LINES) null else jakarta.mail.internet.InternetHeaders(head.inputStream())
+            }.getOrNull()
+
+        /** The Message-ID of the mail in [raw], read from its headers alone; null when it has none. */
+        fun messageId(
+            raw: Path,
+            maxHeaderBytes: Long = MailLimits().maxHeaderBytes,
+        ): String? =
+            headers(raw, maxHeaderBytes)
+                ?.let { runCatching { it.getHeader("Message-ID", null) }.getOrNull() }
+                ?.trim()
+                ?.ifEmpty { null }
+
+        /** The one address the mail in [raw] says it is from, read from its headers alone; null for none or several. */
+        fun sender(
+            raw: Path,
+            maxHeaderBytes: Long = MailLimits().maxHeaderBytes,
+        ): String? =
+            MailParser
+                .addresses(headers(raw, maxHeaderBytes)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() })
+                .singleOrNull()
+    }
+}

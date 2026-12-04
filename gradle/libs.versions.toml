@@ -21,6 +21,10 @@ kotlinx-coroutines = "1.11.0"
 json-schema-validator = "0.5.5"
 # Passkeys for the web app's owner: WebAuthn verification on Jackson 3, as the MCP SDK uses.
 webauthn4j = "0.32.0.RELEASE"
+# Mail intake reads IMAP with Jakarta Mail's implementation.
+angus-mail = "2.0.5"
+# An IMAP server inside the tests' own process.
+greenmail = "2.1.16"
 
 [libraries]
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
@@ -48,6 +52,8 @@ mcp-core = { module = "io.modelcontextprotocol.sdk:mcp-core", version.ref = "mcp
 mcp-json-jackson3 = { module = "io.modelcontextprotocol.sdk:mcp-json-jackson3", version.ref = "mcp-sdk" }
 json-schema-validator = { module = "io.github.optimumcode:json-schema-validator", version.ref = "json-schema-validator" }
 webauthn4j-core = { module = "com.webauthn4j:webauthn4j-core", version.ref = "webauthn4j" }
+angus-mail = { module = "org.eclipse.angus:angus-mail", version.ref = "angus-mail" }
+greenmail = { module = "com.icegreen:greenmail", version.ref = "greenmail" }
 kotlinx-coroutines-reactor = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-reactor", version.ref = "kotlinx-coroutines" }
 
 [plugins]

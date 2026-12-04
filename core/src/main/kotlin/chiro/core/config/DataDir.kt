@@ -43,6 +43,9 @@ object DataDir {
     const val CLI_KEYS = "cli-keys"
     const val SETUP = "setup.json"
     const val BACKUP = "backup.json"
+
+    /** How the mail accounts stand: what chiro has read of each folder, and the mails it has taken. */
+    const val MAIL = "mail.json"
     const val SECRETS = "known-secrets.age"
     const val MIRRORS = "mirrors"
     const val IMPORTS = "imports"

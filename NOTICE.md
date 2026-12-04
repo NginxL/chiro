@@ -14,6 +14,8 @@ current, so check a component's own licence when it changes.
 | Apache PDFBox, Apache Lucene, SnakeYAML Engine, Clikt, Mordant, webauthn4j, jagged (age) | Apache-2.0 |
 | Bouncy Castle, Anthropic Java SDK, MCP Java SDK, json-schema-validator (optimumcode), SLF4J | MIT |
 | Logback | EPL-1.0 or LGPL-2.1 (used under LGPL-2.1) |
+| Eclipse Angus Mail, Jakarta Mail API | EPL-2.0 or GPL-2.0 with Classpath Exception (used under the latter) |
+| Jakarta Activation, Eclipse Angus Activation | BSD-3-Clause (EDL-1.0) |
 | JNA | Apache-2.0 or LGPL-2.1-or-later |
 | Reactive Streams | MIT-0 |
 

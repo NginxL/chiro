@@ -1,0 +1,456 @@
+package chiro.core.mail
+
+import chiro.core.vault.VaultScanner
+import jakarta.mail.Message
+import jakarta.mail.Multipart
+import jakarta.mail.Part
+import jakarta.mail.Session
+import jakarta.mail.internet.InternetAddress
+import jakarta.mail.internet.MimeBodyPart
+import jakarta.mail.internet.MimeMessage
+import jakarta.mail.internet.MimePart
+import jakarta.mail.internet.MimeUtility
+import jakarta.mail.util.SharedFileInputStream
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.util.Properties
+import kotlin.io.path.exists
+import kotlin.io.path.name
+
+/** A file chiro may take from a mail, written into the mail's staging folder. */
+data class MailFile(
+    /** Its name in the staging folder: the mail's own name for it, made safe ([MailFiles.clean]). */
+    val name: String,
+    val file: Path,
+    val sha256: String,
+    /** The name as the mail gave it, decoded but not cleaned: what the injection patterns read. */
+    val givenName: String?,
+)
+
+/** A part of a mail chiro did not take, and why. */
+data class MailLeft(
+    val name: String,
+    val reason: String,
+)
+
+/** A mail as chiro reads it: who it says it is from, and the files it brings. */
+data class ParsedMail(
+    /** The `Message-ID` header, trimmed; null when the mail has none. */
+    val messageId: String?,
+    /** The addresses in `From`, lower case. Not verified by anything: any sender can write any address. */
+    val from: List<String>,
+    val subject: String?,
+    /** The `Date` header; null when it is missing or cannot be read. */
+    val date: Instant?,
+    val files: List<MailFile>,
+    val left: List<MailLeft>,
+    /** Small inline pictures left out as decoration. */
+    val decoration: Int = 0,
+)
+
+/** A mail chiro does not take apart at all: it is past a limit, or not a mail. */
+class MailRefused(
+    val why: Why,
+    message: String,
+) : Exception(message) {
+    enum class Why(
+        /** The audit record's `error`. */
+        val wire: String,
+    ) {
+        TOO_LARGE("too large"),
+        TOO_MANY_PARTS("too many parts"),
+        UNREADABLE("unreadable"),
+    }
+}
+
+/**
+ * Takes a mail apart: a raw message in a file, its attachments written into a staging folder.
+ * Nothing in the mail is trusted. The limits ([MailLimits]) hold before the mail library sees the
+ * bytes (a first pass over the file counts what could be parts) and again while it walks them; a
+ * file's name and type are decided here, not by the mail; nothing is unpacked, rendered or fetched.
+ */
+class MailParser(
+    private val limits: MailLimits = MailLimits(),
+) {
+    private val session: Session = Session.getInstance(Properties())
+
+    /** [raw] taken apart, its files written into [into] (an empty folder of this mail's own). */
+    fun parse(
+        raw: Path,
+        into: Path,
+    ): ParsedMail {
+        val size = Files.size(raw)
+        if (size > limits.maxBytes) throw tooLarge()
+        Files.newInputStream(raw).use { prescan(it) }
+        val walk = Walk(into)
+        try {
+            SharedFileInputStream(raw.toFile()).use { stream ->
+                val message = MimeMessage(session, stream)
+                walk.part(message, depth = 0, messages = 0)
+                return ParsedMail(
+                    messageId = header(message, "Message-ID")?.trim()?.ifEmpty { null },
+                    from = from(message),
+                    subject = subject(message),
+                    date = runCatching { message.sentDate?.toInstant() }.getOrNull(),
+                    files = walk.files,
+                    left = walk.left,
+                    decoration = walk.decoration,
+                )
+            }
+        } catch (e: MailRefused) {
+            throw e
+        } catch (e: Exception) {
+            // A structure the library cannot read at all. Never the exception's text: it may quote the mail.
+            throw MailRefused(MailRefused.Why.UNREADABLE, "chiro cannot read this mail's structure.")
+        } catch (e: StackOverflowError) {
+            throw MailRefused(MailRefused.Why.TOO_MANY_PARTS, "This mail's parts are nested too deep.")
+        }
+    }
+
+    private fun tooLarge() =
+        MailRefused(MailRefused.Why.TOO_LARGE, "A mail may have at most ${limits.maxBytes shr 20} MiB.")
+
+    private fun tooManyParts() =
+        MailRefused(MailRefused.Why.TOO_MANY_PARTS, "A mail may have at most ${limits.maxParts} parts.")
+
+    /**
+     * A first pass over the bytes, before the mail library builds anything from them. The library
+     * makes an object for every part and for every header line as soon as it is asked for a mail's
+     * structure, so a mail built for it (millions of empty parts, or of header lines) would fill the
+     * memory before any limit of the walk is reached. Counted here, as the library reads them:
+     *
+     * - lines that could start a part. A part starts with a line of `--` and its boundary, so a mail
+     *   with more such lines than [MailLimits.maxParts] allows (with room for the dashes of
+     *   signatures and tables in a text) is refused;
+     * - what could be headers: the block the mail starts with, at most [MailLimits.maxHeaderBytes],
+     *   and what follows each such line up to the next empty one, in bytes and in lines.
+     *
+     * A line ends with CR LF, with LF or with CR alone: the library takes all three.
+     */
+    private fun prescan(input: InputStream) {
+        var top = true
+        var inHeader = true
+        var topBytes = 0L
+        var partBytes = 0L
+        var headerLines = 0L
+        var lineLength = 0L
+        var dashes = 0
+        var boundaryLines = 0L
+        var last = -1
+        val stream = input as? BufferedInputStream ?: BufferedInputStream(input, 1 shl 16)
+        while (true) {
+            val b = stream.read()
+            if (b < 0) break
+            if (inHeader) {
+                if (top) topBytes++ else partBytes++
+                if (topBytes > limits.maxHeaderBytes || partBytes > MAX_PART_HEADER_BYTES) throw headersTooLarge()
+            }
+            if (b == '\n'.code || b == '\r'.code) {
+                // The LF of a CR LF ends the line its CR ended already.
+                if (!(b == '\n'.code && last == '\r'.code)) {
+                    if (inHeader && ++headerLines > MAX_HEADER_LINES) throw headersTooLarge()
+                    when {
+                        dashes == 2 -> {
+                            if (++boundaryLines > limits.maxParts * BOUNDARY_ROOM) throw tooManyParts()
+                            // What follows a boundary is a part's headers, up to the next empty line.
+                            top = false
+                            inHeader = true
+                        }
+                        lineLength == 0L -> {
+                            top = false
+                            inHeader = false
+                        }
+                    }
+                    lineLength = 0
+                    dashes = 0
+                }
+            } else {
+                if (lineLength < 2 && b == '-'.code && dashes.toLong() == lineLength) dashes++
+                lineLength++
+            }
+            last = b
+        }
+    }
+
+    private fun headersTooLarge() = MailRefused(MailRefused.Why.TOO_LARGE, "This mail's headers are too large.")
+
+    private fun header(
+        part: Part,
+        name: String,
+    ): String? = runCatching { part.getHeader(name)?.firstOrNull() }.getOrNull()
+
+    private fun from(message: MimeMessage): List<String> =
+        addresses(runCatching { message.getHeader("From", ",") }.getOrNull())
+
+    private fun subject(message: MimeMessage): String? {
+        val raw = header(message, "Subject") ?: return null
+        val decoded = runCatching { MimeUtility.decodeText(MimeUtility.unfold(raw)) }.getOrDefault(raw)
+        return decoded
+            .replace(Regex("""\s+"""), " ")
+            .filterNot { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .take(MAX_SUBJECT)
+            .ifEmpty { null }
+    }
+
+    /** One walk over a mail's parts, counting what it sees against the limits. */
+    private inner class Walk(
+        private val into: Path,
+    ) {
+        val files = mutableListOf<MailFile>()
+        val left = mutableListOf<MailLeft>()
+        var decoration = 0
+        private var parts = 0
+        private var written = 0L
+        private var unnamed = 0
+
+        fun part(
+            part: Part,
+            depth: Int,
+            messages: Int,
+        ) {
+            if (++parts > limits.maxParts) throw tooManyParts()
+            if (depth > limits.maxDepth) {
+                throw MailRefused(MailRefused.Why.TOO_MANY_PARTS, "This mail's parts are nested too deep.")
+            }
+            when {
+                isType(part, "multipart/*") -> {
+                    // Parts inside an encoding were not counted by the first pass, and no mail program sends them.
+                    if (encoded(part)) return leave("a part of the mail", "its parts are hidden in an encoding")
+                    // A part the library cannot take apart is left; the rest of the mail is still read.
+                    val multipart = content<Multipart>(part) ?: return leave("a part of the mail", "could not be read")
+                    val count =
+                        runCatching { multipart.count }.getOrNull()
+                            ?: return leave("a part of the mail", "could not be read")
+                    if (parts + count > limits.maxParts) throw tooManyParts()
+                    for (i in 0 until count) {
+                        val child = runCatching { multipart.getBodyPart(i) }.getOrNull() ?: continue
+                        part(child, depth + 1, messages)
+                    }
+                }
+                isType(part, "message/rfc822") -> {
+                    val name = nameOf(part) ?: "an attached mail"
+                    if (messages >= limits.maxMessages) {
+                        return leave(name, "an attached mail nested deeper than ${limits.maxMessages}")
+                    }
+                    if (encoded(part)) return leave(name, "an attached mail hidden in an encoding")
+                    // The attached mail's own headers and parts, counted as the outer mail's were.
+                    val bytes = raw(part) ?: return leave(name, "could not be read")
+                    bytes.use { prescan(it) }
+                    val inner = content<Message>(part) ?: return leave(name, "could not be read")
+                    part(inner, depth + 1, messages + 1)
+                }
+                else -> leaf(part)
+            }
+        }
+
+        private inline fun <reified T> content(part: Part): T? = runCatching { part.content as? T }.getOrNull()
+
+        /**
+         * Whether [part] says its content is encoded (base64, quoted-printable, anything but the
+         * three ways of saying "as it is"). Asked of every header of that name: a mail may have two.
+         */
+        private fun encoded(part: Part): Boolean {
+            val said = runCatching { part.getHeader("Content-Transfer-Encoding") }.getOrNull() ?: return false
+            return said.any { it.trim().substringBefore(' ').lowercase() !in AS_IT_IS }
+        }
+
+        /** The bytes of [part]'s content as they lie in the mail. */
+        private fun raw(part: Part): InputStream? =
+            runCatching {
+                when (part) {
+                    is MimeBodyPart -> part.rawInputStream
+                    is MimeMessage -> part.rawInputStream
+                    else -> null
+                }
+            }.getOrNull()
+
+        private fun isType(
+            part: Part,
+            type: String,
+        ): Boolean = runCatching { part.isMimeType(type) }.getOrDefault(false)
+
+        private fun nameOf(part: Part): String? = runCatching { part.fileName }.getOrNull()?.let { MailFiles.clean(it) }
+
+        private fun leaf(part: Part) {
+            val contentType =
+                runCatching { part.contentType }
+                    .getOrNull()
+                    ?.substringBefore(';')
+                    ?.trim()
+                    ?.lowercase()
+                    .orEmpty()
+            val given = runCatching { part.fileName }.getOrNull()
+            val disposition = runCatching { part.disposition }.getOrNull()?.lowercase()
+            val attachment = disposition == Part.ATTACHMENT
+            val cleaned = MailFiles.clean(given)
+            // The mail's own text, and what belongs to its transport: never a document.
+            if (cleaned == null && !attachment && (contentType.startsWith("text/") || contentType in SILENT)) return
+            if (contentType in SILENT) return
+            val named = cleaned?.let { MailFiles.extension(it) }
+            val extension = named ?: MailFiles.extensionOf(contentType)
+            val shown = cleaned ?: "an unnamed ${contentType.ifEmpty { "part" }}"
+            when {
+                contentType == "text/calendar" || named == "ics" -> return leave(shown, "a calendar invite")
+                extension == null || extension !in MailFiles.TYPES -> {
+                    val what = named ?: contentType.ifEmpty { "unknown" }
+                    val reason =
+                        if (named in ARCHIVES) {
+                            "an archive, which chiro never unpacks (.$named)"
+                        } else {
+                            "not a type chiro takes ($what)"
+                        }
+                    return leave(shown, reason)
+                }
+            }
+            extension!!
+            val contentId = runCatching { (part as? MimePart)?.contentID }.getOrNull()
+            val inline = !attachment && (disposition == Part.INLINE || contentId != null)
+            if (files.size >= limits.maxAttachments) {
+                return leave(shown, "more than ${limits.maxAttachments} attachments in one mail")
+            }
+            val name =
+                free(
+                    cleaned?.let { if (named == null) "$it.$extension" else it }
+                        ?: "attachment-${unnamed + 1}.$extension",
+                )
+            val target = into.resolve(name)
+            val size =
+                try {
+                    part.inputStream.use { write(it, target) }
+                } catch (e: MailRefused) {
+                    Files.deleteIfExists(target)
+                    throw e
+                } catch (e: Exception) {
+                    Files.deleteIfExists(target)
+                    return leave(shown, "could not be read")
+                }
+            when {
+                size == 0L -> {
+                    Files.deleteIfExists(target)
+                    leave(shown, "empty")
+                }
+                inline && MailFiles.isImage(extension) && size < limits.decorationBytes -> {
+                    Files.deleteIfExists(target)
+                    decoration++
+                }
+                !MailFiles.looksLike(extension, head(target)) -> {
+                    Files.deleteIfExists(target)
+                    leave(shown, "its content is not what .$extension says")
+                }
+                else -> {
+                    val sha = VaultScanner.sha256(target)
+                    if (files.any { it.sha256 == sha }) {
+                        // The same bytes twice in one mail: one document.
+                        Files.deleteIfExists(target)
+                    } else {
+                        if (cleaned == null) unnamed++
+                        files += MailFile(name, target, sha, given)
+                    }
+                }
+            }
+        }
+
+        private fun leave(
+            name: String,
+            reason: String,
+        ) {
+            if (left.size < MAX_LEFT) left += MailLeft(name, reason)
+        }
+
+        /** [name], or `name (2).ext` when the mail has two files of that name. */
+        private fun free(name: String): String {
+            if (!into.resolve(name).exists() && files.none { it.name.equals(name, ignoreCase = true) }) return name
+            val stem = name.substringBeforeLast('.', name)
+            val ext = name.substringAfterLast('.', "").let { if (it.isEmpty() || it == name) "" else ".$it" }
+            var n = 2
+            while (true) {
+                val next = "$stem ($n)$ext"
+                if (!into.resolve(next).exists() && files.none { it.name.equals(next, ignoreCase = true) }) return next
+                n++
+            }
+        }
+
+        /** Copies a part's decoded bytes into [target]; all files of a mail together stay within [MailLimits.maxBytes]. */
+        private fun write(
+            input: InputStream,
+            target: Path,
+        ): Long {
+            require(target.parent == into && target.name == target.fileName.toString())
+            var size = 0L
+            Files.newOutputStream(target).use { out ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    size += n
+                    written += n
+                    if (written > limits.maxBytes) throw tooLarge()
+                    out.write(buffer, 0, n)
+                }
+            }
+            return size
+        }
+
+        private fun head(file: Path): ByteArray = Files.newInputStream(file).use { it.readNBytes(MailFiles.HEAD) }
+    }
+
+    companion object {
+        /** A subject is a line, not a text. */
+        const val MAX_SUBJECT = 200
+
+        /** The most parts chiro names as left, per mail. */
+        private const val MAX_LEFT = 50
+
+        /** Lines of dashes a text may hold beside its parts' boundaries, per allowed part. */
+        private const val BOUNDARY_ROOM = 20L
+
+        /**
+         * What may follow lines of dashes as possible headers, in a whole mail: far more than the
+         * headers of [MailLimits.maxParts] parts need, and little enough to hold in memory. A text
+         * with a line of dashes and no empty line after it for this long is refused with them.
+         */
+        private const val MAX_PART_HEADER_BYTES = 8L shl 20
+        private const val MAX_HEADER_LINES = 50_000L
+
+        /** A `Content-Transfer-Encoding` that changes nothing. */
+        private val AS_IT_IS = setOf("7bit", "8bit", "binary", "")
+
+        private val ADDRESS = Regex("""[^\s@<>"]{1,64}@[^\s@<>"]{1,255}""")
+
+        /** The addresses a `From` header names, lower case; none when it cannot be read as addresses. */
+        fun addresses(header: String?): List<String> {
+            if (header.isNullOrBlank()) return emptyList()
+            return runCatching { InternetAddress.parseHeader(header, false) }
+                .getOrNull()
+                .orEmpty()
+                .mapNotNull {
+                    it.address
+                        ?.trim()
+                        ?.lowercase()
+                        ?.ifEmpty { null }
+                }.filter { address ->
+                    ADDRESS.matches(address) &&
+                        address.none { it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt() }
+                }
+        }
+
+        /** Parts that carry a signature, a key or a delivery report: neither the mail's text nor a document. */
+        private val SILENT =
+            setOf(
+                "application/pkcs7-signature",
+                "application/x-pkcs7-signature",
+                "application/pgp-signature",
+                "application/pgp-encrypted",
+                "message/delivery-status",
+                "message/disposition-notification",
+                "text/rfc822-headers",
+            )
+
+        private val ARCHIVES = setOf("zip", "rar", "7z", "gz", "tgz", "tar", "bz2", "xz", "zst", "cab", "iso", "jar")
+    }
+}

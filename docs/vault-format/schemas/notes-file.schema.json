@@ -27,7 +27,17 @@
     "filed": { "type": "string", "format": "date-time" },
     "source": {
       "type": "string",
-      "pattern": "^(scanner|upload|import|external|cli|mirror:[a-z0-9-]+|client:[0-9A-HJKMNP-TV-Z]{26})$"
+      "pattern": "^(scanner|upload|import|external|cli|mirror:[a-z0-9-]+|mail:[a-z][a-z0-9-]*|client:[0-9A-HJKMNP-TV-Z]{26})$"
+    },
+    "mail_from": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Only with source mail:<id>: the one address the mail said it was from. A claim, not verified."
+    },
+    "mail_subject": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Only with source mail:<id>: the mail's subject, on one line."
     },
     "imported_from": { "type": "string", "minLength": 1 },
     "pages": { "type": "integer", "minimum": 1 },
