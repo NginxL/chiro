@@ -281,7 +281,8 @@ of whether the client may propose plans. The client is then offered the tool `ad
 forms:
 
 - **Text**: a title and Markdown, up to about 1 MB, for what the model already has (a summary,
-  notes, a mail's text). It becomes a Markdown document.
+  notes, a mail's text). It becomes a Markdown document that keeps its formatting and nothing
+  else: see below.
 - **File**: chiro answers with a one-time upload link and the command that sends the file, such as
   `curl --fail-with-body -T invoice.pdf "https://<server>:8443/upload/<key>"`. Only a client that
   can run a command on a machine that holds the file and reaches chiro can use it: Claude Code, or
@@ -293,6 +294,17 @@ file: its key (256 random bits, kept only as a hash) is its only protection, it 
 client, and the request log leaves it out. Its address comes from `CHIRO_PUBLIC_URL`, or else from
 the address the client reached chiro at. Revoking the client or turning its switch off ends its
 open links. chiro never fetches a URL a client names.
+
+A client's text is a stranger's words to the program that shows your vault, since a client can be
+talked into writing anything by what it reads. Obsidian fetches a picture a note embeds, and its
+plugins run code where they find it: Templater a `<% … %>` command when a new note appears,
+Dataview a `dataviewjs` block. So of a text, and of a `.md` file sent through a link, chiro keeps
+headings, bold, italics, strikethrough, lists, task boxes, quotes, tables, rules, and links to a
+web page or a mail address. Everything else that starts markup gets a backslash and shows as the
+characters it is: code of every kind, HTML, pictures and other embeds, links into the vault (`[[`),
+tags, formulas, comments (`%%`) and fields (`key:: value`). No value in the head of such a document
+holds `<%`, and a key in a `.md` file's head that is not a plain word stays out. The checks read the
+text as the client sent it.
 
 Either way the document gets the same checks and filing suggestion as an upload in the web app, its
 notes say `source: client:<id>`, and a file chiro has already is refused. It waits in the inbox for

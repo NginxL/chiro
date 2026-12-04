@@ -1699,12 +1699,15 @@ class Gateway(
                 "Add to the inbox",
                 "Add a document to the user's chiro inbox, where they review and file it; you cannot file it. Two " +
                     "forms. Text: title and text (Markdown, up to about 1 MB), for content you already have, such " +
-                    "as a summary, notes or an email's text; it becomes a Markdown document. File: name (with its " +
+                    "as a summary, notes or an email's text; it becomes a Markdown document. Its headings, bold, " +
+                    "italics, lists, task boxes, quotes, tables and links to web pages stay; code, HTML, pictures, " +
+                    "embeds and other markup show as plain characters, so write them as prose. File: name (with its " +
                     "extension) and, if you know it, size in bytes; chiro answers with a one-time upload URL and " +
                     "the command that sends the file. Use the file form only if you can run a command on a machine " +
                     "that holds the file and reaches chiro, as Claude Code or a script can; otherwise add the text. " +
                     "chiro takes PDFs, images (PNG, JPEG, HEIC, WebP, TIFF, GIF) and .txt or .md files of up to " +
-                    "200 MiB, never one it has already, and at most ${ClientInbox.PER_DAY} documents a day from you.",
+                    "200 MiB, never one it has already, and at most ${ClientInbox.PER_DAY} documents a day from you. " +
+                    "A .md file is kept as a text is.",
                 schema(
                     emptyList(),
                     mapOf(

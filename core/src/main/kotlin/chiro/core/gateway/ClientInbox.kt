@@ -5,15 +5,23 @@ import chiro.core.clients.ApiClient
 import chiro.core.clients.ClientRegistry
 import chiro.core.clients.Tokens
 import chiro.core.intake.Capture
+import chiro.core.intake.Importer
 import chiro.core.journal.AuditRecord
 import chiro.core.plan.PlanRejected
 import chiro.core.service.VaultService
+import chiro.core.text.InjectionScanner
+import chiro.core.text.NoteText
 import chiro.core.util.Ulid
 import chiro.core.vault.FileNames
 import chiro.core.vault.Filed
+import chiro.core.vault.Flags
+import chiro.core.vault.Frontmatter
+import chiro.core.vault.FrontmatterException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
@@ -98,7 +106,10 @@ class ClientInbox(
             }
         }
 
-    /** [text] under [title] into the inbox, as a Markdown document from [client]. */
+    /**
+     * [text] under [title] into the inbox, as a Markdown document from [client]: its formatting
+     * kept, every other sign that starts markup a character ([NoteText.formatted]).
+     */
     fun addText(
         client: ApiClient,
         title: String,
@@ -118,8 +129,8 @@ class ClientInbox(
             )
         }
         // A heading first, so a client's own frontmatter is text, never chiro's keys.
-        val bytes = "# $heading\n\n${text.trim()}\n".toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_TEXT) {
+        val markdown = "# $heading\n\n${text.trim()}\n"
+        if (markdown.toByteArray(Charsets.UTF_8).size > MAX_TEXT) {
             throw Refused(
                 "too large",
                 "A text may have at most ${MAX_TEXT / 1_000_000} MB; for more, send it as a file.",
@@ -129,8 +140,8 @@ class ClientInbox(
         return locked(client) {
             capped(client, open(client))
             capture.staged { staging ->
-                Files.write(staging.resolve(name), bytes)
-                take(client, staging, name)
+                Files.writeString(staging.resolve(name), NoteText.formatted(markdown))
+                take(client, staging, name, checked(markdown))
             }
         }
     }
@@ -194,7 +205,10 @@ class ClientInbox(
             try {
                 locked(claim.client) {
                     capped(claim.client)
-                    take(claim.client, staging, claim.name)
+                    // A Markdown file is a client's text as much as one it adds as text.
+                    val file = staging.resolve(claim.name)
+                    val markdown = claim.name.endsWith(".md", ignoreCase = true)
+                    take(claim.client, staging, claim.name, if (markdown) kept(file) else null)
                 }
             } catch (e: Refused) {
                 throw audited(claim.client, e.reason, e.message!!, args)
@@ -236,11 +250,12 @@ class ClientInbox(
         client: ApiClient,
         staging: Path,
         name: String,
+        given: Importer.Given?,
     ): Capture.Captured {
         val captured =
             try {
                 // chiro's own import, as for a mirror's inbox: a client is not let into import plans.
-                capture.take(staging, name, by = "chiro", origin = client.by)
+                capture.take(staging, name, by = "chiro", origin = client.by, given = given)
             } catch (e: Capture.Refused) {
                 throw refused(e)
             } catch (e: PlanRejected) {
@@ -380,6 +395,48 @@ class ClientInbox(
                     .take(FileNames.MAX)
                     .trimEnd(' ', '.', '-')
             return name.ifEmpty { "Text" }
+        }
+
+        /**
+         * The Markdown file [file] a client sent, rewritten as chiro keeps a client's text: its
+         * head as written (the import takes no `<%` and no key that is not a plain word from it),
+         * its text [NoteText.formatted]. What the checks find in it as it was sent, for the import.
+         */
+        internal fun kept(file: Path): Importer.Given? {
+            val text =
+                try {
+                    Charsets.UTF_8
+                        .newDecoder()
+                        .decode(ByteBuffer.wrap(Files.readAllBytes(file)))
+                        .toString()
+                } catch (e: CharacterCodingException) {
+                    throw Refused("not taken", "chiro does not take this file: it is not UTF-8 text.")
+                }
+            val normalized = text.removePrefix("\uFEFF").replace("\r\n", "\n")
+            val note =
+                try {
+                    Frontmatter.parse(normalized)
+                } catch (e: FrontmatterException) {
+                    throw Refused("not taken", "chiro does not take this file: its frontmatter is not valid YAML.")
+                }
+            val body = note?.body ?: normalized
+            Files.writeString(file, normalized.dropLast(body.length) + NoteText.formatted(body))
+            return checked(text)
+        }
+
+        /**
+         * What the checks find in a client's Markdown as it was sent, for the import to flag. They
+         * read it before chiro escaped it: a backslash keeps a picture that carries data out from
+         * being one, and from being what the checks look for, while a model that reads the text
+         * may take the backslash out again.
+         */
+        internal fun checked(text: String): Importer.Given? {
+            val found = InjectionScanner.scan(text)
+            if (found.isEmpty()) return null
+            return Importer.Given(
+                flags = listOf(Flags.INJECTION_SUSPECT),
+                why = "the client's text reads like an attack on a model (${found.joinToString(", ")})",
+            )
         }
 
         /** [refusal] of [Capture], in this class's words. */
