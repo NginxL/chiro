@@ -58,9 +58,8 @@ chiro's environment needs one secret: `CHIRO_SECRETS_KEY`, the master key. Every
 password below is set in the web app where it is used (AI providers, the Backups page and its
 wizard, the Mail page, the setup's phone step). The Server page lists those that are set. chiro
 keeps them in `/data/secrets.age`, encrypted with the master key. They are write-only: the web app
-shows where
-each comes from and when it changed, never a value. Every change is a record in the audit log
-(`tool: secret`, without the value) and a push to your phone.
+shows where each comes from and when it changed, never a value. Every change is a record in the
+audit log (`tool: secret`, without the value) and a push to your phone.
 
 Each can still be set in the environment under the name below, as `NAME` or as `NAME_FILE`, a file
 that holds the value (Docker or Kubernetes secrets). A value in the environment counts first: the
