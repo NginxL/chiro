@@ -2,6 +2,7 @@ package chiro.core.intake
 
 import chiro.core.classify.CloudClassifier
 import chiro.core.service.VaultService
+import chiro.core.text.NoteText
 import chiro.core.vault.FileNames
 import chiro.core.vault.Location
 import chiro.core.vault.VaultScanner
@@ -118,7 +119,10 @@ class Capture(
         /** What chiro takes into the inbox this way: PDFs, images and text. */
         val TYPES = setOf("pdf", "png", "jpg", "jpeg", "heic", "heif", "webp", "tif", "tiff", "gif", "txt", "md")
 
-        /** The file's own name, as a browser or a client gives it: no folder, no hidden file, a type chiro files. */
+        /**
+         * The file's own name, as a browser or a client gives it: no folder, no hidden file, a type
+         * chiro files, and nothing in it that opens a template command ([NoteText.inert]).
+         */
         fun name(raw: String): String {
             val name = FileNames.nfc(raw.replace('\\', '/').substringAfterLast('/')).trim()
             val ext = name.substringAfterLast('.', "").lowercase()
@@ -131,7 +135,8 @@ class Capture(
             if (ext !in TYPES) {
                 throw Refused(Reason.TYPE, "chiro takes PDFs, images and text files, not .$ext files.")
             }
-            return name
+            // The name goes into the notes file, as `file`, as the title and in the embed.
+            return NoteText.inert(name)
         }
 
         /** The refusal for a file past [max] bytes. */

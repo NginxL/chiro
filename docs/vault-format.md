@@ -73,12 +73,14 @@ Your own notes. chiro never edits this section.
   program acts on what a note holds. So the text under `## Extracted text` is written so that no
   part of it is Markdown: a backslash stands before what would start a link, a picture, a tag, a
   heading, code, a formula or a comment (`\[`, `\<`, `\#`), and the program shows the characters
-  without fetching or running anything. And the values chiro makes for the head beside a file
-  when it comes in (a title made of the file's name, a sender read from a letterhead, the
-  `suggested_*` keys, `imported_from`) hold no `<%`: chiro writes a blank between the two
-  characters, so that a template plugin finds no command there. What you set yourself, or
-  approve in a plan, is written as you gave it, and a Markdown document's own head and text are
-  its author's. Text an older chiro wrote stays as it was written.
+  without fetching or running anything. And no value chiro sets in the head of a notes file
+  beside a file holds `<%`, whether chiro made it (a title made of the file's name, a sender
+  read from a letterhead, the `suggested_*` keys, `imported_from`), a client proposed it or you
+  typed it: chiro writes a blank between the two characters, so that a template plugin finds no
+  command there. A file that comes in through chiro (an upload, a client, a mail) gets such a
+  name too. `file` names the file as it is on disk, so a file you put into the vault yourself
+  keeps the name you gave it, there and in the embed. A Markdown document's own head and text
+  are its author's, and are written as given. Text an older chiro wrote stays as it was written.
 - A Markdown document carries the same frontmatter itself, instead of a notes file beside it.
 - In the inbox, `suggested_*` keys hold chiro's suggestion of where the document belongs.
   `suggested_by` names the cloud classifier when it chose the folder. What the classifier

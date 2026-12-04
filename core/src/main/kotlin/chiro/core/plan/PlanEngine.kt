@@ -5,6 +5,7 @@ import chiro.core.ocr.OcrCheck
 import chiro.core.ocr.OcrText
 import chiro.core.policy.Policies
 import chiro.core.policy.TierResolver
+import chiro.core.text.NoteText
 import chiro.core.util.Ulid
 import chiro.core.vault.Document
 import chiro.core.vault.FileNames
@@ -18,6 +19,7 @@ import chiro.core.vault.Location
 import chiro.core.vault.NotesMeta
 import chiro.core.vault.VaultScanner
 import chiro.core.vault.VaultSnapshot
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
@@ -1035,7 +1037,7 @@ class PlanEngine(
                 val data = LinkedHashMap(Frontmatter.parse(text)?.data ?: emptyMap())
                 val oldSet = (op.set.keys + op.unset).filter { it in data }.associateWith { data[it].toJsonElement() }
                 val added = op.set.keys.filter { it !in data }
-                op.set.forEach { (key, value) -> data[key] = value.toYamlValue() }
+                put(data, op.set, beside = doc.kind == Document.Kind.FILE)
                 op.unset.forEach { data.remove(it) }
                 writeText(notes, FrontmatterWriter.write(text, data), rollback)
                 docs[op.doc] = doc.copy(meta = NotesMeta(data))
@@ -1136,14 +1138,14 @@ class PlanEngine(
                         "id" to id,
                         "file" to name,
                         "sha256" to VaultScanner.sha256(root.resolve(op.path)),
-                        "title" to name.substringBeforeLast('.'),
+                        "title" to NoteText.inert(name.substringBeforeLast('.')),
                         "date" to today().toString(),
                         "date_source" to "received",
                         "added" to now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
                         "source" to "upload",
                     )
                 filedOnArrival(folder, data)
-                op.set.forEach { (key, value) -> data[key] = value.toYamlValue() }
+                put(data, op.set, beside = true)
                 writeText(
                     root.resolve("${op.path}.md"),
                     FrontmatterWriter.write("", data) + "![[$name]]\n\n## Notes\n",
@@ -1171,13 +1173,13 @@ class PlanEngine(
                     data["sha256"] = VaultScanner.sha256(target)
                 }
                 val now = OffsetDateTime.ofInstant(clock.instant(), zone).withNano(0)
-                data["title"] = name.substringBeforeLast('.')
+                data["title"] = name.substringBeforeLast('.').let { if (markdown) it else NoteText.inert(it) }
                 data["date"] = today().toString()
                 data["date_source"] = "received"
                 data["added"] = now.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
                 filedOnArrival(folder, data)
                 data["source"] = "import"
-                op.set.forEach { (key, value) -> data[key] = value.toYamlValue() }
+                put(data, op.set, beside = !markdown)
                 if (markdown) {
                     writeText(target, FrontmatterWriter.write(Path.of(op.source).readText(), data), rollback)
                 } else {
@@ -1279,7 +1281,7 @@ class PlanEngine(
                     event(JournalEvent.DOCUMENT_TRASHED, op.trash, from = doc.path, to = redo)
                     event(JournalEvent.DOCUMENT_RESTORED, op.from, from = entry.path, to = doc.path)
                 }
-                op.set.forEach { (key, value) -> data[key] = value.toYamlValue() }
+                put(data, op.set, beside = true)
                 op.unset.forEach { data.remove(it) }
                 val removed = if (op.text != null) OcrText.of(fm?.body ?: "") else null
                 val updated =
@@ -1982,6 +1984,21 @@ class PlanEngine(
         val data = LinkedHashMap(Frontmatter.parse(text)?.data ?: emptyMap())
         change(data)
         writeText(file, FrontmatterWriter.write(text, data), rollback)
+    }
+
+    /**
+     * Puts what a plan sets into [data], the head of a document. In a notes file that stands
+     * [beside] a file, no value opens a template command ([NoteText.inert]): a title, a
+     * correspondent or a tag can come from a stranger's text, from a file's name or from a client,
+     * and a note program's plugin can run such a command when the note appears in its folder. A
+     * Markdown document's head is its author's, and is written as given.
+     */
+    private fun put(
+        data: MutableMap<String, Any?>,
+        set: Map<String, JsonElement>,
+        beside: Boolean,
+    ) {
+        set.forEach { (key, value) -> data[key] = (if (beside) NoteText.inert(value) else value).toYamlValue() }
     }
 
     /**
