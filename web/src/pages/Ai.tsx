@@ -5,7 +5,8 @@ import { CONFIGURATION } from '../docs.ts'
 import { count } from '../format.ts'
 import { useFlight, useLoad } from '../hooks.ts'
 import { Icon } from '../icons.tsx'
-import type { AiView, Done, ProviderCheck, ProviderView } from '../types.ts'
+import { KeyField, KeySource, StoreNotice } from '../keys.tsx'
+import type { AiView, Done, ProviderCheck, ProviderView, StoreView } from '../types.ts'
 import { ActionBar, ConfirmButton, ErrorBox, Loading, Notice, PageHeader } from '../ui.tsx'
 import { budgetField, estimate, parseBudget, parsePrice, priceField, share } from '../usage.ts'
 
@@ -35,14 +36,14 @@ export default function Ai() {
     <>
       <PageHeader
         title="AI providers"
-        description="Where chiro reaches the models it calls itself. A key is never entered here: it comes from chiro’s environment."
+        description="Where chiro reaches the models it calls itself, and the keys it signs in with."
         moreLabel="How a provider gets its key"
         more={
           <p>
-            Each provider reads its key from one variable, shown below, in <code>.env</code> beside chiro’s{' '}
-            <code>compose.yaml</code>; run <code>docker compose up -d</code> after setting it. A key can also come from a
-            file, as <code>NAME_FILE</code>. chiro shows only whether a key is set, never the key. A model on your own
-            machine, such as Ollama, usually needs none.{' '}
+            Set a provider’s key under Manage. chiro keeps it encrypted with its master key and never shows it again,
+            only whether it is set. A key can also come from chiro’s environment, under the name shown there (or as{' '}
+            <code>NAME_FILE</code>): the environment’s wins. A model on your own machine, such as Ollama, usually needs
+            none.{' '}
             <a href={CONFIGURATION} target="_blank" rel="noopener">
               The configuration guide
             </a>{' '}
@@ -71,10 +72,12 @@ export default function Ai() {
       )}
       {ai.error && <ErrorBox error={ai.error} onRetry={ai.reload} />}
       {!ai.data && !ai.error && <Loading />}
+      <StoreNotice store={ai.data?.store} />
       {ai.data?.providers.map((p) => (
         <ProviderCard
           key={p.id}
           p={p}
+          store={ai.data?.store}
           open={open === p.id}
           onToggle={() => setOpen(open === p.id ? null : p.id)}
           onChanged={(msg) => {
@@ -87,29 +90,25 @@ export default function Ai() {
   )
 }
 
-/** Whether the key is set, and from which variable; for a provider without one, which variable would set it. */
+/** Whether the key is set, and where; for a provider that needs none, nothing while it has none. */
 function KeyState({ p }: { p: ProviderView }) {
-  if (p.keyFrom) {
-    return (
-      <>
-        key from <code>{p.keyFrom}</code>
-      </>
-    )
-  }
+  if (!p.key.source && !p.key.problem) return <>{p.needsKey ? 'no key yet' : 'no key'}</>
   return (
     <>
-      no key (<code>{p.keyVariables[0]}</code> is not set)
+      key <KeySource secret={p.key} />
     </>
   )
 }
 
 function ProviderCard({
   p,
+  store,
   open,
   onToggle,
   onChanged,
 }: {
   p: ProviderView
+  store?: StoreView | null
   open: boolean
   onToggle: () => void
   onChanged: (message: string) => void
@@ -230,18 +229,22 @@ function ProviderCard({
       ))}
       {open && (
         <div className="client-body">
-          {p.unusable && (
-            <Notice kind="warn">
-              <span>
-                {p.unusable} Set it in <code>.env</code> beside <code>compose.yaml</code>, then run{' '}
-                <code>docker compose up -d</code>.
-              </span>
-            </Notice>
-          )}
+          {p.unusable && <Notice kind="warn">{p.unusable}</Notice>}
+          <KeyField
+            secret={p.key}
+            store={store}
+            label="Key"
+            help={
+              p.needsKey
+                ? undefined
+                : 'Only if the server asks for one; a model on your own machine usually does not.'
+            }
+            onChanged={onChanged}
+          />
           {p.builtIn ? (
             <p className="muted">
-              Anthropic’s own API, which chiro has without any setting. It reads <code>ANTHROPIC_API_KEY</code> or{' '}
-              <code>ANTHROPIC_AUTH_TOKEN</code>, and it always counts as cloud.
+              Anthropic’s own API, which chiro has without any setting. Its key is <code>ANTHROPIC_API_KEY</code> (or{' '}
+              <code>ANTHROPIC_AUTH_TOKEN</code> in the environment), and it always counts as cloud.
             </p>
           ) : (
             <div className="form-grid hinted">
@@ -335,7 +338,10 @@ function ProviderCard({
                   confirm="Remove it"
                   onConfirm={() => post(`/api/ai/providers/${p.id}/remove`, {})}
                 >
-                  <p>chiro forgets its address. Its key stays in chiro’s environment until you take it out there.</p>
+                  <p>
+                    chiro forgets its address, and its key if it was set here. A key in chiro’s environment stays until you
+                    take it out there.
+                  </p>
                 </ConfirmButton>
               )
             }
@@ -424,7 +430,8 @@ function AddProvider({ taken, onAdded, onCancel }: { taken: string[]; onAdded: (
                 'A provider with this id exists already.'
               ) : (
                 <>
-                  Its key comes from <code>{keyVariable(shownId || 'id')}</code>.
+                  Set its key once it is added; in chiro’s environment it would be{' '}
+                  <code>{keyVariable(shownId || 'id')}</code>.
                 </>
               )}
             </span>

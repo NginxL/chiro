@@ -19,7 +19,7 @@ else is optional and can come later. Every setting chiro reads is listed in
   optional Ollama companion is capped at 2 GB. Two CPU cores are enough.
 - **Two empty folders**: the vault, where your documents will live as plain files, and chiro's data
   folder outside it, for what belongs to this server: your passkeys, the backup settings, the
-  mirrors. chiro must own both: the user in `CHIRO_UID` and `CHIRO_GID` (1000:1000 unless you set
+  mirrors, and the keys and passwords you set in the web app, encrypted. chiro must own both: the user in `CHIRO_UID` and `CHIRO_GID` (1000:1000 unless you set
   them). Documents you already have do not go into the vault folder by hand: mount their folder
   read-only at `/import` and import it in the setup (step 5).
 - **An https address with a name.** The web app signs you in with passkeys (Face ID, a fingerprint,
@@ -50,8 +50,8 @@ either `sudo chown 1000:1000 vault data`, or put your own numbers into `.env` as
 its log at start.
 
 `.env` holds every setting: chiro reads it whole, and compose takes the image tag, the port, the
-folders and the memory caps from it. Passwords and keys go there too, or into Docker secrets as
-`NAME_FILE`. Leave `compose.yaml` as it is: a backup disk or an import folder is a mount, in a file
+folders and the memory caps from it. It holds one secret, chiro's master key (below); every other
+key and password is set in the web app. Leave `compose.yaml` as it is: a backup disk or an import folder is a mount, in a file
 `compose.override.yaml` beside it, which Compose reads by itself (step 6). After a change, run
 `docker compose up -d` again; a plain restart keeps the old settings.
 
@@ -67,6 +67,30 @@ docker run -d --name chiro --restart unless-stopped --user 1000:1000 -m 2g -p 80
 The companions then run as containers of their own on a shared network (step 7), and every
 `docker compose exec chiro` below is `docker exec -it chiro`, every `docker compose logs chiro` is
 `docker logs chiro`.
+
+### The master key
+
+chiro's environment holds one secret: its master key. It encrypts the keys and passwords you set
+in the web app (an AI provider's key, the backups' password and a target's account, an ntfy token)
+and the known-secrets list, in the data folder. Make it once chiro runs, appended to `.env` without
+showing it, and start chiro again:
+
+```bash
+docker compose exec -T chiro chiro keygen >> .env
+docker compose up -d
+```
+
+(Without Compose: `docker exec chiro chiro keygen >> .env`, then run the container again.)
+
+Keep a copy of the key offline, in your password manager or on paper: without it, nothing set in
+the web app can be read, and a new server needs it to open a copy of the data folder. It is never
+in the vault, the data folder or a backup. As a Docker secret, set `CHIRO_SECRETS_KEY_FILE` instead.
+Until chiro has the key, the web app says how to make one wherever a key or password would be set.
+
+A key or password can still come from `.env` (or a Docker secret, as `NAME_FILE`), under the names
+in [configuration.md](configuration.md#keys-and-passwords): one set there counts first, and the web
+app shows it as set in the environment. That is how deployments from before the web app could
+keep keys work unchanged.
 
 ## 3. Is it running?
 
@@ -143,11 +167,12 @@ with your files read-only at `/import`, where the setup imports it from. An empt
 The vault is only files, so backing the folder up backs up everything. chiro does it with restic,
 every night, and tells you when it fails. You set it up in the web app.
 
-**Decide about a password first.** Without `CHIRO_BACKUP_PASSWORD`, chiro makes backup repositories
+**Decide about a password first.** Without the backups' password, chiro makes backup repositories
 without a password: whoever can read the backup disk or bucket can read your documents. To encrypt
-them, set `CHIRO_BACKUP_PASSWORD` (or `CHIRO_BACKUP_PASSWORD_FILE`) before you set up the first
-target, and keep a copy of it away from the server: without it no backup can be restored. One
-password serves every target. Without one, every page shows a warning bar for each target off the
+them, set it before the first target: on the **Backups** page under **For every target**, or in
+the wizard's access step (it needs the master key, step 2). Keep a copy away from the server:
+without it no backup can be restored, and chiro never shows it again. One password serves every
+target. (In the environment it is `CHIRO_BACKUP_PASSWORD`.) Without one, every page shows a warning bar for each target off the
 server until you dismiss it.
 
 The one step outside the web app is to let the container see a disk:
@@ -171,49 +196,49 @@ The one step outside the web app is to let the container see a disk:
 
 Backups can go to several targets at once: more folders, a server elsewhere, at most one of each
 kind (REST server, S3-compatible), and clouds through rclone (below). Add it the same way; the page
-asks for its address or bucket, never an account, and names the variables its kind needs, which go
-into chiro's environment under restic's names (`RESTIC_REST_USERNAME` and `RESTIC_REST_PASSWORD`,
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, each also as `NAME_FILE`). Backblaze B2 is an
-S3-compatible target, as restic's docs advise: the endpoint `https://s3.<region>.backblazeb2.com`
-(the bucket's page at Backblaze shows it), the bucket, and the application key's ID and the key as
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. The page adds the target once they are set and
-chiro has started again. A target off the server asks you to confirm and sends a push; so does
+asks for its address or bucket, then for its account: a REST server's user and password, an S3
+bucket's access key ID and secret key. chiro keeps them encrypted and never shows them again (in
+the environment, they are restic's names: `RESTIC_REST_USERNAME` and `RESTIC_REST_PASSWORD`,
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`). Backblaze B2 is an S3-compatible target, as
+restic's docs advise: the endpoint `https://s3.<region>.backblazeb2.com` (the bucket's page at
+Backblaze shows it), the bucket, and the application key's ID and the key. A target off the server asks you to confirm and sends a push; so does
 turning one off or removing it. Removing a target keeps its repository.
 
 ### To a cloud through rclone (worked example: pCloud)
 
 restic reaches pCloud, Google Drive, OneDrive, Dropbox, WebDAV and many more through rclone, which
-is in the image. The remote is defined in chiro's environment, the way rclone reads it;
-the Backups page then offers it. For pCloud:
+is in the image. The Backups page defines the remote, the way rclone reads it, and keeps its token
+encrypted. For pCloud:
 
 1. On a computer with a browser, [install rclone](https://rclone.org/downloads/) and run
    `rclone authorize "pcloud"`. Sign in to pCloud in the browser that opens and allow rclone. rclone
    prints a line between `Paste the following into your remote machine --->` and `<---End paste`:
    `{"access_token":"…","token_type":"bearer","expiry":"0001-01-01T00:00:00Z"}`. That is the token. It
    opens your whole pCloud, so keep it like a password. It does not expire.
-2. Put the remote into chiro's environment and start chiro again. With Compose, in `.env`, the token
-   in single quotes so the JSON stays whole:
+2. In the web app, **Backups**, **Add a target**: **pCloud**. Paste the token into the token field
+   and save: chiro defines the remote `pcloud` with it.
+3. Set **Host name** to `eapi.pcloud.com` if your account is in pCloud's EU region; leave it unset
+   for the US region. rclone authorize does not say which; pCloud's web app does: signed in at
+   `e.pcloud.com`, the account is in the EU; at `my.pcloud.com`, in the US. With the wrong one,
+   pCloud refuses the token ("Invalid 'access_token' provided"), and the page shows pCloud's words.
+4. **Continue**, a folder in it such as `Backups/chiro`, and **Start backups**: chiro makes the
+   repository and backs up at once. Before restic, rclone looks at the remote once; when pCloud
+   refuses it, the page says why at once instead of waiting for restic.
 
-   ```bash
-   RCLONE_CONFIG_PCLOUD_TYPE=pcloud
-   RCLONE_CONFIG_PCLOUD_TOKEN='{"access_token":"…","token_type":"bearer","expiry":"0001-01-01T00:00:00Z"}'
-   # Only for an account in pCloud's EU region; leave it out for the US region.
-   RCLONE_CONFIG_PCLOUD_HOSTNAME=eapi.pcloud.com
-   ```
+The same remote can come from chiro's environment instead, in `.env` with the token in single
+quotes so the JSON stays whole; the page then offers it:
 
-   The host line depends on the region your pCloud account lives in, which rclone authorize does not
-   say. pCloud's web app does: signed in at `e.pcloud.com`, the account is in the EU and needs the
-   line; at `my.pcloud.com`, it is in the US and needs none. With the wrong one, pCloud refuses the
-   token ("Invalid 'access_token' provided"), and the Backups page shows pCloud's words at once.
-3. In the web app, **Backups**, **Add a target**: **pCloud**. The page checks the variables above and
-   shows a snippet of any that are missing. Then a folder in it such as `Backups/chiro`, and **Start
-   backups**: chiro makes the repository and backs up at once. Before restic, rclone looks at the
-   remote once; when pCloud refuses it, the page says why at once instead of waiting for restic.
+```bash
+RCLONE_CONFIG_PCLOUD_TYPE=pcloud
+RCLONE_CONFIG_PCLOUD_TOKEN='{"access_token":"…","token_type":"bearer","expiry":"0001-01-01T00:00:00Z"}'
+RCLONE_CONFIG_PCLOUD_HOSTNAME=eapi.pcloud.com
+```
 
 Google Drive, OneDrive, Dropbox, an SFTP or WebDAV server and the other services
 [rclone knows](https://rclone.org/overview/) work the same way: `rclone config` on your computer makes the remote,
-`rclone config show <name>` prints its options, and each goes into chiro's environment as
-`RCLONE_CONFIG_<NAME>_<OPTION>`, in capitals. A backup gets only its own remote's variables; rclone's
+`rclone config show <name>` prints its options, and the wizard's **Another service** takes its
+name, its type and each option (in the environment, `RCLONE_CONFIG_<NAME>_<OPTION>`, in
+capitals). Passwords stay as rclone obscured them. A backup gets only its own remote's variables; rclone's
 other variables are not passed on, and chiro names them in its log at start. rclone keeps no config
 file in chiro: a token it refreshes lasts for the run, and the next run refreshes it again. A service
 whose refresh token works only once is not supported for now.
@@ -230,15 +255,17 @@ password, add `--insecure-no-password` to each command.
 
 Backups made without a password can get one later, one for every repository: give each the new
 password with `docker compose exec chiro restic -r /backup/chiro --insecure-no-password key passwd`
-(you type it), then set the same one as
-`CHIRO_BACKUP_PASSWORD` (or a file as `CHIRO_BACKUP_PASSWORD_FILE`) and start chiro again.
+(you type it), then set the same one as the backups' password on the **Backups** page. To change a
+password, do the same without `--insecure-no-password` first: restic opens a repository only with
+a password it knows, so a target whose repository does not know the new one fails until it does.
 
 Not in the backup: chiro's data folder. It holds what belongs to this server: your passkeys and
-signed-in browsers, the backup settings and how the backups stand, the known-secrets list
-(encrypted; keep its key offline), the mirrors' folders and uploads that wait. Losing it never
-touches the archive. On a new server, enroll a passkey with `chiro passkeys enroll` in the
-container, set the backups again, and copy the known-secrets list back or enter it again; the
-mirrors fill themselves again. [configuration.md](configuration.md#what-chiro-keeps-for-itself)
+signed-in browsers, the backup settings and how the backups stand, the keys and passwords set in
+the web app and the known-secrets list (both encrypted with the master key; keep it offline), the
+mirrors' folders and uploads that wait. Losing it never touches the archive. On a new server,
+enroll a passkey with `chiro passkeys enroll` in the container, set the backups again, and copy
+`secrets.age` and the known-secrets list back with the same master key, or set them again (the
+backups' password from your offline copy); the mirrors fill themselves again. [configuration.md](configuration.md#what-chiro-keeps-for-itself)
 says which file is where.
 
 ## 7. Optional services
@@ -252,17 +279,17 @@ elsewhere, or one several instances share), set its address instead.
 |---|---|---|---|
 | Semantic search | search by meaning, not only words | profile `ollama` | `CHIRO_OLLAMA_URL` to an [Ollama](https://ollama.com); chiro gets its model (`embeddinggemma`, 0.6 GB, under the Gemma Terms of Use) into it by itself |
 | PII detection | redacted text for cloud AI clients beyond Open documents | profile `pii` (3.5 GB of memory; its models download at the first start) | `CHIRO_PII_URL` to a container of `ghcr.io/verbindolai/chiro-pii`, such as `http://chiro-pii:3000` |
-| Pushes | approvals, failed backups and paused mirrors reach your phone | profile `ntfy`, with `NTFY_BASE_URL`, `CHIRO_NTFY_TOKEN` and `NTFY_PHONE_HASH` (`.env.example` says how) | `CHIRO_NTFY_URL`, `CHIRO_NTFY_TOKEN` ([ntfy](https://ntfy.sh), your own or the public one) |
-| Known secrets | your names, IBANs, addresses are replaced before anything leaves | `CHIRO_SECRETS_KEY` (from `docker compose exec chiro chiro known-secrets keygen`), then entries in the web app | the same |
-| Cloud classifier | a model reviews where new inbox files belong | `ANTHROPIC_API_KEY` for Claude, or another provider on **AI providers**; then turn it on in **Clients** | the same |
-| Chat | you ask a model about your archive in the web app | a provider's key in `.env` (`ANTHROPIC_API_KEY` for Claude, `CHIRO_AI_<ID>_KEY` for one you add on **AI providers**; a model on your own machines usually needs none); then add a chat in **Clients** | the same |
+| Pushes | approvals, failed backups and paused mirrors reach your phone | profile `ntfy`, with `NTFY_BASE_URL`, `CHIRO_NTFY_TOKEN` and `NTFY_PHONE_HASH` in `.env` (`.env.example` says how; this token stays there, as the ntfy container reads it too) | `CHIRO_NTFY_URL` ([ntfy](https://ntfy.sh), your own or the public one); a server with accounts needs a token, set in the setup's phone step |
+| Known secrets | your names, IBANs, addresses are replaced before anything leaves | the master key (step 2), then entries in the web app | the same |
+| Cloud classifier | a model reviews where new inbox files belong | a key for Claude, or another provider, on **AI providers**; then turn it on in **Clients** | the same |
+| Chat | you ask a model about your archive in the web app | a provider on **AI providers** with its key (Anthropic's API is there already; a model on your own machines usually needs none); then add a chat in **Clients** | the same |
 
 The PII service is built and measured for German documents: names, addresses, IBANs, German tax and
 insurance numbers. Other languages are found less reliably. Your own names and numbers are caught
 in any language by the known-secrets list.
 
-Every secret can also come from a file: `CHIRO_SECRETS_KEY_FILE=/run/secrets/…` instead of
-`CHIRO_SECRETS_KEY`, for Docker secrets. Without Compose, chiro reaches a service by its container
+A key or password in the environment can also come from a file: `CHIRO_SECRETS_KEY_FILE=/run/secrets/…`
+instead of `CHIRO_SECRETS_KEY`, for Docker secrets. Without Compose, chiro reaches a service by its container
 name when they share a Docker network (`docker network create chiro`, and add every container to it).
 
 ## 8. Your documents on other devices: mirrors
@@ -283,8 +310,8 @@ sees only the tools it may use. One you let add to the inbox can drop a text or 
 which you file like any other.
 
 A **chat** is a client that does not connect: a model at one of your AI providers that chiro asks
-for you, on the web app's **Chat** page. Add the provider on **AI providers** if it is not
-Anthropic's API, put its key into `.env`, then add a chat in **Clients**: a name, the provider and
+for you, on the web app's **Chat** page. Set the provider's key on **AI providers** (add the
+provider there first if it is not Anthropic's API), then add a chat in **Clients**: a name, the provider and
 a model. A new chat sees up to Ask (a document of that tier still waits for your approval) and
 proposes plans you approve; its card in **Clients** changes both. You ask on the Chat page, from
 the search (⌘K or Ctrl+K, then Tab), or with "Ask in chat" on a document or a folder, which

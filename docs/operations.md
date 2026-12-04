@@ -154,9 +154,10 @@ push's link opens that one request, and the web app opens all of them on its App
 
 Pushes go through [ntfy](https://ntfy.sh). The `ntfy` profile of `docker/compose.yaml` runs your
 own, with every topic closed: chiro may only write to its topic, your phone may only read it
-(`docker/.env.example` says how to set the token and the phone's password). Any other ntfy works
-with `CHIRO_NTFY_URL` and `CHIRO_NTFY_TOKEN`, as long as the topic is private: whoever can read a
-public topic reads the links.
+(`docker/.env.example` says how to set the token and the phone's password; that token stays in
+`.env`, since the ntfy container reads it from there too). Any other ntfy works with
+`CHIRO_NTFY_URL`, as long as the topic is private: whoever can read a public topic reads the links.
+For a server with accounts, set its token in the setup's phone step or on the Server page.
 
 In the ntfy app (iOS or Android), add your server at the address in `NTFY_BASE_URL` (iOS: exactly
 that address, or the instant pushes do not match), with the account `phone`, and subscribe to the
@@ -216,7 +217,8 @@ CHIRO_OLLAMA_URL=http://127.0.0.1:11435 ./gradlew :core:test --tests '*SemanticS
 
 Filing suggestions can be reviewed by a model: Claude Haiku at Anthropic's API unless you choose
 another. It is off until you turn it on in the web app (Clients, its entry), and it needs
-`ANTHROPIC_API_KEY` in chiro's environment; chiro never asks for the key. Its entry in Clients also
+a key for Anthropic's API, set on the AI providers page (or `ANTHROPIC_API_KEY` in chiro's
+environment). Its entry in Clients also
 chooses another model, at any of your AI providers (below). Put your own names into the
 known-secrets list (below) first. `chiro import --no-cloud` and `chiro inbox --intake --no-cloud`
 keep one run local. Every call is in `01 Chiro/audit/`. What a call sent and what came back, word
@@ -253,9 +255,11 @@ and a trust:
   only the model for search until you pull another into it
   (`docker compose exec ollama ollama pull <model>`), and its memory (`CHIRO_OLLAMA_MEMORY`, 2 GB)
   is sized for that one: a model you ask needs more.
-- **Key.** Never entered in the web app: provider `<id>` reads `CHIRO_AI_<ID>_KEY` from chiro's
-  environment (`.env`, then `docker compose up -d`), or its `_FILE`. The page shows whether it is
-  set, never the key. A server that asks for no key gets none.
+- **Key.** Set on the provider's card, and kept encrypted with chiro's master key; the page shows
+  where it comes from and when it changed, never the key. In chiro's environment it is
+  `CHIRO_AI_<ID>_KEY` (or its `_FILE`), which counts first. Pointing a provider at another address
+  clears the key set for it here: a key goes only where it was set for. A server that asks for no
+  key gets none.
 - **Trust.** `cloud`, unless you say `local` for a model on your own machines. chiro cannot check
   which it is; it warns when a local provider's address does not look like your own network.
 - **Monthly budget.** Optional, in tokens: what goes in and what comes out, of every call chiro
@@ -343,11 +347,10 @@ token: nothing connects with it. It is as local as its provider, and never more.
 
 Your own and your family's names, address, IBANs and ID numbers, redacted before anything leaves
 the server. The list lives encrypted in chiro's data folder
-(`/data/known-secrets.age`); its key is `CHIRO_SECRETS_KEY`. Make the key without showing it, and
-keep a copy offline, in a password manager: without it the list is lost.
+(`/data/known-secrets.age`), under chiro's master key, `CHIRO_SECRETS_KEY`, the one that keeps the
+keys and passwords set in the web app ([Keys and passwords](#keys-and-passwords)).
 
 ```bash
-docker compose exec -T chiro chiro known-secrets keygen >> .env   # then docker compose up -d
 docker compose exec chiro chiro known-secrets add --type person --note me
 docker compose exec chiro chiro known-secrets add --type iban
 docker compose exec chiro chiro known-secrets list
@@ -400,6 +403,33 @@ docker compose logs chiro | grep OCR          # what the background did, and how
 
 `CHIRO_OCR=off` turns it off; `CHIRO_OCR_JOBS=2` runs two pages at a time, at the cost of the
 server's responsiveness meanwhile.
+
+## Keys and passwords
+
+chiro's environment holds one secret, its master key `CHIRO_SECRETS_KEY`
+([install.md](install.md#the-master-key) makes it). Every other key and password is set in the web
+app where it is used: an AI provider's key on its card, the backups' password and a target's
+account on the Backups page, an ntfy token in the setup's phone step. The Server page lists them
+all, with where each comes from and when it changed. chiro keeps them in `/data/secrets.age`,
+encrypted with the master key, and never shows one again: to change one, set it anew.
+
+- **Each change** is a record in the audit log (`tool: secret`, the name, never the value) and a
+  push to your phone, urgent for a replaced or cleared one. A push you did not expect means someone
+  else has a signed-in browser: sign out the browsers you do not know on the Passkeys page, and
+  check the Server page.
+- **The environment counts first.** A key or password still set in `.env` is used, and the web
+  app shows it as set in the environment. To move it into the web app: set it there, remove the
+  line from `.env`, and run `docker compose up -d`.
+- **Keep the master key offline**, with the backups' password. Without the key, nothing set in the
+  web app can be read: the AI providers' keys and the targets' accounts can be made again at their
+  services, the backups' password only from your copy.
+- **When the key does not open `secrets.age`** (another key, a damaged file), chiro uses none of
+  its values and changes nothing in it; every page shows a warning bar. Put back the key it was
+  made with. If that key is lost, move `secrets.age` aside, start chiro again, and set the values
+  again.
+- **A new master key** is not something chiro makes for you: with a new one, set every value in
+  the web app again (and add the known-secrets list again, or move it with `chiro known-secrets
+  export` and `import`).
 
 ## Backups
 

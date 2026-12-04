@@ -1,10 +1,13 @@
 import { useState, type ReactNode } from 'react'
-import { message } from '../api.ts'
+import { api, message } from '../api.ts'
 import { SERVICES, remotesOf, sentence, service as serviceById, targetName, when, type Service, type ServiceId } from '../backup.ts'
 import {
+  PASSWORD_WARNING,
   blocks,
   freeRemotes,
+  labelOf,
   placeName,
+  prefix,
   remoteOf,
   rowsOf,
   stepsOf,
@@ -13,7 +16,8 @@ import {
   type Step,
 } from '../backupDraft.ts'
 import { bytes, count } from '../format.ts'
-import type { BackupTarget, BackupView, TargetKind } from '../types.ts'
+import { KeyField, StoreNotice } from '../keys.tsx'
+import type { BackupTarget, BackupView, Done, StoreView, TargetKind } from '../types.ts'
 import { ActionBar, Copy, ErrorBox, HelpRail, Loading, Notice, Tile, Wizard } from '../ui.tsx'
 import type { Apply } from './Backups.tsx'
 
@@ -234,6 +238,11 @@ function Access({
   const type = remote?.type ?? svc.rclone?.type ?? d.define?.type ?? ''
   const snippet = missing.map((r) => (r.need === 'optional' ? `# ${r.name}=${r.value}` : `${r.name}=${r.value}`)).join('\n')
   const where = placeName(svc, draft)
+  // chiro keeps keys and passwords set here: each is a field, and nothing waits for a restart.
+  const keeps = data.store?.state === 'ready'
+  const named = (draft.target.remote ?? '').trim()
+  const fields = rows.filter((r) => r.need !== 'each' && !(defining && r.name.endsWith('_TYPE')))
+  const unknown = defining && rows.some((r) => r.need === 'each')
 
   async function check() {
     setChecking(true)
@@ -246,6 +255,22 @@ function Access({
     } finally {
       setChecking(false)
     }
+  }
+
+  /** What chiro said of a change, and the page as it stands after it. */
+  async function changed(said: string) {
+    setChecked(said)
+    try {
+      await reload()
+    } catch (e) {
+      setChecked(`${said} ${message(e)}.`)
+    }
+  }
+
+  /** Defines the remote being set up, by its type, before its first option: rclone knows a remote by its type. */
+  async function define() {
+    if (!named || !type) throw new Error('Give the remote a name and its rclone type first')
+    await api.post<Done>(`/api/keys/${encodeURIComponent(`${prefix(named)}TYPE`)}`, { value: type })
   }
 
   const lines = snippet && (
@@ -261,15 +286,45 @@ function Access({
     </div>
   )
 
+  const howRemote = defining && !svc.rclone && (
+    <>
+      <li>
+        On a computer with rclone, make the remote: <code>rclone config</code>.
+      </li>
+      <li>
+        <code>rclone config show {named || '<name>'}</code> prints its options
+        {type ? (
+          <>
+            ;{' '}
+            <a href={`https://rclone.org/${encodeURIComponent(type)}/`} target="_blank" rel="noreferrer">
+              rclone’s page for {type}
+            </a>{' '}
+            says what each means
+          </>
+        ) : null}
+        .
+      </li>
+    </>
+  )
+
+  const howToken = defining && svc.rclone && (
+    <li>
+      On a computer with a browser, run <code>rclone authorize "{svc.rclone.type}"</code>: it opens {svc.name}’s sign-in and
+      prints a token.
+    </li>
+  )
+
   return (
     <Wizard
       {...frame}
       rail={<Needs data={data} draft={draft} svc={svc} rows={rows} />}
       actions={
         <StepActions frame={frame} back={back}>
-          <button type="button" disabled={checking} onClick={() => void check()}>
-            {checking ? 'Checking…' : 'Check again'}
-          </button>
+          {!keeps && (
+            <button type="button" disabled={checking} onClick={() => void check()}>
+              {checking ? 'Checking…' : 'Check again'}
+            </button>
+          )}
           <button type="button" className="primary" disabled={!ready} onClick={() => next({ target: draft.target })}>
             Continue
           </button>
@@ -322,48 +377,63 @@ function Access({
         </div>
       )}
 
-      {missing.length === 0 && ready ? (
+      {keeps ? (
+        <>
+          {missing.length === 0 && ready && <Notice kind="ok">chiro has access to {where}.</Notice>}
+          {defining && (
+            <ol className="how-steps">
+              {howRemote}
+              {howToken}
+              <li>
+                {svc.rclone
+                  ? 'Paste it below: chiro defines the remote with it.'
+                  : 'Set each option below, its name as rclone prints it. Passwords stay as rclone obscured them.'}
+              </li>
+            </ol>
+          )}
+          {(named || !rclone) && fields.length > 0 && (
+            <ul className="key-fields" aria-label="What chiro needs">
+              {fields.map((r) => (
+                <li key={r.name}>
+                  <AccessField
+                    r={r}
+                    store={data.store}
+                    remote={rclone ? named : undefined}
+                    // The remote's own options define it first; the backups' password is no part of it.
+                    before={defining && r.name.startsWith(prefix(named)) ? define : undefined}
+                    onChanged={(said) => void changed(said)}
+                  />
+                </li>
+              ))}
+              {(unknown || (remote && !svc.rclone)) && (
+                <li>
+                  <MoreOption remote={named} store={data.store} before={defining ? define : undefined} onChanged={(said) => void changed(said)} />
+                </li>
+              )}
+            </ul>
+          )}
+        </>
+      ) : missing.length === 0 && ready ? (
         <Notice kind="ok">chiro has access to {where}.</Notice>
       ) : (
-        <ol className="how-steps">
-          {defining && !svc.rclone && (
-            <>
+        <>
+          <StoreNotice store={data.store} />
+          <ol className="how-steps">
+            {howRemote}
+            {howToken}
+            {lines && (
               <li>
-                On a computer with rclone, make the remote: <code>rclone config</code>.
+                <div className="how-lines">
+                  {defining && !svc.rclone
+                    ? 'Write each option as a line, its name in capitals, and restart chiro. Passwords stay as rclone obscured them.'
+                    : 'Add these lines to chiro’s environment, then restart chiro.'}
+                  {lines}
+                </div>
               </li>
-              <li>
-                <code>rclone config show {d.define?.name || '<name>'}</code> prints its options
-                {type ? (
-                  <>
-                    ;{' '}
-                    <a href={`https://rclone.org/${encodeURIComponent(type)}/`} target="_blank" rel="noreferrer">
-                      rclone’s page for {type}
-                    </a>{' '}
-                    says what each means
-                  </>
-                ) : null}
-                .
-              </li>
-            </>
-          )}
-          {defining && svc.rclone && (
-            <li>
-              On a computer with a browser, run <code>rclone authorize "{svc.rclone.type}"</code>: it opens {svc.name}’s sign-in and
-              prints a token.
-            </li>
-          )}
-          {lines && (
-            <li>
-              <div className="how-lines">
-                {defining && !svc.rclone
-                  ? 'Write each option as a line, its name in capitals, and restart chiro. Passwords stay as rclone obscured them.'
-                  : 'Add these lines to chiro’s environment, then restart chiro.'}
-                {lines}
-              </div>
-            </li>
-          )}
-          <li>Check again: chiro reads its environment anew.</li>
-        </ol>
+            )}
+            <li>Check again: chiro reads its environment anew.</li>
+          </ol>
+        </>
       )}
 
       {checked && (
@@ -372,6 +442,84 @@ function Access({
         </p>
       )}
     </Wizard>
+  )
+}
+
+/** A variable of the access step as a field: set, replaced or cleared here, never shown. */
+function AccessField({
+  r,
+  store,
+  remote,
+  before,
+  onChanged,
+}: {
+  r: Row
+  store?: StoreView | null
+  remote?: string
+  before?: () => Promise<void>
+  onChanged: (said: string) => void
+}) {
+  const password = r.name === 'CHIRO_BACKUP_PASSWORD'
+  return (
+    <KeyField
+      secret={r.secret ?? { name: r.name }}
+      store={store}
+      label={labelOf(r.name, remote)}
+      name
+      plain={r.plain}
+      shown={r.shown}
+      help={r.problem ? undefined : r.help ? sentence(r.help) : undefined}
+      note={password ? 'Keep a copy offline: no backup can be restored without it.' : undefined}
+      warning={password ? sentence(PASSWORD_WARNING) : undefined}
+      before={before}
+      onChanged={onChanged}
+    />
+  )
+}
+
+/** Another option of an rclone remote, by the name rclone gives it: `url` is `RCLONE_CONFIG_<NAME>_URL`. */
+function MoreOption({
+  remote,
+  store,
+  before,
+  onChanged,
+}: {
+  remote: string
+  store?: StoreView | null
+  before?: () => Promise<void>
+  onChanged: (said: string) => void
+}) {
+  const [option, setOption] = useState('')
+  const name = `${prefix(remote)}${option}`
+  return (
+    <div className="key-field">
+      <div className="setting-field">
+        <label htmlFor="backup-more-option">{before ? 'An option' : 'Another option'}</label>
+        <input
+          id="backup-more-option"
+          value={option}
+          placeholder="url"
+          spellCheck={false}
+          autoCapitalize="off"
+          onChange={(e) => setOption(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))}
+        />
+      </div>
+      {option && (
+        <KeyField
+          key={name}
+          secret={{ name }}
+          store={store}
+          label={labelOf(name, remote)}
+          name
+          plain={!/PASS|TOKEN|SECRET|KEY/.test(option)}
+          before={before}
+          onChanged={(said) => {
+            setOption('')
+            onChanged(said)
+          }}
+        />
+      )}
+    </div>
   )
 }
 
@@ -426,17 +574,16 @@ function Needs({ data, draft: d, svc, rows }: { data: BackupView; draft: Draft; 
         {!rows?.some((r) => r.name === 'CHIRO_BACKUP_PASSWORD') &&
           (encrypted ? (
             <Need mark="✓" tone="ok">
-              The copies are encrypted with <code>CHIRO_BACKUP_PASSWORD</code>.
+              The copies are encrypted with the backups’ password.
             </Need>
           ) : remote ? (
             <Need mark="!" tone="warn">
-              <code>CHIRO_BACKUP_PASSWORD</code> is not set: {svc ? 'the copies' : 'copies that leave this server'} would not be
-              encrypted.
+              The backups’ password is not set: {svc ? 'the copies' : 'copies that leave this server'} would not be encrypted.
             </Need>
           ) : (
             // Every step says it, the disk's too: a disk can be carried away.
             <Need mark="·" tone="faint">
-              Not encrypted, as <code>CHIRO_BACKUP_PASSWORD</code> is not set: whoever has the disk can read the copies.
+              Not encrypted, as the backups’ password is not set: whoever has the disk can read the copies.
             </Need>
           ))}
         {size != null &&
@@ -450,12 +597,18 @@ function Needs({ data, draft: d, svc, rows }: { data: BackupView; draft: Draft; 
             </Need>
           ))}
       </ul>
-      {rows && (
-        <p className="muted">
-          Secrets never pass through this page: chiro reads them from its environment, <code>.env</code> beside{' '}
-          <code>compose.yaml</code>.
-        </p>
-      )}
+      {rows &&
+        (data.store?.state === 'ready' ? (
+          <p className="muted">
+            What you set here, chiro keeps encrypted with its master key and never shows again. A variable in its
+            environment, <code>.env</code> beside <code>compose.yaml</code>, comes first.
+          </p>
+        ) : (
+          <p className="muted">
+            chiro reads these from its environment, <code>.env</code> beside <code>compose.yaml</code>, until it has its
+            master key.
+          </p>
+        ))}
     </HelpRail>
   )
 }
@@ -733,9 +886,7 @@ function Confirm({
           <dt>Encryption</dt>
           <dd>
             {encrypted ? (
-              <>
-                on, with <code>CHIRO_BACKUP_PASSWORD</code>
-              </>
+              <>on, with the backups’ password</>
             ) : (
               <span className="warn">off: whoever can read {name} can read the vault</span>
             )}
@@ -837,8 +988,7 @@ function Setup({ data, draft: d, apply, onClose }: { data: BackupView; draft: Dr
         <Notice kind="warn">
           <span>
             <strong>Not encrypted.</strong> The copies go to {name} without a password: whoever can read them there can read
-            the whole vault. <code>CHIRO_BACKUP_PASSWORD</code> in chiro’s environment encrypts a repository made after it is
-            set.
+            the whole vault. The backups’ password, on the Backups page, encrypts a repository made after it is set.
           </span>
         </Notice>
       )}

@@ -3,6 +3,7 @@ package chiro.server.web
 import kotlinx.serialization.Serializable
 import org.slf4j.LoggerFactory
 import java.time.Instant
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,14 +34,16 @@ data class JobStatus(
  * The owner's long work (OCR of filed documents, imports) on one thread of its own, one job at a
  * time, at low priority: the server stays answering, and two jobs never fight over chiro's cores.
  */
-class Jobs : AutoCloseable {
-    private val executor =
+class Jobs(
+    /** Where the jobs run; a test may run them at once, on the caller's thread. */
+    private val executor: ExecutorService =
         Executors.newSingleThreadExecutor {
             Thread(it, "chiro-jobs").apply {
                 isDaemon = true
                 priority = Thread.MIN_PRIORITY
             }
-        }
+        },
+) : AutoCloseable {
     private val statuses = LinkedHashMap<String, AtomicReference<JobStatus>>()
     private val log = LoggerFactory.getLogger("chiro.jobs")
 

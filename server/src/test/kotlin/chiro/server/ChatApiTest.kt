@@ -201,7 +201,10 @@ class ChatApiTest {
             val sample = before["chats"]!!.jsonArray.single().obj
             assertEquals("Claude (Chat)", sample.str("name"))
             assertEquals("cloud", sample.str("trust"))
-            assertEquals("No ANTHROPIC_API_KEY in the environment.", sample.str("problem"))
+            assertEquals(
+                "No key is set (on the AI providers page, or as ANTHROPIC_API_KEY in chiro's environment).",
+                sample.str("problem"),
+            )
             assertEquals(0, before["conversations"]!!.jsonArray.size)
             assertEquals("7", before.str("retentionDays"))
             val refused = owner.post("/api/chat/conversations", """{"client":"${sample.str("id")}"}""")

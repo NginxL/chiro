@@ -2,12 +2,14 @@ package chiro.core.config
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.io.path.readText
 
 /**
- * chiro's environment as it reads it. A secret is never stored anywhere else: it comes
- * as `NAME`, or as `NAME_FILE`, a file that holds it (Docker and Kubernetes secrets). Both at once is
- * a mistake chiro does not guess about: neither is used, and [problems] says why. The companions
+ * chiro's environment as it reads it. A secret comes as `NAME`, or as `NAME_FILE`, a file that
+ * holds it (Docker and Kubernetes secrets); both at once is a mistake chiro does not guess about:
+ * neither is used, and [problems] says why. A secret the environment does not set may come from the
+ * web app ([withStored], through [SecretResolver]); the environment's always wins. The companions
  * named in `CHIRO_COMPANIONS` (the compose file's profiles) give their addresses in the compose
  * network, unless the variable names another.
  */
@@ -21,8 +23,12 @@ class Environment private constructor(
     private val files: Map<String, Path>,
     /** The variables a companion gave their value, with the companion's name. */
     private val fromCompanion: Map<String, String>,
-    /** The AI providers' key variables that are named in this environment (`CHIRO_AI_<ID>_KEY`). */
+    /** The secrets by pattern that are named in this environment (`CHIRO_AI_<ID>_KEY`, `CHIRO_MAIL_<ID>_PASSWORD`). */
     val providerKeys: List<String> = emptyList(),
+    /** The secrets the web app gave their value, with when each last changed: those the environment does not set. */
+    private val fromApp: Map<String, Instant> = emptyMap(),
+    /** The names the web app holds a value for that the environment sets too: the environment's is used. */
+    private val shadowed: Set<String> = emptySet(),
 ) {
     /** The variable's value, trimmed; null when unset, blank, or a secret with a problem. */
     operator fun get(name: String): String? = values[name]?.trim()?.ifEmpty { null }
@@ -30,30 +36,72 @@ class Environment private constructor(
     /** The file a secret was read from; null when it came as `NAME`, or not at all. */
     fun file(name: String): Path? = files[name]
 
-    /** Which variable gave a secret its value, `NAME` or `NAME_FILE`; null when it has none. */
+    /**
+     * Which variable gave a secret its value, `NAME` or `NAME_FILE`; null when it has none, or its
+     * value was set in the web app.
+     */
     fun via(name: String): String? =
         when {
-            get(name) == null -> null
+            get(name) == null || name in fromApp -> null
             name in files -> "${name}_FILE"
             else -> name
         }
 
+    /** Whether [name]'s value was set in the web app, not in the environment. */
+    fun fromApp(name: String): Boolean = name in fromApp
+
     /**
-     * Where a variable's value comes from, for the Server page: [via] (`NAME` or `NAME_FILE`), or
-     * the companion that gave it (`the pii companion`); null when it is unset.
+     * Where a variable's value comes from, for the Server page: [via] (`NAME` or `NAME_FILE`), the
+     * web app, or the companion that gave it (`the pii companion`); null when it is unset.
      */
     fun source(name: String): String? =
         when {
             get(name) == null -> null
+            name in fromApp -> "the web app"
             name in fromCompanion -> "the ${fromCompanion.getValue(name)} companion"
             else -> via(name)
         }
 
-    /** Every variable as chiro reads it, the `_FILE` ones of secrets read into their names. */
+    /** Where the secret [name] stands, for the pages: never its value. */
+    fun state(name: String): SecretState =
+        when {
+            name in fromApp -> SecretState(name, SecretSource.APP, changed = fromApp[name])
+            name in problems ->
+                SecretState(name, SecretSource.ENVIRONMENT, problem = problems[name], shadowed = name in shadowed)
+            get(name) != null -> SecretState(name, SecretSource.ENVIRONMENT, via(name), shadowed = name in shadowed)
+            else -> SecretState(name)
+        }
+
+    /**
+     * This environment with the values the web app holds for secrets it does not set: a name the
+     * environment sets, or has a problem with, keeps the environment's value (or none), and the
+     * app's waits behind it. Names that may not be stored are left out.
+     */
+    fun withStored(stored: Map<String, StoredSecret>): Environment {
+        if (stored.isEmpty()) return this
+        val merged = values.toMutableMap()
+        val app = linkedMapOf<String, Instant>()
+        val behind = mutableSetOf<String>()
+        for ((name, secret) in stored) {
+            if (!SecretNames.storable(name) || secret.value.isBlank()) continue
+            if (get(name) != null || name in problems) {
+                behind += name
+                continue
+            }
+            merged[name] = secret.value
+            app[name] = secret.changedAt
+        }
+        return Environment(merged, problems, companions, files, fromCompanion, providerKeys, app, behind)
+    }
+
+    /** Every variable as chiro reads it, the `_FILE` ones of secrets read into their names, the web app's in theirs. */
     val asMap: Map<String, String> get() = values
 
-    /** Every secret this environment could hold: the fixed ones, and the AI providers' keys named in it. */
-    val secrets: List<String> get() = SECRETS + providerKeys
+    /**
+     * Every secret this environment could hold: the fixed ones, those by pattern named in it, and
+     * those the web app holds.
+     */
+    val secrets: List<String> get() = (SECRETS + providerKeys + fromApp.keys + shadowed).distinct()
 
     /** The secrets that are set, by name: what the app may show of them. */
     val secretsSet: List<String> get() = secrets.filter { get(it) != null }
@@ -83,10 +131,19 @@ class Environment private constructor(
          */
         val PROVIDER_KEY = Regex("CHIRO_AI_[A-Z0-9]+(?:_[A-Z0-9]+)*_KEY")
 
-        /** Whether [name] holds a secret: a fixed one, an AI provider's key, or either's `_FILE`. */
+        /**
+         * A mail account's password: `CHIRO_MAIL_<ID>_PASSWORD`, the account's id in capitals with
+         * `_` for `-`. A secret like the fixed ones, so also read as `_FILE`.
+         */
+        val MAIL_PASSWORD = Regex("CHIRO_MAIL_[A-Z0-9]+(?:_[A-Z0-9]+)*_PASSWORD")
+
+        /** Whether [name] is a secret by its pattern: an AI provider's key, a mail account's password. */
+        private fun patterned(name: String): Boolean = PROVIDER_KEY.matches(name) || MAIL_PASSWORD.matches(name)
+
+        /** Whether [name] holds a secret: a fixed one, one by pattern, or either's `_FILE`. */
         fun isSecret(name: String): Boolean {
             val base = name.removeSuffix("_FILE")
-            return base in SECRETS || PROVIDER_KEY.matches(base)
+            return base in SECRETS || patterned(base)
         }
 
         /** A companion's variable and its address in the reference compose file's network. */
@@ -110,7 +167,7 @@ class Environment private constructor(
             val providerKeys =
                 raw.keys
                     .map { it.removeSuffix("_FILE") }
-                    .filter { PROVIDER_KEY.matches(it) }
+                    .filter { patterned(it) }
                     .distinct()
                     .sorted()
             for (name in SECRETS + providerKeys) {

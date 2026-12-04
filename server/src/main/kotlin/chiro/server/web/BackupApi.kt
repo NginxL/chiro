@@ -66,6 +66,8 @@ data class BackupView(
     val kinds: List<TargetKindView> = emptyList(),
     /** `CHIRO_BACKUP_PASSWORD`, the repositories' password: set or not; none for now. */
     val password: BackupSecretView? = null,
+    /** Whether keys and passwords can be set in the web app, and what to do when they cannot. */
+    val store: StoreView? = null,
     /** Disks and shares mounted into chiro's container, where a folder target could go. */
     val places: List<BackupPlace> = emptyList(),
     /**
@@ -149,6 +151,8 @@ data class RcloneOptionView(
     val option: String,
     val required: Boolean,
     val help: String,
+    /** False for an option that is no secret, such as pCloud's host name: the page may show its value. */
+    val secret: Boolean = true,
 )
 
 /** An rclone remote the environment defines: its name, its type, its variables by name. Never a value. */
@@ -167,7 +171,10 @@ data class RcloneRemoteView(
 private fun FailureRecord.view() =
     BackupFailureView(time, kind, runCatching { BackupFailure.valueOf(kind).words }.getOrDefault(kind), detail, hint)
 
-/** A secret the backups read from the environment: its name, whether and how it is set. Never its value. */
+/**
+ * A secret the backups read, from the environment or the web app: its name, whether and how it is
+ * set. Never its value, but for an rclone option chiro knows is no secret (pCloud's host name).
+ */
 @Serializable
 data class BackupSecretView(
     val name: String,
@@ -180,6 +187,10 @@ data class BackupSecretView(
     val optional: Boolean = false,
     /** What an rclone option the page knows holds. */
     val help: String? = null,
+    /** Where it comes from, the environment or the web app, and when it changed. */
+    val secret: KeyView? = null,
+    /** The value of an rclone option chiro knows is no secret, such as pCloud's host name; never of any other. */
+    val value: String? = null,
 )
 
 private fun SecretRead.view() =
@@ -192,6 +203,7 @@ private fun SecretRead.view() =
         },
         via,
         problem,
+        secret = KeyView.of(state),
     )
 
 private fun BackupControl.view(state: TargetState): BackupTargetView {
@@ -242,7 +254,7 @@ internal fun backupView(context: OwnerContext): BackupView {
         control.remotes().map { r ->
             val type = Rclone.typeVariable(r.name)
             val problems = r.problems
-            // The options of a type the page knows, set or not; then the others the environment sets.
+            // The options of a type the page knows, set or not; then the others the environment or the app sets.
             val known =
                 Rclone.KNOWN[r.type].orEmpty().map { o ->
                     val name = Rclone.prefix(r.name) + o.option
@@ -252,24 +264,30 @@ internal fun backupView(context: OwnerContext): BackupView {
                             name in r.options -> "set"
                             else -> "unset"
                         }
+                    val secret = control.state(name)
                     BackupSecretView(
                         name,
                         state,
-                        name.takeIf { state == "set" },
+                        secret.via,
                         problems[name],
                         optional = !o.required,
                         help = o.help,
+                        secret = KeyView.of(secret),
+                        value = r.options[name]?.value?.takeIf { !o.secret },
                     )
                 }
             val others =
                 r.options.keys.filter { name -> known.none { it.name == name } }.map { name ->
-                    problems[name]?.let { BackupSecretView(name, "problem", problem = it) }
-                        ?: BackupSecretView(name, "set", name)
+                    val secret = KeyView.of(control.state(name))
+                    problems[name]?.let { BackupSecretView(name, "problem", problem = it, secret = secret) }
+                        ?: BackupSecretView(name, "set", secret.via, secret = secret)
                 }
+            val typeState = control.state(type)
             RcloneRemoteView(
                 r.name,
                 r.type,
-                listOf(BackupSecretView(type, "set", type)) + known + others,
+                listOf(BackupSecretView(type, "set", typeState.via, secret = KeyView.of(typeState), value = r.type)) +
+                    known + others,
                 taken = r.name in used,
             )
         }
@@ -303,7 +321,10 @@ internal fun backupView(context: OwnerContext): BackupView {
                     types =
                         if (kind == TargetKind.RCLONE) {
                             Rclone.KNOWN.map { (type, options) ->
-                                RcloneTypeView(type, options.map { RcloneOptionView(it.option, it.required, it.help) })
+                                RcloneTypeView(
+                                    type,
+                                    options.map { RcloneOptionView(it.option, it.required, it.help, it.secret) },
+                                )
                             }
                         } else {
                             emptyList()
@@ -311,6 +332,7 @@ internal fun backupView(context: OwnerContext): BackupView {
                 )
             },
         password = secrets[BackupConfig.PASSWORD]?.view(),
+        store = StoreView.of(context.secretResolver.status()),
         places = Mounts.places(),
         container = Mounts.inContainer(),
         vaultBytes = snapshot?.sizes?.values?.sum(),

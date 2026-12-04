@@ -2,6 +2,7 @@ package chiro.core.backup
 
 import chiro.core.approval.ApprovalRequest
 import chiro.core.approval.Notifier
+import chiro.core.config.Environment
 import chiro.core.service.VaultService
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
@@ -137,7 +138,7 @@ class BackupSettingsTest {
                         .randomUUID()
                         .toString(),
             )
-        val control = BackupControl(service, store, notifier, env = env)
+        val control = BackupControl(service, store, notifier, env = { Environment.of(env) })
         val disk = temp.resolve("disk").toString()
         val usb = temp.resolve("usb").toString()
         assertEquals("folder", control.add(folder(disk)).id)
@@ -227,7 +228,7 @@ class BackupSettingsTest {
                 service,
                 store,
                 notifier,
-                env = emptyMap(),
+                env = { Environment.of(emptyMap()) },
                 make = { config ->
                     // A target that hangs, as a remote restic cannot reach does.
                     val hangs =
@@ -352,7 +353,7 @@ class BackupSettingsTest {
             BackupControl(
                 service,
                 store,
-                env = mapOf("CHIRO_BACKUP_REPOSITORY" to "/elsewhere"),
+                env = { Environment.of(mapOf("CHIRO_BACKUP_REPOSITORY" to "/elsewhere")) },
                 warn = { warnings += it },
                 make = { config ->
                     started += config
@@ -369,7 +370,7 @@ class BackupSettingsTest {
         assertTrue(store.file.exists())
         assertEquals("settings.json", store.file.fileName.toString())
         // Read again on the next start.
-        val again = BackupControl(service, store, env = emptyMap()).start()
+        val again = BackupControl(service, store, env = { Environment.of(emptyMap()) }).start()
         assertEquals(repo, again.schedule("folder")?.config?.repository)
         again.close()
         control.change("folder", folder(repo).copy(enabled = false))

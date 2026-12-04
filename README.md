@@ -79,8 +79,9 @@ client and its token, is checked against that client's tier limit and the folder
 written to an audit log in the vault. Cloud AI clients never see more than their tier allows, and
 Redacted text is checked by two detectors (your own list of known secrets, and Presidio with
 GLiNER in a separate service) before it goes out. The models chiro calls itself, the classifier
-and a chat, are clients behind the same gate, and their keys come only from the server's
-environment. Changes from clients and devices never apply themselves. The web app has no
+and a chat, are clients behind the same gate. Their keys, like every password chiro uses, are
+write-only: set in the web app, kept encrypted under one master key that lives only in the
+server's environment, and never shown again. Changes from clients and devices never apply themselves. The web app has no
 passwords, only passkeys, and the setup link that makes the first one works once. To report a
 vulnerability, see [SECURITY.md](SECURITY.md).
 
@@ -94,6 +95,8 @@ curl -fsSLO https://raw.githubusercontent.com/verbindolai/chiro/main/docker/comp
 curl -fsSL -o .env https://raw.githubusercontent.com/verbindolai/chiro/main/docker/.env.example
 mkdir -p vault data     # chiro runs as 1000:1000; CHIRO_UID and CHIRO_GID in .env change that
 # set CHIRO_PUBLIC_URL in .env to your https address
+docker compose up -d
+docker compose exec -T chiro chiro keygen >> .env   # the master key; keep a copy offline
 docker compose up -d
 docker compose logs chiro | grep -A5 Setup:
 ```

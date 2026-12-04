@@ -33,8 +33,8 @@ class KnownSecretsCommand : CliktCommand(name = "known-secrets") {
     override fun help(context: Context) =
         "The known-secrets list: your own names and numbers, redacted first.\n\n" +
             "Your own and your family's names, address, IBANs and ID numbers, kept encrypted outside the vault " +
-            "and redacted before any other detection. The key comes from CHIRO_SECRETS_KEY or " +
-            "CHIRO_SECRETS_KEY_FILE, the list from CHIRO_SECRETS (default ${KnownSecretsStore.DEFAULT_FILE})."
+            "and redacted before any other detection. The key is chiro's master key, CHIRO_SECRETS_KEY or " +
+            "CHIRO_SECRETS_KEY_FILE (chiro keygen makes one), the list from CHIRO_SECRETS (default ${KnownSecretsStore.DEFAULT_FILE})."
 
     override fun run() = Unit
 }
@@ -65,7 +65,7 @@ class StoreOptions : OptionGroup() {
         try {
             KnownSecretsStore.fromEnvironment(file = file, keyFile = keyFile)
                 ?: throw CliktError(
-                    "No known-secrets key: set CHIRO_SECRETS_KEY (see chiro known-secrets keygen) or pass --key-file.",
+                    "No master key: set CHIRO_SECRETS_KEY (see chiro keygen) or pass --key-file.",
                     statusCode = 2,
                 )
         } catch (e: KnownSecretsUnavailable) {
@@ -90,19 +90,38 @@ internal fun masked(value: String): String =
         value.split(' ').joinToString(" ") { w -> w.take(1) + "•".repeat((w.length - 1).coerceAtLeast(0)) }
     }
 
+/** Prints a new master key as the line for `.env`, with a comment that says what it is. */
+private fun CliktCommand.printMasterKey() {
+    val identity = Age.generateIdentity()
+    // A line of its own when appended to a file that does not end with one; on a terminal, no gap.
+    if (System.console() == null) echo("")
+    echo(
+        "# chiro's master key, made ${LocalDate.now()}: it encrypts the keys and passwords set in the web app " +
+            "and the known-secrets list. Keep a copy offline. Public key ${Age.recipientOf(identity)}",
+    )
+    echo("CHIRO_SECRETS_KEY=$identity")
+}
+
+/** `chiro keygen`: chiro's master key, the one secret in its environment. */
+class Keygen : CliktCommand(name = "keygen") {
+    override fun help(context: Context) =
+        "Print a new master key for chiro's .env.\n\n" +
+            "It is the line CHIRO_SECRETS_KEY=AGE-SECRET-KEY-1…, the one secret chiro's environment needs: it " +
+            "encrypts the keys and passwords set in the web app and the known-secrets list. Append it without " +
+            "showing it: docker compose exec -T chiro chiro keygen >> .env, then docker compose up -d. Keep a " +
+            "copy offline: without it, what is set in the web app cannot be read. A key that is in use already " +
+            "stays: a new one cannot open what the old one encrypted."
+
+    override fun run() = printMasterKey()
+}
+
 class SecretsKeygen : CliktCommand(name = "keygen") {
     override fun help(context: Context) =
-        "Print a new key for the known-secrets list.\n\n" +
+        "Print a new master key (the same as chiro keygen).\n\n" +
             "It is the line CHIRO_SECRETS_KEY=AGE-SECRET-KEY-1… for chiro's .env file. Append it without showing " +
             "it: chiro known-secrets keygen >> .env. Keep a copy offline."
 
-    override fun run() {
-        val identity = Age.generateIdentity()
-        // A line of its own when appended to a file that does not end with one; on a terminal, no gap.
-        if (System.console() == null) echo("")
-        echo("# chiro known-secrets key, created ${LocalDate.now()}; public key ${Age.recipientOf(identity)}")
-        echo("CHIRO_SECRETS_KEY=$identity")
-    }
+    override fun run() = printMasterKey()
 }
 
 class SecretsList : CliktCommand(name = "list") {

@@ -3,11 +3,12 @@
 This is the list of everything chiro reads. Where each setting lives follows one rule:
 
 - **The environment** (`.env` beside `compose.yaml`, or `--env-file` with `docker run`) says how this
-  container is wired, and holds every secret you supply. A change takes effect at the next
+  container is wired, and holds one secret, chiro's master key. A change takes effect at the next
   `docker compose up -d`; a plain restart keeps the old settings.
 - **The web app** holds what you decide while using chiro, and a change takes effect at once. Rules
   for the archive are stored in the vault's system folder, so they move with the vault and are in
-  its backups. Settings that name places on this server are stored in chiro's data folder.
+  its backups. Settings that name places on this server are stored in chiro's data folder, and so
+  are the keys and passwords you set there, encrypted with the master key.
 - **chiro itself** keeps what it makes: passkeys (public keys only), sessions, the hashes of client
   tokens, the setup code and one-time keys. It never asks you for these. Where each of its files
   goes is below, in "What chiro keeps for itself".
@@ -51,32 +52,42 @@ ignores them.
 | `CHIRO_OCR_LANGUAGES` | `deu+eng` | Tesseract's languages, joined with `+`. The image has German (`deu`) and English (`eng`). For another language, build a small image on top: `FROM ghcr.io/verbindolai/chiro:release`, `USER root`, `RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr-fra && rm -rf /var/lib/apt/lists/*`, `USER 99:100`; then set `CHIRO_OCR_LANGUAGES=fra+eng`. |
 | `CHIRO_SERVER_OPTS` | `-XX:MaxRAMPercentage=50` (image) | The server's JVM options. |
 
-### Secrets
+### Keys and passwords
 
-Each of these can be set as `NAME`, or as `NAME_FILE`, a file that holds the value (Docker or
-Kubernetes secrets). If both are set, chiro uses neither and says why in its log and on the
-services view. The same happens when the file cannot be read or is empty. A secret never goes into
-the vault, the data folder, a log line, an answer of the API, or a push. The web app shows only
-whether a secret is set.
+chiro's environment needs one secret: `CHIRO_SECRETS_KEY`, the master key. Every other key and
+password below is set in the web app where it is used (AI providers, the Backups page and its
+wizard, the setup's phone step) or on the Server page, which lists them all. chiro keeps them in
+`/data/secrets.age`, encrypted with the master key. They are write-only: the web app shows where
+each comes from and when it changed, never a value. Every change is a record in the audit log
+(`tool: secret`, without the value) and a push to your phone.
+
+Each can still be set in the environment under the name below, as `NAME` or as `NAME_FILE`, a file
+that holds the value (Docker or Kubernetes secrets). A value in the environment counts first: the
+web app shows it as set in the environment, and a value set in the web app waits until the
+variable is gone. If both `NAME` and `NAME_FILE` are set, or the file cannot be read or is empty,
+chiro uses none of them, not the web app's either, and says why in its log and on the Server page.
+A key or password never goes into the vault, a log line, an answer of the API, the audit log or a
+push.
 
 | Variable | What |
 |---|---|
-| `CHIRO_SECRETS_KEY` (`_FILE`) | The age key of the known-secrets list. Make one with `chiro known-secrets keygen`, and keep a copy offline. If it cannot be used, nothing that needs the list is sent. |
-| `CHIRO_NTFY_TOKEN` (`_FILE`) | The access token for the ntfy topic. With the `ntfy` companion it must be in `.env` (`tk_` and 29 letters or digits). |
+| `CHIRO_SECRETS_KEY` (`_FILE`) | chiro's master key, an age identity. It encrypts the keys and passwords set in the web app and the known-secrets list, and only the environment sets it. Make it with `chiro keygen`: `docker compose exec -T chiro chiro keygen >> .env`, then `docker compose up -d`. Keep a copy offline, and never put it in the vault or the data folder. Without it nothing can be set in the web app; when it does not open `secrets.age` (another key, a damaged file), chiro uses none of the file's values, refuses to change it, and the Server page says what to do. Nothing that needs the known-secrets list is sent while the key cannot be used. |
+| `CHIRO_NTFY_TOKEN` (`_FILE`) | The access token for the ntfy topic, for a server with accounts. With the `ntfy` companion it stays in `.env` (`tk_` and 29 letters or digits), since the ntfy container reads it from there too. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` (`_FILE`) | The key of the built-in AI provider, Anthropic's API. The cloud classifier, which you turn on in Clients, uses it unless you give it another provider, and so does a chat at Anthropic. |
-| `CHIRO_AI_<ID>_KEY` (`_FILE`) | The key of an AI provider you added on the AI providers page: its id in capitals, with `_` for `-`. For the provider `openrouter` it is `CHIRO_AI_OPENROUTER_KEY`, for `lm-studio` `CHIRO_AI_LM_STUDIO_KEY`. A model on your own machine, such as Ollama, usually needs none. |
-| `CHIRO_BACKUP_PASSWORD` (`_FILE`) | The password of every backup repository. Set it before the first backup; without it, backups are not encrypted. Keep a copy away from the server. |
+| `CHIRO_AI_<ID>_KEY` (`_FILE`) | The key of an AI provider you added on the AI providers page: its id in capitals, with `_` for `-`. For the provider `openrouter` it is `CHIRO_AI_OPENROUTER_KEY`, for `lm-studio` `CHIRO_AI_LM_STUDIO_KEY`. A model on your own machine, such as Ollama, usually needs none. Pointing a provider at another address clears the key set for it in the web app. |
+| `CHIRO_BACKUP_PASSWORD` (`_FILE`) | The password of every backup repository. Set it before the first backup; without it, backups are not encrypted. Keep a copy offline: no backup can be restored without it. restic opens a repository only with a password it knows: to change it, give each repository the new one with `restic key passwd` first. |
 | `RESTIC_REST_USERNAME`, `RESTIC_REST_PASSWORD` | The account of the REST server backup target. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The keys of the S3 backup target. Its region is a field on the Backups page. For Backblaze B2 through its S3 API: the application key's ID and the key. |
-| `RCLONE_CONFIG_<NAME>_TYPE`, `RCLONE_CONFIG_<NAME>_<OPTION>` (no `_FILE`) | An rclone remote for a backup target, defined the way rclone reads it: its type, and each of its options. pCloud: `RCLONE_CONFIG_PCLOUD_TYPE=pcloud`, `RCLONE_CONFIG_PCLOUD_TOKEN` (the line `rclone authorize "pcloud"` prints, in `.env` in single quotes) and, for an account in the EU, `RCLONE_CONFIG_PCLOUD_HOSTNAME=eapi.pcloud.com`. |
+| `RCLONE_CONFIG_<NAME>_TYPE`, `RCLONE_CONFIG_<NAME>_<OPTION>` (no `_FILE`) | An rclone remote for a backup target, defined the way rclone reads it: its type, and each of its options. The Backups wizard sets them; in the environment, pCloud is `RCLONE_CONFIG_PCLOUD_TYPE=pcloud`, `RCLONE_CONFIG_PCLOUD_TOKEN` (the line `rclone authorize "pcloud"` prints, in `.env` in single quotes) and, for an account in the EU, `RCLONE_CONFIG_PCLOUD_HOSTNAME=eapi.pcloud.com`. |
 
 Backups can go to several targets at once: folders on this server's disks, at most
 one REST server and one S3 target, since these variables keep restic's own names and so hold one
 account of each kind, and one target for each rclone remote. The Backups page adds a target by
-its kind and shows only the variables that kind needs, set or not, or for rclone the remotes the
-environment defines. It does not add the target while one of them is missing. chiro passes each
-restic run only its own target's variables, the `_FILE` forms included, and removes every other
-secret from restic's environment.
+its kind and shows only the keys and passwords that kind needs, set or not, or for rclone the
+remotes chiro knows. It does not add the target while one of them is missing. A change to one of
+them applies at once, and is refused while a backup or a check runs. chiro passes each restic run
+only its own target's values, from the environment or the web app, and removes every other secret
+from restic's environment.
 
 An rclone remote's variables are all rclone's: its options that are no secret (pCloud's host) are
 here too, and none has a `_FILE` form, since some of rclone's options end in `_FILE` and hold a path.
@@ -128,6 +139,7 @@ own settings open the repository.
 | AI providers: name, kind, address, trust, monthly budget in tokens, prices for an estimate | AI providers | the `ai` part of `/data/settings.json` (never a key) |
 | How many days a chat's conversations are kept (7 unless you say otherwise; 0: until you remove them) | Chat | `chatRetentionDays` in the `ai` part of `/data/settings.json` |
 | Your names, IBANs, addresses | Known secrets | `/data/known-secrets.age`, encrypted with `CHIRO_SECRETS_KEY` |
+| Keys and passwords: AI providers' keys, the backups' password and accounts, rclone remotes, an ntfy token | AI providers, Backups, Setup, Server | `/data/secrets.age`, encrypted with `CHIRO_SECRETS_KEY` (write-only: never shown again) |
 | Passkeys and signed-in browsers | Passkeys | `/data/passkeys/`, `/data/sessions/` |
 | How far the first setup has come | Setup | `/data/setup.json` |
 
@@ -147,7 +159,7 @@ goes:
 | Place | What | Losing it costs |
 |---|---|---|
 | `00-09 System/01 Chiro/` | `policies.yaml`, `clients.yaml`, `mirrors.yaml`, `backup.ignore`; the journal, undo and audit logs | the archive's rules and history: restore it from a backup |
-| `/data` | `settings.json` (backups, AI providers), `known-secrets.age`, `passkeys/`, `sessions/`, `cli-keys/`, `setup.json`, `backup.json`; the folders `mirrors/`, `imports/`, `restic-cache/`, `restore-check/`; `chat/`, the conversations of the Chat page, which hold the document text their models were given; `ai-usage.json`, the tokens each AI provider's calls used, month by month | You are signed out until you run `chiro passkeys enroll` in the container. You set backups and AI providers again on their pages. You copy the known-secrets list back, or enter it again. Mirrors fill themselves again. The conversations are gone. The month's token counts start at zero, and with them each provider's budget. The archive is not touched. |
+| `/data` | `settings.json` (backups, AI providers), `secrets.age` (the keys and passwords set in the web app), `known-secrets.age`, `passkeys/`, `sessions/`, `cli-keys/`, `setup.json`, `backup.json`; the folders `mirrors/`, `imports/`, `restic-cache/`, `restore-check/`; `chat/`, the conversations of the Chat page, which hold the document text their models were given; `ai-usage.json`, the tokens each AI provider's calls used, month by month | You are signed out until you run `chiro passkeys enroll` in the container. You set backups and AI providers again on their pages, with their keys and passwords (the backups' password from your offline copy). You copy `secrets.age` and the known-secrets list back, with the same master key, or enter them again. Mirrors fill themselves again. The conversations are gone. The month's token counts start at zero, and with them each provider's budget. The archive is not touched. |
 | `.chiro/` | the search index, embeddings, extracted text, thumbnails, the PII and injection results, plans and approvals that wait, OCR results that wait for their plan, what the classifier and the chats' models were sent and what came back (30 days) | Time: chiro builds it again. Waiting plans and approvals end as if they had expired. |
 
 Deleting `.chiro/` never signs you out and never forgets a setting.

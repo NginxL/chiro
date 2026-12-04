@@ -2,7 +2,7 @@
 // variables a target needs, set or not, with a line for each in the snippet.
 
 import { featured, remotesOf, service as serviceById, serviceOf, type Service, type ServiceId } from './backup.ts'
-import type { BackupSecret, BackupTarget, BackupTargetView, BackupView, RcloneRemote } from './types.ts'
+import type { BackupKindView, BackupSecret, BackupTarget, BackupTargetView, BackupView, KeyState, RcloneRemote } from './types.ts'
 
 export type Step = 'where' | 'access' | 'folder' | 'confirm' | 'setup'
 
@@ -85,6 +85,12 @@ export type Row = {
   problem?: string | null
   /** What the snippet puts after the `=`. */
   value: string
+  /** Where it comes from, the environment or the web app; none for a variable of a remote not defined yet. */
+  secret?: KeyState | null
+  /** No secret, such as an rclone remote's type or pCloud's host name: typed in the open. */
+  plain?: boolean
+  /** The value of one that is no secret. */
+  shown?: string | null
 }
 
 const S3_HELP: Record<string, [string, string]> = {
@@ -121,6 +127,7 @@ function example(name: string, d: Draft, type: string): string {
 
 /** The variables the draft's target needs, set or not; the backup password last, as recommended. */
 export function rowsOf(d: Draft, data: BackupView): Row[] {
+  const kind = data.kinds.find((k) => k.kind === d.target.kind)
   const fromSecret = (v: BackupSecret, need: Row['need'], help: string | null | undefined, type: string): Row => ({
     name: v.name,
     state: v.state,
@@ -128,9 +135,11 @@ export function rowsOf(d: Draft, data: BackupView): Row[] {
     help: v.help ?? help,
     problem: v.problem,
     value: example(v.name, d, type),
+    secret: v.secret,
+    plain: v.name.endsWith('_TYPE') || noSecret(kind, type, v.name),
+    shown: v.value,
   })
   let rows: Row[] = []
-  const kind = data.kinds.find((k) => k.kind === d.target.kind)
   if (d.target.kind === 'rclone') {
     const remote = remoteOf(d, data)
     if (remote) {
@@ -153,6 +162,7 @@ export function rowsOf(d: Draft, data: BackupView): Row[] {
             need: o.required ? 'required' : 'optional',
             help: o.help,
             value: example(p + o.option, d, type),
+            plain: o.secret === false,
           }),
         ),
       ]
@@ -178,7 +188,36 @@ export function rowsOf(d: Draft, data: BackupView): Row[] {
   return rows
 }
 
+/** Whether rclone's [name] is an option of [type] that chiro knows is no secret, such as pCloud's host name. */
+function noSecret(kind: BackupKindView | undefined, type: string, name: string): boolean {
+  const option = kind?.types?.find((t) => t.type === type)?.options.find((o) => name.endsWith(`_${o.option}`))
+  return option?.secret === false
+}
+
 /** A row that keeps the wizard from going on: a required variable missing, or one chiro cannot use. */
 export function blocks(r: Row): boolean {
   return r.state === 'problem' || (r.need === 'required' && r.state !== 'set')
 }
+
+const LABELS: Record<string, string> = {
+  CHIRO_BACKUP_PASSWORD: 'The backups’ password',
+  AWS_ACCESS_KEY_ID: 'Access key ID',
+  AWS_SECRET_ACCESS_KEY: 'Secret access key',
+  RESTIC_REST_USERNAME: 'User',
+  RESTIC_REST_PASSWORD: 'Password',
+}
+
+/** What a variable on the access step is, in words: an option of the rclone remote [remote] by its own name (`TOKEN`: Token). */
+export function labelOf(name: string, remote?: string): string {
+  const fixed = LABELS[name]
+  if (fixed) return fixed
+  const p = remote ? prefix(remote) : ''
+  const option = p && name.startsWith(p) ? name.slice(p.length) : name
+  if (option === 'HOSTNAME') return 'Host name'
+  const words = option.toLowerCase().replace(/_/g, ' ')
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/** What replacing or clearing the backups' password breaks. */
+export const PASSWORD_WARNING =
+  'restic opens a repository only with the password it was made with: after a change, every target made with the old one fails until it is back.'

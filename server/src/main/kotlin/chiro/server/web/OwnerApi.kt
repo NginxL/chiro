@@ -71,8 +71,19 @@ class OwnerContext(
     val environment: chiro.core.config.Environment = chiro.core.config.Environment.current,
     /** The server's `chiro doctor`: one check at a time, the last one kept. */
     val doctor: DoctorRuns? = null,
+    /**
+     * The one place a secret is looked up by name: [environment] first, then the keys and passwords
+     * set in the web app. Without a data folder, the environment alone.
+     */
+    val secretResolver: chiro.core.config.SecretResolver =
+        chiro.core.config.SecretResolver(
+            environment,
+            data?.let {
+                chiro.core.config.SecretStore(it.resolve(chiro.core.config.DataDir.STORED_SECRETS))
+            },
+        ),
     /** The AI providers chiro calls itself, and where the ones the owner added are kept. */
-    val providers: chiro.core.ai.Providers = chiro.core.ai.Providers(env = { environment }),
+    val providers: chiro.core.ai.Providers = chiro.core.ai.Providers(env = { secretResolver.environment() }),
     val aiSettings: chiro.core.ai.AiSettingsStore? = null,
     /** The Chat page's conversations and turns; null for a chiro without one. */
     val chat: ChatTurns? = null,
@@ -251,6 +262,7 @@ fun Route.ownerApi(context: OwnerContext) {
         backupRoutes(context)
         mirrorRoutes(context)
         serverRoutes(context)
+        keysRoutes(context)
         aiRoutes(context)
         chatRoutes(context)
         doctorRoutes(context)
