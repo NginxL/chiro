@@ -9,3 +9,6 @@ export const HTTPS_GUIDE = `${DOCS}/install.md#4-an-https-address`
 
 /** The reference of every variable chiro reads. */
 export const CONFIGURATION = `${DOCS}/configuration.md`
+
+/** The operations guide's section on mail accounts. */
+export const MAIL_GUIDE = `${DOCS}/operations.md#mail`

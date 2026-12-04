@@ -500,6 +500,75 @@ export type AiView = { providers: ProviderView[]; editable: boolean; store?: Sto
 
 export type ProviderCheck = { ok: boolean; message: string; models: string[] }
 
+/** One folder of a mail account, and what chiro does with the mail in it. */
+export type MailFolderRule = {
+  folder: string
+  /** What chiro takes: the attachments, or also the mail itself, with its text beside it or as a PDF. */
+  take: 'attachments' | 'markdown' | 'pdf'
+  /** What happens to a mail chiro is done with. It never deletes one. */
+  after: 'leave' | 'read' | 'move'
+  moveTo?: string | null
+  /** Whether the mail already there when chiro first reads the folder is taken too. */
+  existing: boolean
+}
+
+/** A mail, or a part of one, that chiro did not take. What it says of itself is the sender's word. */
+export type MailLeft = {
+  time: string
+  folder: string
+  from?: string | null
+  subject?: string | null
+  /** The part's name, when the rest of the mail was taken. */
+  name?: string | null
+  reason: string
+}
+
+/** A mail account as the Mail page shows it. Its password is never part of this: only where it comes from. */
+export type MailAccountView = {
+  id: string
+  name: string
+  host: string
+  /** The port as set; null for the usual one. */
+  port?: number | null
+  portInUse: number
+  security: 'tls' | 'starttls'
+  user: string
+  enabled: boolean
+  folders: MailFolderRule[]
+  dailyLimit: number
+  /** Addresses and `@domains` whose mail chiro takes; none: everyone's. */
+  senders: string[]
+  /** The name the provider signs its checks of senders with. */
+  authserv?: string | null
+  password: KeyState
+  running: boolean
+  lastLook?: string | null
+  lastSuccess?: string | null
+  lastTaken?: string | null
+  failure?: string | null
+  /** Documents taken today, and how many the bulk brake allows today. */
+  taken: number
+  allowed: number
+  /** The bulk brake stopped the last look. */
+  held: boolean
+  waiting: number
+  /** Today's mails from senders that are not on its list. */
+  unlisted: number
+  notes: string[]
+  left: MailLeft[]
+}
+
+export type MailPageView = {
+  accounts: MailAccountView[]
+  everyMinutes: number
+  editable: boolean
+  store?: StoreView | null
+  /** The largest mail chiro takes, in MiB. */
+  maxMegabytes: number
+}
+
+export type MailTestView = { ok: boolean; message: string; folders: string[]; authserv?: string | null }
+
 /** A chat of `clients.yaml` as the Chat page offers it. */
 export type ChatClientView = {
   id: string

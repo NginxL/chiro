@@ -3772,6 +3772,69 @@ table.compact th {
   margin: 0.55rem 0 0.2rem;
 }
 
+/* --- Mail ---------------------------------------------------------------------------------- */
+
+/* A mail account's folders and senders: groups inside its card, without a frame of their own. */
+.mail-folders {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 0.75rem 0 0;
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.mail-folders > legend {
+  padding: 0 0.5rem 0 0;
+  font-weight: 600;
+}
+
+.mail-folders > button {
+  justify-self: start;
+}
+
+/* A help line under a group spans it; in a settings row it would sit in the second column. */
+.mail-folders > .setting-help {
+  grid-column: 1 / -1;
+}
+
+.mail-folders textarea {
+  font-family: var(--mono);
+  resize: vertical;
+}
+
+/* One folder and its rule; the second and later ones are set apart by a line. */
+.mail-folder + .mail-folder {
+  border-top: 1px dashed var(--line);
+  padding-top: 0.75rem;
+}
+
+.mail-folder-end {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.mail-rhythm {
+  margin-top: 1.25rem;
+}
+
+.mail-rhythm label {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text);
+}
+
+.mail-rhythm input {
+  width: 5rem;
+  flex: none;
+}
+
 .provider-budget.spent > span {
   background: var(--warn);
 }

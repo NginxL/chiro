@@ -10,6 +10,7 @@ import Document from './pages/Document.tsx'
 import Enroll from './pages/Enroll.tsx'
 import Import from './pages/Import.tsx'
 import Inbox from './pages/Inbox.tsx'
+import Mail from './pages/Mail.tsx'
 import Mirrors from './pages/Mirrors.tsx'
 import Ocr from './pages/Ocr.tsx'
 import Overview from './pages/Overview.tsx'
@@ -79,6 +80,8 @@ const PAGES: Page[] = [
   { path: '/secrets', label: 'Known secrets', icon: 'secrets', group: 'Gate', render: () => <Secrets /> },
   { path: '/ocr', label: 'OCR', icon: 'ocr', group: 'Tools', render: () => <Ocr /> },
   { path: '/import', label: 'Import', icon: 'import', group: 'Tools', render: () => <Import /> },
+  // Mail accounts chiro reads: what a mail brings waits in the inbox.
+  { path: '/mail', label: 'Mail', icon: 'mail', group: 'Tools', render: () => <Mail /> },
   { path: '/backups', label: 'Backups', icon: 'backup', group: 'Tools', render: () => <Backups /> },
   // The vault checked against its format.
   { path: '/doctor', label: 'Doctor', icon: 'doctor', group: 'Tools', render: () => <Doctor /> },

@@ -1,6 +1,7 @@
 package chiro.core.mail
 
 import chiro.core.config.DataDir
+import chiro.core.config.SecretNames
 import chiro.core.config.SettingsFile
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -193,7 +194,7 @@ data class MailAccount(
             Regex("""(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.?)+|\[?[0-9A-Fa-f:.]+]?""")
 
         /** `CHIRO_MAIL_<ID>_PASSWORD`: the id in capitals, `-` as `_`. */
-        fun passwordVariable(id: String): String = "CHIRO_MAIL_${id.uppercase().replace('-', '_')}_PASSWORD"
+        fun passwordVariable(id: String): String = SecretNames.mailPassword(id)
     }
 }
 

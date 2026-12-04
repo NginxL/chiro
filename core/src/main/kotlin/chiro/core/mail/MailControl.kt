@@ -2,6 +2,7 @@ package chiro.core.mail
 
 import chiro.core.approval.Notifier
 import chiro.core.classify.CloudClassifier
+import chiro.core.config.DataDir
 import chiro.core.journal.AuditRecord
 import chiro.core.service.VaultService
 import chiro.core.util.Ulid
@@ -206,7 +207,10 @@ class MailControl(
         states.update(id) { it.on(today()).copy(lastLook = now()) }
         val secret = password(account)
         if (secret.isNullOrEmpty()) {
-            return failed(account, MailFailure("${account.name} has no password yet.", login = true))
+            // No look that failed: nothing was tried. The page says what is missing, and no push
+            // follows an account that was added a moment ago and waits for its password.
+            states.update(id) { it.copy(failure = "${account.name} has no password yet.") }
+            return
         }
         val before = states.get(id).taken
         try {
@@ -655,5 +659,13 @@ class MailControl(
 
         /** How many of the newest mails a test of an account reads the provider's name from. */
         private const val SAMPLE = 10
+
+        /**
+         * Where a mail's files wait while they are read: a folder of its own in chiro's data
+         * folder, else in the system's temporary folder. Never in the vault, and emptied at every
+         * start.
+         */
+        fun staging(data: Path? = DataDir.locate()): Path =
+            data?.resolve(DataDir.MAIL_STAGING) ?: Path.of(System.getProperty("java.io.tmpdir")).resolve("chiro-mail")
     }
 }

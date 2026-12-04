@@ -65,6 +65,9 @@ class OwnerContext(
     val thumbnails: Thumbnails = Thumbnails.of(vault.vault),
     /** Scheduled restic backups, as the environment or the Backups page sets them. */
     val backups: chiro.core.backup.BackupControl? = null,
+    /** The mail accounts chiro reads, and where their settings are kept; null for a chiro without them. */
+    val mail: chiro.core.mail.MailControl? = null,
+    val mailSettings: chiro.core.mail.MailSettingsStore? = null,
     /** The vault's mirrors; null without a place for them. */
     val mirrors: chiro.core.mirror.Mirrors? = null,
     /** chiro's environment as it reads it; tests pass their own. */
@@ -264,6 +267,7 @@ fun Route.ownerApi(context: OwnerContext) {
         serverRoutes(context)
         keysRoutes(context)
         aiRoutes(context)
+        mailRoutes(context)
         chatRoutes(context)
         doctorRoutes(context)
         // A path the API does not have is a 404 in JSON, never the web app's page.

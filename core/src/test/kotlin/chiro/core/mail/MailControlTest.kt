@@ -674,9 +674,12 @@ class MailControlTest {
     }
 
     @Test
-    fun `an account without a password does not connect`() {
-        control(password = { null }).run(account())
+    fun `an account without a password does not connect, and that is no failure to push`() {
+        val control = control(password = { null })
+        repeat(4) { control.run(account()) }
         assertEquals("Post has no password yet.", states.get(ACCOUNT).failure)
+        assertEquals(0, states.get(ACCOUNT).failures)
+        assertTrue(pushes.isEmpty(), pushes.toString())
     }
 
     @Test

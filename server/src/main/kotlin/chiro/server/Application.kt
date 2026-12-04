@@ -15,6 +15,7 @@ import chiro.core.chat.Conversations
 import chiro.core.classify.ClassifierSource
 import chiro.core.config.DataDir
 import chiro.core.config.Environment
+import chiro.core.config.SecretNames
 import chiro.core.config.SecretResolver
 import chiro.core.config.SecretStore
 import chiro.core.config.StoreStatus
@@ -26,6 +27,11 @@ import chiro.core.init.VaultInitializer
 import chiro.core.intake.Capture
 import chiro.core.knownsecrets.KnownSecretsSource
 import chiro.core.knownsecrets.KnownSecretsUnavailable
+import chiro.core.mail.ImapSession
+import chiro.core.mail.MailAccount
+import chiro.core.mail.MailControl
+import chiro.core.mail.MailSettingsStore
+import chiro.core.mail.MailStateStore
 import chiro.core.mirror.MirrorRegistry
 import chiro.core.mirror.Mirrors
 import chiro.core.ocr.OcrTools
@@ -202,6 +208,8 @@ fun Application.chiroModule(
     environment: Environment = Environment.current,
     /** Why this chiro serves no vault, when its folder holds files but none: the log. */
     onNotAVault: (String) -> Unit = { LoggerFactory.getLogger("chiro.setup").error(it) },
+    /** How chiro reaches a mail account; tests give a server of their own. */
+    mailConnect: (MailAccount, String) -> ImapSession = { account, secret -> ImapSession.connect(account, secret) },
 ) {
     // A folder that holds files but no vault: this chiro serves no vault, starts no watcher and
     // writes nothing there, and says so in the log and on the web app's first page.
@@ -388,6 +396,33 @@ fun Application.chiroModule(
 
     // OCR runs on a thread of its own, one inbox document at a time.
     val ocr = AtomicReference<OcrWorker?>()
+
+    // The mail accounts of the Mail page, read every few minutes: what a mail brings goes into the
+    // inbox like an upload, and what reads the inbox is woken. A password comes from the one
+    // lookup for secrets, at each look, and is kept nowhere else.
+    val mailSettings = vault?.let { v -> MailSettingsStore(backupSettings ?: MailSettingsStore.locate(v.vault, data)) }
+    val mail =
+        vault?.let { v ->
+            val log = LoggerFactory.getLogger("chiro.mail")
+            MailControl(
+                v,
+                mailSettings!!,
+                MailStateStore(MailStateStore.locate(v.vault, data)),
+                MailControl.staging(data),
+                password = { secretResolver.value(SecretNames.mailPassword(it.id)) },
+                notifier = notifier,
+                log = { log.info(it) },
+                warn = { log.warn(it) },
+                classifier = { cloud.get()?.current() },
+                connect = mailConnect,
+                onTaken = {
+                    mirrors?.wake()
+                    ocr.get()?.wake()
+                    pii?.wake()
+                    injection?.wake()
+                },
+            )
+        }
     // The owner's OCR runs and imports from the web app, one at a time.
     monitor.subscribe(ApplicationStopped) { jobs.close() }
     // The doctor: one check at a time, and once a day after the full scan, when nothing
@@ -480,6 +515,10 @@ fun Application.chiroModule(
                 vault.semanticSearch?.let { "; vectors $it" } ?: " only (no CHIRO_OLLAMA_URL, no ollama companion)",
             )
             backups?.start()
+            mail?.start()
+            mailSettings?.get()?.accounts?.count { it.enabled }?.takeIf { it > 0 }?.let {
+                log.info("Mail: {} account(s), read every {} minute(s)", it, mailSettings.get().everyMinutes)
+            }
             mirrors?.start()?.also { m ->
                 val active = vault.snapshot?.let { s -> MirrorRegistry.of(s).mirrors.count { it.syncs } } ?: 0
                 if (active == 0) {
@@ -508,6 +547,7 @@ fun Application.chiroModule(
             injection?.close()
             classifiers.close()
             backups?.close()
+            mail?.close()
             mirrors?.close()
         }
     }
@@ -602,6 +642,8 @@ fun Application.chiroModule(
                     setup = setup,
                     notifier = notifier,
                     backups = backups,
+                    mail = mail,
+                    mailSettings = mailSettings,
                     mirrors = mirrors,
                     environment = environment,
                     doctor = doctor,

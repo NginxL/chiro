@@ -122,6 +122,11 @@ internal fun keysView(context: OwnerContext): KeysView {
         (
             env.secrets.filter { it != SecretNames.MASTER_KEY } +
                 context.providers.all().map { it.keyVariables.first() } +
+                context.mailSettings
+                    ?.get()
+                    ?.accounts
+                    .orEmpty()
+                    .map { it.passwordVariable } +
                 remoteVariables(context) +
                 resolver.stored().keys
         ).filter { SecretNames.storable(it) }.distinct()
