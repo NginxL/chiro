@@ -69,6 +69,16 @@ Your own notes. chiro never edits this section.
 - chiro owns the keys it defines and the `## Extracted text` section (OCR text of images, and
   the text of a mail kept as it came). You own `## Notes`, every other section and every other
   key; chiro keeps unknown keys and their order.
+- What chiro writes there of a scan, a file's name or a mail is a stranger's words, and a note
+  program acts on what a note holds. So the text under `## Extracted text` is written so that no
+  part of it is Markdown: a backslash stands before what would start a link, a picture, a tag, a
+  heading, code, a formula or a comment (`\[`, `\<`, `\#`), and the program shows the characters
+  without fetching or running anything. And the values chiro makes for the head beside a file
+  when it comes in (a title made of the file's name, a sender read from a letterhead, the
+  `suggested_*` keys, `imported_from`) hold no `<%`: chiro writes a blank between the two
+  characters, so that a template plugin finds no command there. What you set yourself, or
+  approve in a plan, is written as you gave it, and a Markdown document's own head and text are
+  its author's. Text an older chiro wrote stays as it was written.
 - A Markdown document carries the same frontmatter itself, instead of a notes file beside it.
 - In the inbox, `suggested_*` keys hold chiro's suggestion of where the document belongs.
   `suggested_by` names the cloud classifier when it chose the folder. What the classifier
@@ -81,9 +91,8 @@ Your own notes. chiro never edits this section.
   proposed.
 - A document from a mail account also has `mail_from`, the one address the mail said it was from,
   and `mail_subject`, its subject. Both are what the mail claimed, not what chiro verified, and
-  they are for your review: no AI client is shown them. A subject, and a title made of a subject
-  or of an attachment's name, never holds `<%`: chiro writes a blank between the two characters,
-  so that a note program's template plugin finds no command in a notes file's head.
+  they are for your review: no AI client is shown them. Like the other values chiro makes when
+  a file comes in, neither holds `<%`.
 - A mail account's folder can be set to keep the mail itself beside its attachments. The mail is
   then a document of its own, titled by its subject and dated by the day it was sent, in one of
   two forms. As it came: the file is the mail (`.eml`), and `## Extracted text` holds who it was

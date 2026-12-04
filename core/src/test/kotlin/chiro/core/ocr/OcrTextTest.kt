@@ -31,6 +31,23 @@ class OcrTextTest {
     }
 
     @Test
+    fun `OCR text goes into the section as the characters it is`() {
+        val read =
+            "Apotheke am Markt  \r\n# 3 Ibuprofen\n\n\n\n![](https://example.org/pixel.png)\n" +
+                "```dataviewjs\n<%* tp.user.run() %>\n## Later\nSumme 12,40\n"
+        val written =
+            "Apotheke am Markt\n\\# 3 Ibuprofen\n\n!\\[](https://example.org/pixel.png)\n" +
+                "\\`\\`\\`dataviewjs\n\\<\\%* tp.user.run() %>\n\\#\\# Later\nSumme 12,40"
+        assertEquals(written, OcrText.inert(read))
+        // Cleaned text, as a result that waited holds it, is written the same: one backslash before a leading #.
+        assertEquals(written, OcrText.inert(OcrText.clean(read)))
+        // A heading in the text does not end the section, and what is set is what is read.
+        val withText = OcrText.set(notes, OcrText.inert(read))
+        assertEquals(written, OcrText.of(withText))
+        assertEquals(withText, OcrText.set(withText, OcrText.of(withText)!!))
+    }
+
+    @Test
     fun `sets, reads and removes the section, leaving yours alone`() {
         assertNull(OcrText.of(notes))
         val withText = OcrText.set(notes, "Summe 12,40")

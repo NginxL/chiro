@@ -1,6 +1,7 @@
 package chiro.core.mail
 
 import chiro.core.intake.Capture
+import chiro.core.text.NoteText
 import chiro.core.vault.FileNames
 import jakarta.mail.internet.MimeUtility
 
@@ -171,12 +172,8 @@ object MailFiles {
         return out.toString()
     }
 
-    /**
-     * [text] for the head of a notes file (a title, a subject, a file's name) without the opening
-     * of a template command: a note program's plugin that fills in new notes runs `<%` wherever it
-     * stands in the file, and no backslash stops it. A blank between the two characters does.
-     */
-    fun inert(text: String): String = text.replace("<%", "< %")
+    /** [text] for the head of a notes file, without the opening of a template command ([NoteText.inert]). */
+    fun inert(text: String): String = NoteText.inert(text)
 
     /**
      * Whether a file's first bytes are what its extension says. A program named `invoice.pdf` is not
