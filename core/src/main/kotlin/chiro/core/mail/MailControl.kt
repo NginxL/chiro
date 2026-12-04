@@ -143,15 +143,22 @@ class MailControl(
         val thread =
             Thread(
                 {
-                    // An error too: a mail that ran the memory or the stack out failed its try, no more.
-                    outcome.set(runCatching { block { synchronized(reading) { reading.left } } })
-                    val clear =
-                        synchronized(reading) {
-                            reading.ended = true
-                            reading.left
+                    try {
+                        // An error too: a mail that ran the memory or the stack out failed its try, no more.
+                        outcome.set(runCatching { block { synchronized(reading) { reading.left } } })
+                    } finally {
+                        // Whatever happened, the end is said: a reading never counted as ended would stop all mail.
+                        val clear =
+                            synchronized(reading) {
+                                reading.ended = true
+                                reading.left
+                            }
+                        try {
+                            if (clear) intake.done(workspace)
+                        } finally {
+                            reading.done.countDown()
                         }
-                    if (clear) intake.done(workspace)
-                    reading.done.countDown()
+                    }
                 },
                 "chiro-mail-import",
             ).apply { isDaemon = true }
@@ -175,9 +182,10 @@ class MailControl(
                     reading.left
                 }
             // Done after all, a moment late: then it is done.
-            if (goesOn || outcome.get().isFailure) throw TookTooLong(readingTime)
+            if (goesOn || outcome.get()?.isSuccess != true) throw TookTooLong(readingTime)
         }
-        return outcome.get().getOrThrow()
+        return (outcome.get() ?: Result.failure(IllegalStateException("a mail's reading ended without a result")))
+            .getOrThrow()
     }
 
     /** A mail's reading did not come to an end in [time]. */
