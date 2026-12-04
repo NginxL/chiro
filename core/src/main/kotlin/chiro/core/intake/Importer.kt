@@ -63,6 +63,8 @@ data class ImportItem(
     val file: Path? = null,
     /** Its id, given while planning when the cloud classifier's audit record names it. */
     val id: String? = null,
+    /** The text its notes file starts with, for a file chiro cannot read in place: what its intake read from it. */
+    val text: String? = null,
 ) {
     val toInbox get() = Location.of(folder).zone == Location.Zone.INBOX
 }
@@ -261,6 +263,14 @@ class Importer(
         val flags: List<String> = emptyList(),
         /** What the caller found, for the plan's reviewer: "the mail's subject reads like instructions to a model". */
         val why: String? = null,
+        /**
+         * The file's text, when chiro cannot read it from the file itself (a mail's `.eml`): what
+         * the suggestion reads, and the `## Extracted text` the notes file starts with.
+         */
+        val text: String? = null,
+        /** The document's title and date, where the caller knows them better than the file's name: a mail's subject and day. */
+        val title: String? = null,
+        val date: LocalDate? = null,
     )
 
     fun preview(): ImportPreview {
@@ -305,7 +315,8 @@ class Importer(
             val suggestion = suggestions.getValue(candidate.relative)
             val fromName = FromName.parse(name.substringBeforeLast('.'))
             val ownDate = own?.data?.get("date")?.let { runCatching { LocalDate.parse(it.toString()) }.getOrNull() }
-            val date = ownDate ?: fromName.date ?: suggestion.date
+            val known = given[relative]
+            val date = ownDate ?: known?.date ?: fromName.date ?: suggestion.date
             val correspondent = own?.data?.get("correspondent")?.toString() ?: suggestion.correspondent
             val title =
                 own
@@ -314,6 +325,7 @@ class Importer(
                     ?.toString()
                     ?.ifBlank { null }
                     ?: own?.let { firstHeading(it.body) }
+                    ?: known?.title?.ifBlank { null }
                     ?: fromName.titleWithout(correspondent).ifBlank { null }
                     ?: suggestion.title
                     ?: suggestion.type
@@ -342,7 +354,6 @@ class Importer(
             candidate.flagged?.let {
                 warnings += "$relative: ${it.describe()}; flags ${it.flags.joinToString()}"
             }
-            val known = given[relative]
             known?.flags?.takeIf { it.isNotEmpty() }?.let {
                 warnings += "$relative: ${known.why ?: "its intake's check"}; flags ${it.joinToString()}"
             }
@@ -385,6 +396,8 @@ class Importer(
                     candidate.ocrOff,
                     file,
                     ids[relative],
+                    // A Markdown document is its own text.
+                    known?.text?.takeIf { own == null && it.isNotBlank() },
                 )
         }
         return ImportPreview(items, scan.skipped)
@@ -718,7 +731,9 @@ class Importer(
             val job = if (own == null && layer.isBlank()) OcrCheck.job(file) else null
             val off = if (job != null) OcrCheck.offBy(target, snapshot.folderNotes) else null
             val ocrResult = if (off == null) job?.let { ocr?.invoke(file, it.need) } else null
-            val text = ocrResult?.text?.takeIf { it.isNotBlank() } ?: layer
+            val text =
+                ocrResult?.text?.takeIf { it.isNotBlank() }
+                    ?: layer.ifBlank { given[relative]?.text?.takeIf { own == null }.orEmpty() }
             val hint = if (certain == null) hint(folder, vaultFolders) else null
             val group =
                 folder
@@ -799,6 +814,7 @@ class Importer(
                             it.name,
                             it.set,
                             id,
+                            it.text,
                         )
                     if (id != null && it.ocr != null) ops += it.ocr.op(id)
                 }

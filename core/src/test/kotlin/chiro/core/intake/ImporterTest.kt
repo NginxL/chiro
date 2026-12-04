@@ -3,6 +3,8 @@ package chiro.core.intake
 import chiro.core.init.StarterScheme
 import chiro.core.init.VaultInitializer
 import chiro.core.ocr.OcrCheck
+import chiro.core.plan.ImportFile
+import chiro.core.plan.PlanRejected
 import chiro.core.service.VaultService
 import chiro.core.text.TestPdfs
 import chiro.core.vault.Document
@@ -23,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -313,6 +316,101 @@ class ImporterTest {
                     it.fileName.contains("Mai")
             }
         assertEquals(listOf("injection_suspect", "hidden_text"), imported.meta.flags)
+    }
+
+    /** A mail as it came is a file chiro does not read: its intake read it, and hands over the text, the subject and the day. */
+    @Test
+    fun `a file chiro cannot read comes in with the text, the title and the day its intake hands over`() {
+        put(
+            "Mail.eml",
+            text = "From: rechnung@stadtwerke-musterstadt.example\r\nSubject: Ihr Abschlag\r\n\r\nGuten Tag\r\n",
+        )
+        put("Notiz.md", text = "# Eigene Notiz\n\nDer Text der Notiz.\n")
+        val service = VaultService(vault).also { it.sync() }
+        val text =
+            "- **From:** rechnung@stadtwerke-musterstadt.example\n\n" +
+                "Ihr Abschlag ändert sich zum 1. Januar.\n# Kein Abschnitt"
+        val importer =
+            Importer(
+                service,
+                old,
+                by = "chiro",
+                origin = "mail:post",
+                given =
+                    mapOf(
+                        "Mail.eml" to
+                            Importer.Given(
+                                text = text,
+                                title = "Ihr Abschlag ab Januar",
+                                date = LocalDate.of(2026, 11, 30),
+                            ),
+                        // A Markdown document is its own text and has its own title.
+                        "Notiz.md" to Importer.Given(text = "Nicht für eine Notiz.", title = "Ein anderer Titel"),
+                    ),
+            )
+        val items = importer.preview().items.associateBy { it.relative }
+        val mail = items.getValue("Mail.eml")
+        assertEquals(text, mail.text)
+        assertEquals("\"Ihr Abschlag ab Januar\"", mail.set["title"].toString())
+        assertEquals("\"2026-11-30\"", mail.set["date"].toString())
+        assertEquals("\"document\"", mail.set["date_source"].toString())
+        assertNull(items.getValue("Notiz.md").text)
+        assertEquals("\"Eigene Notiz\"", items.getValue("Notiz.md").set["title"].toString())
+
+        importer.propose().forEach { service.apply(it.id) }
+        val imported = service.snapshot!!.documents.single { it.meta.raw["imported_from"] == "Mail.eml" }
+        val notes = vault.resolve(imported.notesPath!!).readText()
+        assertTrue("![[${imported.fileName}]]\n\n## Notes\n\n## Extracted text\n- **From:** rechnung@" in notes, notes)
+        // The text cannot start a section of its own.
+        assertTrue(notes.endsWith("Ihr Abschlag ändert sich zum 1. Januar.\n\\# Kein Abschnitt\n"), notes)
+        val note = service.snapshot!!.documents.single { it.meta.raw["imported_from"] == "Notiz.md" }
+        assertTrue("Nicht für eine Notiz." !in vault.resolve(note.path).readText())
+    }
+
+    @Test
+    fun `a plan refuses text beside a Markdown document, and more text than a notes file takes`() {
+        put("Mail.eml", text = "Subject: Ihr Abschlag\r\n\r\nGuten Tag\r\n")
+        put("Notiz.md", text = "# Eigene Notiz\n")
+        val service = VaultService(vault).also { it.sync() }
+        val inbox =
+            service.snapshot!!
+                .documents
+                .first { it.location.zone == Location.Zone.INBOX }
+                .path
+                .substringBeforeLast('/')
+
+        fun refused(op: ImportFile) =
+            assertFailsWith<PlanRejected> { service.propose(listOf(op), "user") }.message.orEmpty()
+        assertContains(
+            refused(ImportFile(old.resolve("Notiz.md").toString(), inbox, "Notiz.md", text = "Text")),
+            "a Markdown document is its own text",
+        )
+        assertContains(
+            refused(
+                ImportFile(
+                    old.resolve("Mail.eml").toString(),
+                    inbox,
+                    "Mail.eml",
+                    text =
+                        "x".repeat(
+                            ImportFile.MAX_TEXT + 1,
+                        ),
+                ),
+            ),
+            "at most ${ImportFile.MAX_TEXT} characters",
+        )
+        val plan =
+            service.propose(
+                listOf(ImportFile(old.resolve("Mail.eml").toString(), inbox, "Mail.eml", text = "Guten Tag")),
+                "user",
+            )
+        service.apply(plan.id)
+        val imported = service.snapshot!!.documents.single { it.path == "$inbox/Mail.eml" }
+        assertEquals(
+            "Guten Tag",
+            chiro.core.ocr.OcrText
+                .of(vault.resolve(imported.notesPath!!).readText()),
+        )
     }
 
     /** A mail's sender and subject come in with its file; nothing an intake hands over takes the place of what chiro decides. */

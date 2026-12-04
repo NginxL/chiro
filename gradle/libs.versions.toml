@@ -25,6 +25,8 @@ webauthn4j = "0.32.0.RELEASE"
 angus-mail = "2.0.5"
 # An IMAP server inside the tests' own process.
 greenmail = "2.1.16"
+# A mail's HTML is parsed into the text a reader sees; never rendered.
+jsoup = "1.24.1"
 
 [libraries]
 ktor-server-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
@@ -54,6 +56,7 @@ json-schema-validator = { module = "io.github.optimumcode:json-schema-validator"
 webauthn4j-core = { module = "com.webauthn4j:webauthn4j-core", version.ref = "webauthn4j" }
 angus-mail = { module = "org.eclipse.angus:angus-mail", version.ref = "angus-mail" }
 greenmail = { module = "com.icegreen:greenmail", version.ref = "greenmail" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 kotlinx-coroutines-reactor = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-reactor", version.ref = "kotlinx-coroutines" }
 
 [plugins]

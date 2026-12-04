@@ -128,23 +128,41 @@ object MailFiles {
             Character.UNASSIGNED,
         ).map { it.toInt() }.toSet()
 
+    private val MARKS =
+        setOf(
+            Character.NON_SPACING_MARK,
+            Character.COMBINING_SPACING_MARK,
+            Character.ENCLOSING_MARK,
+        ).map { it.toInt() }.toSet()
+
+    /** The most marks one letter carries: no writing stacks more, and putting a longer run in order costs its square. */
+    private const val MAX_MARKS = 16
+
     /**
      * [text] without what no reader sees: control characters, the format characters that turn text
      * around or hide in it (direction overrides, zero-width marks), the tag characters that spell
      * words only a program reads, private-use and unassigned characters and halves of a pair. Read
      * by code point: the tag characters lie outside the first plane, where a `Char` is half of one.
-     * [lineBreaks] keeps `\n`, for a text of several lines.
+     * Of the marks stacked on one letter the first [MAX_MARKS] stay. [lineBreaks] keeps `\n`, for a
+     * text of several lines.
      */
     fun seen(
         text: String,
         lineBreaks: Boolean = false,
     ): String {
         val out = StringBuilder(text.length)
+        var marks = 0
         var i = 0
         while (i < text.length) {
             val point = text.codePointAt(i)
             i += Character.charCount(point)
-            val kept = if (point == '\n'.code) lineBreaks else Character.getType(point) !in UNSEEN
+            val type = Character.getType(point)
+            if (type in MARKS) {
+                if (++marks > MAX_MARKS) continue
+            } else {
+                marks = 0
+            }
+            val kept = if (point == '\n'.code) lineBreaks else type !in UNSEEN
             if (kept) out.appendCodePoint(point)
         }
         return out.toString()

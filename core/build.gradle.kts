@@ -24,6 +24,8 @@ dependencies {
     implementation(libs.json.schema.validator)
     // Mail intake: IMAP and MIME.
     implementation(libs.angus.mail)
+    // A mail's HTML as text: parsed, never rendered.
+    implementation(libs.jsoup)
     testImplementation(kotlin("test"))
     // An IMAP server in the test's own process, for the mail intake.
     testImplementation(libs.greenmail)

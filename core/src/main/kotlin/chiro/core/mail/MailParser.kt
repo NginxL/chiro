@@ -5,6 +5,7 @@ import jakarta.mail.Message
 import jakarta.mail.Multipart
 import jakarta.mail.Part
 import jakarta.mail.Session
+import jakarta.mail.internet.ContentType
 import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeBodyPart
 import jakarta.mail.internet.MimeMessage
@@ -13,6 +14,9 @@ import jakarta.mail.internet.MimeUtility
 import jakarta.mail.util.SharedFileInputStream
 import java.io.BufferedInputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -36,6 +40,22 @@ data class MailLeft(
     val reason: String,
 )
 
+/**
+ * A mail's own text as its parts give it, not yet read as text: what a mail program shows its
+ * reader, and the alternatives it holds and does not show (the plain text beside an HTML part).
+ */
+data class MailBody(
+    val shown: List<Text>,
+    val unseen: List<Text>,
+    /** Whether a part was cut, or left out, at the limit of what chiro reads of a mail's text. */
+    val cut: Boolean = false,
+) {
+    data class Text(
+        val html: Boolean,
+        val text: String,
+    )
+}
+
 /** A mail as chiro reads it: who it says it is from, and the files it brings. */
 data class ParsedMail(
     /** The `Message-ID` header, trimmed; null when the mail has none. */
@@ -49,6 +69,11 @@ data class ParsedMail(
     val left: List<MailLeft>,
     /** Small inline pictures left out as decoration. */
     val decoration: Int = 0,
+    /** The addresses in `To` and in `Cc`, lower case. */
+    val to: List<String> = emptyList(),
+    val cc: List<String> = emptyList(),
+    /** The mail's own text, when it was asked for. */
+    val body: MailBody? = null,
 )
 
 /** A mail chiro does not take apart at all: it is past a limit, or not a mail. */
@@ -77,10 +102,14 @@ class MailParser(
 ) {
     private val session: Session = Session.getInstance(Properties())
 
-    /** [raw] taken apart, its files written into [into] (an empty folder of this mail's own). */
+    /**
+     * [raw] taken apart, its files written into [into] (an empty folder of this mail's own).
+     * [withBody] also reads the mail's own text, for a mail that becomes a document itself.
+     */
     fun parse(
         raw: Path,
         into: Path,
+        withBody: Boolean = false,
     ): ParsedMail {
         val size = Files.size(raw)
         if (size > limits.maxBytes) throw tooLarge()
@@ -90,7 +119,8 @@ class MailParser(
         try {
             SharedFileInputStream(raw.toFile()).use { stream ->
                 val message = MimeMessage(session, stream)
-                walk.part(message, depth = 0, messages = 0)
+                val texts = if (withBody) Texts() else null
+                walk.part(message, depth = 0, messages = 0, body = texts)
                 return ParsedMail(
                     messageId = header(message, "Message-ID")?.trim()?.ifEmpty { null },
                     from = from(message),
@@ -99,6 +129,9 @@ class MailParser(
                     files = walk.files,
                     left = walk.left,
                     decoration = walk.decoration,
+                    to = addresses(runCatching { message.getHeader("To", ",") }.getOrNull()),
+                    cc = addresses(runCatching { message.getHeader("Cc", ",") }.getOrNull()),
+                    body = texts?.let { MailBody(it.shown, it.unseen, walk.bodyCut) },
                 )
             }
         } catch (e: MailRefused) {
@@ -217,6 +250,26 @@ class MailParser(
             .ifEmpty { null }
     }
 
+    /** The text parts of a mail, or of one branch of it, as the walk finds them. */
+    private class Texts {
+        val shown = mutableListOf<MailBody.Text>()
+        val unseen = mutableListOf<MailBody.Text>()
+
+        /**
+         * Of the forms a mail offers of one text ([choices], a `multipart/alternative`), the one a
+         * mail program shows: the HTML when there is one, else the last that has text. The others
+         * are in the mail and before no reader's eyes.
+         */
+        fun choose(choices: List<Texts>) {
+            val pick =
+                choices.lastOrNull { c -> c.shown.any { it.html } } ?: choices.lastOrNull { it.shown.isNotEmpty() }
+            for (choice in choices) {
+                if (choice === pick) shown += choice.shown else unseen += choice.shown
+                unseen += choice.unseen
+            }
+        }
+    }
+
     /** One walk over a mail's parts, counting what it sees against the limits. */
     private inner class Walk(
         private val into: Path,
@@ -225,14 +278,19 @@ class MailParser(
         val files = mutableListOf<MailFile>()
         val left = mutableListOf<MailLeft>()
         var decoration = 0
+        var bodyCut = false
         private var parts = 0
         private var written = 0L
         private var unnamed = 0
+        private var bodyBytes = 0L
+        private var bodyParts = 0
 
+        /** [body] collects the mail's own text; null where it is not wanted, as inside an attached mail. */
         fun part(
             part: Part,
             depth: Int,
             messages: Int,
+            body: Texts? = null,
         ) {
             if (++parts > limits.maxParts) throw tooManyParts()
             if (depth > limits.maxDepth) {
@@ -248,10 +306,19 @@ class MailParser(
                         runCatching { multipart.count }.getOrNull()
                             ?: return leave("a part of the mail", "could not be read")
                     if (parts + count > limits.maxParts) throw tooManyParts()
+                    val choices =
+                        if (body != null &&
+                            isType(part, "multipart/alternative")
+                        ) {
+                            mutableListOf<Texts>()
+                        } else {
+                            null
+                        }
                     for (i in 0 until count) {
                         val child = runCatching { multipart.getBodyPart(i) }.getOrNull() ?: continue
-                        part(child, depth + 1, messages)
+                        part(child, depth + 1, messages, choices?.let { Texts().also(it::add) } ?: body)
                     }
+                    if (choices != null) body?.choose(choices)
                 }
                 isType(part, "message/rfc822") -> {
                     val name = nameOf(part) ?: "an attached mail"
@@ -263,10 +330,54 @@ class MailParser(
                     val bytes = raw(part) ?: return leave(name, "could not be read")
                     bytes.use { prescan(it, budget) }
                     val inner = content<Message>(part) ?: return leave(name, "could not be read")
-                    part(inner, depth + 1, messages + 1)
+                    // An attached mail's text is its own, not this mail's: a reader opens it to see it.
+                    part(inner, depth + 1, messages + 1, body = null)
                 }
-                else -> leaf(part)
+                else -> leaf(part, body)
             }
+        }
+
+        /**
+         * The text of [part], a `text/plain` or `text/html` part of the mail's own text: at most
+         * [MAX_BODY_BYTES] of all such parts together, in the character set the part names.
+         */
+        private fun text(
+            part: Part,
+            html: Boolean,
+        ): MailBody.Text? {
+            val room = MAX_BODY_BYTES - bodyBytes
+            if (room <= 0 || bodyParts >= MAX_BODY_PARTS) {
+                bodyCut = true
+                return null
+            }
+            val read =
+                runCatching { part.inputStream.use { it.readNBytes(room.toInt() + 1) } }.getOrNull() ?: return null
+            val bytes = if (read.size > room) read.copyOf(room.toInt()).also { bodyCut = true } else read
+            bodyBytes += bytes.size
+            bodyParts++
+            val named =
+                runCatching {
+                    ContentType(
+                        part.contentType,
+                    ).getParameter("charset")?.let { Charset.forName(MimeUtility.javaCharset(it)) }
+                }.getOrNull()
+            return MailBody.Text(html, decode(bytes, named)).takeIf { it.text.isNotBlank() }
+        }
+
+        /** [bytes] as text: in the [named] character set, else UTF-8, else (not UTF-8 after all) Latin-1. */
+        private fun decode(
+            bytes: ByteArray,
+            named: Charset?,
+        ): String {
+            val charset = named ?: Charsets.UTF_8
+            return runCatching {
+                charset
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+            }.getOrElse { String(bytes, if (named == null) Charsets.ISO_8859_1 else charset) }
         }
 
         private inline fun <reified T> content(part: Part): T? = runCatching { part.content as? T }.getOrNull()
@@ -297,7 +408,10 @@ class MailParser(
 
         private fun nameOf(part: Part): String? = runCatching { part.fileName }.getOrNull()?.let { MailFiles.clean(it) }
 
-        private fun leaf(part: Part) {
+        private fun leaf(
+            part: Part,
+            body: Texts?,
+        ) {
             // The type goes into what chiro writes down of a part it leaves: only if it reads as a type.
             val contentType =
                 runCatching { part.contentType }
@@ -311,8 +425,13 @@ class MailParser(
             val disposition = runCatching { part.disposition }.getOrNull()?.lowercase()
             val attachment = disposition == Part.ATTACHMENT
             val cleaned = MailFiles.clean(given)
-            // The mail's own text, and what belongs to its transport: never a document.
-            if (cleaned == null && !attachment && (contentType.startsWith("text/") || contentType in SILENT)) return
+            // The mail's own text, and what belongs to its transport: never a document of their own.
+            if (cleaned == null && !attachment && (contentType.startsWith("text/") || contentType in SILENT)) {
+                if (body != null && (contentType == "text/plain" || contentType == "text/html")) {
+                    text(part, html = contentType == "text/html")?.let { body.shown += it }
+                }
+                return
+            }
             if (contentType in SILENT) return
             val named = cleaned?.let { MailFiles.extension(it) }
             val extension = named ?: MailFiles.extensionOf(contentType)
@@ -437,6 +556,10 @@ class MailParser(
 
         /** The most parts chiro names as left, per mail. */
         private const val MAX_LEFT = 50
+
+        /** What chiro reads of a mail's own text: all its text parts together, and how many of them. */
+        private const val MAX_BODY_BYTES = 4L shl 20
+        private const val MAX_BODY_PARTS = 20
 
         /** Lines of dashes a text may hold beside its parts' boundaries, per allowed part. */
         private const val BOUNDARY_ROOM = 20L

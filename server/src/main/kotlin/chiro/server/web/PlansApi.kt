@@ -650,6 +650,12 @@ internal fun planView(
                     // Both trimmed: a device's Markdown keeps its blank line after the frontmatter.
                     is EditNote -> (document?.let { notesText(context, it) } ?: "") to op.body.trim()
                     is CreateNote -> "" to op.body
+                    // The text an import's notes file starts with: a mail's, beside its original.
+                    is ImportFile ->
+                        op.text
+                            ?.trim()
+                            ?.ifEmpty { null }
+                            ?.let { "" to it } ?: (null to null)
                     else -> null to null
                 }
             val looser =
