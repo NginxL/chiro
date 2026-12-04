@@ -25,8 +25,20 @@ object FileNames {
         val words = listOfNotNull(correspondent?.takeIf { it.isNotBlank() }?.let { "$it -" }, title).joinToString(" ")
         var base = "$date $words".map { if (it in FORBIDDEN || it.code < 32) '-' else it }.joinToString("")
         base = nfc(base).trim(' ', '.')
-        if (base.length > MAX) base = base.take(MAX - 1).trimEnd(' ', '.', '-') + "…"
+        if (base.length > MAX) base = whole(base, MAX - 1).trimEnd(' ', '.', '-') + "…"
         return if (extension.isEmpty()) base else "$base.${extension.lowercase()}"
+    }
+
+    /**
+     * The first [length] characters of [text], or one less: never half of a character that is two
+     * (an emoji), which no file's name can end in.
+     */
+    private fun whole(
+        text: String,
+        length: Int,
+    ): String {
+        val cut = text.take(length)
+        return if (cut.isNotEmpty() && cut.last().isHighSurrogate()) cut.dropLast(1) else cut
     }
 
     /**
@@ -42,7 +54,7 @@ object FileNames {
         val ext = if (dot > 0) name.substring(dot) else ""
         val suffix = " ($n)"
         val room = MAX - suffix.length
-        val short = if (stem.length > room) stem.take(room - 1).trimEnd(' ', '.', '-', '…') + "…" else stem
+        val short = if (stem.length > room) whole(stem, room - 1).trimEnd(' ', '.', '-', '…') + "…" else stem
         return "$short$suffix$ext"
     }
 }

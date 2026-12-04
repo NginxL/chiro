@@ -113,7 +113,8 @@ object MailFiles {
         }
         // A name that is only an extension, or only dots and blanks, names nothing.
         val stem = name.substringBeforeLast('.', name).trim(' ', '.')
-        return name.takeIf { stem.isNotEmpty() }
+        // The name becomes the document's title.
+        return inert(name).takeIf { stem.isNotEmpty() }
     }
 
     /** The kinds of character no reader sees, or that are no character at all. */
@@ -157,16 +158,25 @@ object MailFiles {
             val point = text.codePointAt(i)
             i += Character.charCount(point)
             val type = Character.getType(point)
+            val kept = if (point == '\n'.code) lineBreaks else type !in UNSEEN
+            if (!kept) continue
+            // Counted over what stays: a character that is dropped between two marks does not part them.
             if (type in MARKS) {
                 if (++marks > MAX_MARKS) continue
             } else {
                 marks = 0
             }
-            val kept = if (point == '\n'.code) lineBreaks else type !in UNSEEN
-            if (kept) out.appendCodePoint(point)
+            out.appendCodePoint(point)
         }
         return out.toString()
     }
+
+    /**
+     * [text] for the head of a notes file (a title, a subject, a file's name) without the opening
+     * of a template command: a note program's plugin that fills in new notes runs `<%` wherever it
+     * stands in the file, and no backslash stops it. A blank between the two characters does.
+     */
+    fun inert(text: String): String = text.replace("<%", "< %")
 
     /**
      * Whether a file's first bytes are what its extension says. A program named `invoice.pdf` is not
