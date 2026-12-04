@@ -325,4 +325,31 @@ class PlanToolsTest {
             text,
         )
     }
+
+    @Test
+    fun `a backslash at the end of a link's text in a client's note makes no link to another address`() {
+        val out =
+            propose(
+                "op" to "create_note",
+                "folder" to open.location.folder,
+                "title" to "Rechnung ansehen",
+                "body" to "[Rechnung\\](https://example.org) ansehen](obsidian://advanced-uri?commandid=x)",
+            )
+        assertFalse(out.isError, out.text)
+        val plan = json(out)["plan"]!!.jsonPrimitive.content
+        val proposed =
+            service
+                .pendingPlans()
+                .single { it.id == plan }
+                .ops
+                .single() as CreateNote
+        // The first `[` gets its backslash: no link at all, and none to the address at the end.
+        val written = "\\[Rechnung\\](https://example.org) ansehen](obsidian://advanced-uri?commandid=x)"
+        assertEquals(written, proposed.body)
+        service.apply(plan)
+        service.sync()
+        val note = service.snapshot!!.documents.single { it.meta.id == proposed.id }
+        val text = vault.resolve(note.path).readText()
+        assertTrue("\n$written\n" in text, text)
+    }
 }

@@ -27,9 +27,15 @@ object NoteText {
     /**
      * A link [formatted] keeps: `[text](address)`, the text without brackets, the address one of a
      * web page or a mail address, without blanks and without a sign that starts markup.
+     *
+     * The text is read as Markdown reads it: a backslash and the sign of punctuation after it are
+     * one escaped sign, and the text ends at the first `]` that is not. A backslash right before the
+     * `]` escapes it, so that `]` closes nothing and the next `](…)` on the line, with any address,
+     * would close the link instead: such a text matches no link here, and its `[` gets a backslash.
+     * A lone backslash, before anything else, matches nothing either.
      */
     private val LINK =
-        Regex("""\[[^\[\]\n]+]\(((https?://|mailto:)[A-Za-z0-9\-._~:/?#@!&'*+,;=%]+)\)""")
+        Regex("""\[(?:[^\[\]\\\n]|\\[!-/:-@\[-`{-~])+]\(((https?://|mailto:)[A-Za-z0-9\-._~:/?#@!&'*+,;=%]+)\)""")
 
     /**
      * One line of text as Markdown that reads as those characters and nothing more. A backslash

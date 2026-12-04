@@ -125,6 +125,16 @@ class NoteTextTest {
                 "\\\\`code`" to "\\\\\\`code\\`",
                 "\\~~~js" to "\\~~~js",
                 "C:\\Daten\\" to "C:\\\\Daten\\\\",
+                // A backslash at the end of a link's text would escape the link's own `]`, and the
+                // next `](…)` on the line would close it with any address: such a link is not kept.
+                "[Rechnung\\](https://example.org) ansehen](obsidian://advanced-uri?commandid=x)" to
+                    "\\[Rechnung\\](https://example.org) ansehen](obsidian://advanced-uri?commandid=x)",
+                "[Vertrag\\](https://example.org)](Geheim.md)" to "\\[Vertrag\\](https://example.org)](Geheim.md)",
+                // An escape inside the text stays a link, as its first writing left it.
+                "[Rechnung #12](https://example.org)" to "[Rechnung \\#12](https://example.org)",
+                "[Rechnung \\#12](https://example.org)" to "[Rechnung \\#12](https://example.org)",
+                "[Pfad C:\\\\](https://example.org)" to "[Pfad C:\\\\](https://example.org)",
+                "[C:\\Daten](https://example.org)" to "\\[C:\\\\Daten](https://example.org)",
                 "" to "",
             )
         for ((line, written) in lines) assertEquals(written, NoteText.formatted(line), line)
@@ -150,14 +160,51 @@ class NoteTextTest {
             for ((i, c) in out.withIndex()) {
                 val escaped = (i - 1 downTo 0).takeWhile { out[it] == '\\' }.count() % 2 == 1
                 if (c in "`<$") assertTrue(escaped, "$text -> $out at $i")
-                if (c == '[' && !escaped) {
-                    val box = out.startsWith("[ ]", i) || out.startsWith("[x]", i) || out.startsWith("[X]", i)
-                    val link = keptLink.find(out, i)?.range?.first == i && out.getOrNull(i - 1) != '!'
-                    assertTrue(box || link, "$text -> $out at $i")
-                }
             }
+            assertEquals(null, link(out), "$text -> $out")
+        }
+        // Links, brackets and backslashes the most, where a kept link could be made to close elsewhere.
+        val signs = "[,],(,),\\,!,a, ,https://example.org/,obsidian://x,](,\\](,[a".split(',')
+        repeat(20_000) {
+            val text = (0 until random.nextInt(1, 16)).joinToString("") { signs[random.nextInt(signs.size)] }
+            val out = NoteText.formatted(text)
+            assertEquals(null, link(out), "$text -> $out")
+            assertEquals(out, NoteText.formatted(out), text)
         }
     }
 
-    private val keptLink = Regex("""\[[^\[\]\n]+]\((https?://|mailto:)[A-Za-z0-9\-._~:/?#@!&'*+,;=%]+\)""")
+    /**
+     * What is wrong with the links in [out], read as CommonMark reads them, or null: every `[` it
+     * leaves unescaped is a task's box, or opens a link whose text ends at its first unescaped `]`
+     * and whose address, right after, is a web page's or a mail address. `\X` is one escaped sign.
+     */
+    private fun link(out: String): String? {
+        for (line in out.split('\n')) {
+            var i = 0
+            while (i < line.length) {
+                val c = line[i]
+                when {
+                    c == '\\' -> i += 2
+                    c == '[' && !box.matchesAt(line, i) -> {
+                        if (line.getOrNull(i - 1) == '!') return "a picture at $i of: $line"
+                        var end = i + 1
+                        while (end < line.length && line[end] != ']') {
+                            if (line[end] == '[') return "a bracket in the text of a link at $i of: $line"
+                            end += if (line[end] == '\\') 2 else 1
+                        }
+                        val address = if (end < line.length && end > i + 1) keptAddress.matchAt(line, end + 1) else null
+                        if (address == null) {
+                            return "a link at $i that is not to a web page or a mail address: $line"
+                        }
+                        i = address.range.last + 1
+                    }
+                    else -> i++
+                }
+            }
+        }
+        return null
+    }
+
+    private val box = Regex("""\[[ xX]](?=[ \t]|$)""")
+    private val keptAddress = Regex("""\((https?://|mailto:)[A-Za-z0-9\-._~:/?#@!&'*+,;=%]+\)""")
 }
