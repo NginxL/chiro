@@ -332,6 +332,38 @@ class ImporterTest {
         assertFalse("<%" in vault.resolve(imported.notesPath!!).readText())
     }
 
+    /**
+     * A Markdown document an AI client sent is a stranger's words, head and all: no value opens a
+     * template command, and a key that is not a plain word stays out. Its title is its first
+     * heading as it reads, without Markdown's backslashes.
+     */
+    @Test
+    fun `a client's Markdown document opens no template command in its head`() {
+        put(
+            "Notiz.md",
+            text =
+                "---\ntitle: <% tp.file.title %>\ntags: [haushalt]\n\"<% tp.x %>\": 1\n" +
+                    "meta: {a: [{\"<% y %>\": 2}]}\n---\nText.\n",
+        )
+        put("Rechnung.md", text = "# Rechnung \\#12 \\[Entwurf] a\\\\b\n\nText.\n")
+        val service = VaultService(vault).also { it.sync() }
+        val items = Importer(service, old, origin = "client:01JDX4Q8M3K7R2B6YQ9T0C5W1E").preview().items
+        val note = items.single { it.relative == "Notiz.md" }
+        assertEquals(JsonPrimitive("< % tp.file.title %>"), note.set["title"])
+        assertFalse(
+            note.set.keys.any { "<%" in it } || note.set.values.any { "<%" in it.toString() },
+            note.set.toString(),
+        )
+        assertContains(note.set["tags"].toString(), "haushalt")
+        // A key that is no plain word stays out, also one inside another key's value.
+        assertTrue(note.warnings.any { "2 of its keys are not plain words" in it }, note.warnings.toString())
+        assertNull(note.set["meta"])
+        assertEquals(
+            JsonPrimitive("Rechnung #12 [Entwurf] a\\b"),
+            items.single { it.relative == "Rechnung.md" }.set["title"],
+        )
+    }
+
     /** An imported PDF is checked like any arrival; the plan says why it is flagged. */
     @Test
     fun `an imported PDF with hidden text is flagged in its plan`() {

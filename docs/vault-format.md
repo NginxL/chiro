@@ -80,7 +80,16 @@ Your own notes. chiro never edits this section.
   command there. A file that comes in through chiro (an upload, a client, a mail) gets such a
   name too. `file` names the file as it is on disk, so a file you put into the vault yourself
   keeps the name you gave it, there and in the embed. A Markdown document's own head and text
-  are its author's, and are written as given. Text an older chiro wrote stays as it was written.
+  are its author's, and are written as given, except one an AI client added to the inbox: a
+  client can be talked into writing anything by what it reads. Its head holds no `<%` either,
+  and no key that is not a plain word (letters, digits, blanks, `_`, `-`, `.`). Its text keeps
+  headings, bold, italics, strikethrough, lists, task boxes, quotes, tables, rules, and links to
+  a web page or a mail address (`[text](https://…)`, `[text](mailto:…)`); everything else that
+  starts markup gets a backslash, as in `## Extracted text`: code of every kind (so no plugin finds
+  a block or a query to run), HTML, pictures and other embeds, links into the vault, tags,
+  formulas, comments and fields. A Markdown document's title is its own `title`, else its first
+  `# Heading` as it reads, without Markdown's backslashes. Text an older chiro wrote stays as it
+  was written.
 - A Markdown document carries the same frontmatter itself, instead of a notes file beside it.
 - In the inbox, `suggested_*` keys hold chiro's suggestion of where the document belongs.
   `suggested_by` names the cloud classifier when it chose the folder. What the classifier

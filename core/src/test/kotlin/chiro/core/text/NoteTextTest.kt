@@ -2,8 +2,11 @@ package chiro.core.text
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class NoteTextTest {
     @Test
@@ -58,4 +61,92 @@ class NoteTextTest {
         assertEquals(JsonPrimitive(true), NoteText.inert(JsonPrimitive(true)))
         assertEquals(JsonPrimitive(3), NoteText.inert(JsonPrimitive(3)))
     }
+
+    @Test
+    fun `a client's Markdown keeps its formatting and nothing else`() {
+        val lines =
+            mapOf(
+                // Formatting stays what it is.
+                "## Zusammenfassung" to "## Zusammenfassung",
+                "Telefonat mit der **Musterversicherung** am 12.03." to
+                    "Telefonat mit der **Musterversicherung** am 12.03.",
+                "_kursiv_, __fett__ und ~~gestrichen~~" to "_kursiv_, __fett__ und ~~gestrichen~~",
+                "- Kündigung zum 30.06. bestätigt" to "- Kündigung zum 30.06. bestätigt",
+                "  1. erster Schritt" to "  1. erster Schritt",
+                "- [ ] Zählerstand prüfen" to "- [ ] Zählerstand prüfen",
+                "> - [x] ### Erledigt" to "> - [x] ### Erledigt",
+                "| Monat | Betrag |" to "| Monat | Betrag |",
+                "---" to "---",
+                "Siehe [das Formular](https://example.org/formular?id=7#teil)." to
+                    "Siehe [das Formular](https://example.org/formular?id=7#teil).",
+                "- [x](https://example.org/x)" to "- [x](https://example.org/x)",
+                "[Vermieter](mailto:vermieter@beispiel.example)" to "[Vermieter](mailto:vermieter@beispiel.example)",
+                // What a note program would fetch, embed or open.
+                "![](https://example.org/pixel.png)" to "!\\[](https://example.org/pixel.png)",
+                "![Bild](https://example.org/p.png?d=1)" to "!\\[Bild](https://example.org/p.png?d=1)",
+                "\\![x](https://example.org/p.png)" to "\\\\!\\[x](https://example.org/p.png)",
+                "[![x](https://example.org/p.png)](https://example.org)" to
+                    "\\[!\\[x](https://example.org/p.png)](https://example.org)",
+                "![[Vertrag.pdf]]" to "!\\[\\[Vertrag.pdf]]",
+                "[[Steuer 2025]]" to "\\[\\[Steuer 2025]]",
+                "<https://example.org>" to "\\<https://example.org>",
+                "[öffnen](obsidian://open?vault=x)" to "\\[öffnen](obsidian://open?vault=x)",
+                "[a](javascript:alert(1))" to "\\[a](javascript:alert(1))",
+                "[a](https://example.org/<%x%>)" to "\\[a](https://example.org/\\<\\%x%>)",
+                "[a](https://example.org/a%%b)" to "\\[a](https://example.org/a\\%\\%b)",
+                "[a](https://example.org/k::v)" to "\\[a](https://example.org/k:\\:v)",
+                "[a](https://example.org/`x`)" to "\\[a](https://example.org/\\`x\\`)",
+                "> [!warning] Achtung" to "> \\[!warning] Achtung",
+                "[^1]: Fußnote" to "\\[^1]: Fußnote",
+                "[ref]: https://example.org" to "\\[ref]: https://example.org",
+                // What would run.
+                "```dataviewjs" to "\\`\\`\\`dataviewjs",
+                "~~~js" to "\\~\\~\\~js",
+                "a ~~~~ b" to "a \\~\\~\\~\\~ b",
+                "`= this.file.name`" to "\\`= this.file.name\\`",
+                "`\$= dv.pages()`" to "\\`\\\$= dv.pages()\\`",
+                "<%* tp.user.run() %>" to "\\<\\%* tp.user.run() %>",
+                "<img src=x onerror=y>" to "\\<img src=x onerror=y>",
+                "<iframe src=\"https://example.org\"></iframe>" to "\\<iframe src=\"https://example.org\">\\</iframe>",
+                // What would hide, tag or query.
+                "%%versteckt%%" to "\\%\\%versteckt\\%\\%",
+                "betrag:: 12" to "betrag:\\: 12",
+                "Rechnung #1124 #steuer" to "Rechnung \\#1124 \\#steuer",
+                "#steuer" to "\\#steuer",
+                "####### sieben" to "\\#\\#\\#\\#\\#\\#\\# sieben",
+                "\$x^2\$" to "\\\$x^2\\\$",
+                "a \\[b]" to "a \\\\\\[b]",
+                "" to "",
+            )
+        for ((line, written) in lines) assertEquals(written, NoteText.formatted(line), line)
+        assertEquals(
+            "\\`\\`\\`dataviewjs\ndv.pages()\n\\`\\`\\`\n# Titel",
+            NoteText.formatted("```dataviewjs\r\ndv.pages()\r```\n# Titel"),
+        )
+    }
+
+    /** Whatever a client writes, nothing in it starts code, an element, an embed, a comment or a field. */
+    @Test
+    fun `no client text gets markup past the escape`() {
+        val parts =
+            "<,%,`,~,[,],(,),!,$,:,#,\\,*,_, ,a,-,>,|,1.,\n,\r,[ ] ,https://example.org/,mailto:a@example.org,](,<%,%%,::"
+                .split(',')
+        val random = Random(20261204)
+        repeat(5_000) {
+            val text = (0 until random.nextInt(1, 40)).joinToString("") { parts[random.nextInt(parts.size)] }
+            val out = NoteText.formatted(text)
+            assertFalse("<%" in out || "%%" in out || "::" in out, "$text -> $out")
+            for ((i, c) in out.withIndex()) {
+                val escaped = (i - 1 downTo 0).takeWhile { out[it] == '\\' }.count() % 2 == 1
+                if (c in "`<$") assertTrue(escaped, "$text -> $out at $i")
+                if (c == '[' && !escaped) {
+                    val box = out.startsWith("[ ]", i) || out.startsWith("[x]", i) || out.startsWith("[X]", i)
+                    val link = keptLink.find(out, i)?.range?.first == i && out.getOrNull(i - 1) != '!'
+                    assertTrue(box || link, "$text -> $out at $i")
+                }
+            }
+        }
+    }
+
+    private val keptLink = Regex("""\[[^\[\]\n]+]\((https?://|mailto:)[A-Za-z0-9\-._~:/?#@!&'*+,;=%]+\)""")
 }

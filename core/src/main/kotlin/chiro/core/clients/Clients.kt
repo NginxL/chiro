@@ -64,7 +64,7 @@ data class ApiClient(
     val addToInbox: Boolean = false,
 ) {
     /** How the logs name it. */
-    val by: String get() = "client:$id"
+    val by: String get() = "$BY$id"
 
     /** Whether a token can sign in as this client: not the classifier, not revoked, with a token hash. */
     val connects: Boolean get() = kind == null && revoked == null && tokenSha256 != null
@@ -81,6 +81,11 @@ data class ApiClient(
         val written = tierLimit?.takeIf { policies.isKnown(it) } ?: policies.tiers.first().id
         val servable = ClientLimits.servable(policies, trust, redacts)
         return if (policies.rank(written) <= policies.rank(servable)) written else servable
+    }
+
+    companion object {
+        /** How [by] starts: `client:<id>`. */
+        const val BY = "client:"
     }
 }
 

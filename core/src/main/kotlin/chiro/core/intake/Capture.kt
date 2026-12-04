@@ -64,13 +64,15 @@ class Capture(
 
     /**
      * The file [name] in [staging] imported into the inbox: by [by] in plans and the journal,
-     * with `source` [origin] in its notes (`import` when null).
+     * with `source` [origin] in its notes (`import` when null), and with what the caller [given]
+     * knows of it, such as the flags its own checks call for.
      */
     fun take(
         staging: Path,
         name: String,
         by: String = "user",
         origin: String? = null,
+        given: Importer.Given? = null,
     ): Captured {
         val file = staging.resolve(name)
         if (!Files.isRegularFile(file) || Files.size(file) == 0L) throw Refused(Reason.EMPTY, "The file is empty.")
@@ -85,7 +87,16 @@ class Capture(
             )
         }
         // The import engine's way into the inbox: a suggestion from the text, flags from the check, a plan.
-        val importer = Importer(service, staging, ImportMapping(), classifier = classifier(), by = by, origin = origin)
+        val importer =
+            Importer(
+                service,
+                staging,
+                ImportMapping(),
+                classifier = classifier(),
+                by = by,
+                origin = origin,
+                given = given?.let { mapOf(FileNames.nfc(name) to it) }.orEmpty(),
+            )
         val preview = importer.preview()
         val item =
             preview.items.singleOrNull()

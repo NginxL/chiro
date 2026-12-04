@@ -2,6 +2,7 @@ package chiro.core.intake
 
 import chiro.core.classify.ClassifierStep
 import chiro.core.classify.CloudClassifier
+import chiro.core.clients.ApiClient
 import chiro.core.ocr.OcrCheck
 import chiro.core.ocr.OcrResult
 import chiro.core.plan.CreateFolder
@@ -247,7 +248,7 @@ class Importer(
     private val ocr: ((Path, OcrCheck.Need) -> OcrResult?)? = null,
     /** Who imports, in plans and the journal: you, or chiro itself for a mirror's inbox. */
     private val by: String = "user",
-    /** The notes files' `source`, when it is not `import`: `mirror:<name>`, `mail:<id>`. */
+    /** The notes files' `source`, when it is not `import`: `mirror:<name>`, `mail:<id>`, `client:<id>`. */
     private val origin: String? = null,
     /**
      * What the caller knows of a source file beyond its bytes, by its path relative to the source:
@@ -273,6 +274,9 @@ class Importer(
         val title: String? = null,
         val date: LocalDate? = null,
     )
+
+    /** Whether an AI client sent the files: a Markdown document's head is then no author's own. */
+    private val fromClient = origin?.startsWith(ApiClient.BY) == true
 
     fun preview(): ImportPreview {
         val scan = scan()
@@ -348,6 +352,12 @@ class Importer(
                 own.data.keys.filter { keptByChiro(it) }.takeIf { it.isNotEmpty() }?.let {
                     warnings += "$relative: chiro's ${it.joinToString()} replace the note's own"
                 }
+                // A key is written as it is spelled: a client's may not bring a sign of its own.
+                if (fromClient) {
+                    own.data.filterNot { plainKeys(it.toPair()) }.takeIf { it.isNotEmpty() }?.let {
+                        warnings += "$relative: ${it.size} of its keys are not plain words and stay out"
+                    }
+                }
                 if ("date" in own.data && ownDate == null) {
                     warnings += "$relative: its date \"${own.data["date"]}\" is not YYYY-MM-DD; chiro's replaces it"
                 }
@@ -370,7 +380,9 @@ class Importer(
                     if (suggestion.tags.isNotEmpty()) put("tags", JsonArray(suggestion.tags.map { JsonPrimitive(it) }))
                     // A note's own keys win over chiro's guesses, not over what chiro keeps.
                     own?.data?.forEach { (key, value) ->
-                        if (!keptByChiro(key) && key != "date") put(key, value.toJsonElement())
+                        if (!keptByChiro(key) && key != "date" && (!fromClient || plainKeys(key to value))) {
+                            put(key, value.toJsonElement())
+                        }
                     }
                     put("imported_from", JsonPrimitive(relative))
                     origin?.let { put("source", JsonPrimitive(it)) }
@@ -384,8 +396,10 @@ class Importer(
                 }.let { head ->
                     // The head chiro writes beside a file holds a stranger's words (the file's name,
                     // a letterhead, what a classifier made of the text): none of them starts a
-                    // template command. A Markdown document is its author's own, head and all.
-                    if (own == null) head.mapValues { NoteText.inert(it.value) } else head
+                    // template command. A Markdown document is its author's own, head and all,
+                    // unless an AI client sent it: then its keys, and what chiro read from its
+                    // text, are a stranger's words too.
+                    if (own == null || fromClient) head.mapValues { NoteText.inert(it.value) } else head
                 }
             items +=
                 ImportItem(
@@ -853,7 +867,10 @@ class Importer(
         return SourceNote.Note(frontmatter?.data ?: emptyMap(), body)
     }
 
-    /** The first `# Heading` of a note: in Markdown, the author's own title. */
+    /**
+     * The first `# Heading` of a note: in Markdown, the author's own title, as it reads. A
+     * backslash before a sign is Markdown's, not the title's: `\#12` is `#12`.
+     */
     private fun firstHeading(body: String): String? =
         body
             .lineSequence()
@@ -861,6 +878,7 @@ class Importer(
             .firstOrNull { it.startsWith("# ") }
             ?.removePrefix("# ")
             ?.trim()
+            ?.let { heading -> ESCAPED.replace(heading) { it.groupValues[1] } }
             ?.ifBlank { null }
 
     /** The vault folder for a source folder: the mapping, else the ID with the same number. */
@@ -918,6 +936,24 @@ class Importer(
         private val ID_PREFIX = Regex("""^\d\d\.\d\d\s+""")
         private val CANVAS = setOf("canvas")
         private val CODE = setOf("exe", "dll", "pdb", "node", "map", "js", "css", "class", "jar", "sh", "bat", "py")
+
+        /** A backslash before an ASCII sign, as Markdown escapes it. */
+        private val ESCAPED = Regex("""\\([!-/:-@\[-`{-~])""")
+
+        /** A key as a note's head spells one: letters, digits, blanks, `_`, `-` and `.`. */
+        private val PLAIN_KEY = Regex("""[\p{L}\p{N}_][\p{L}\p{N}_ .-]*""")
+
+        /**
+         * Whether [value] (a key and its value, a map or a list) has only [PLAIN_KEY]s, at any
+         * depth: the frontmatter writer writes a key as it is spelled.
+         */
+        private fun plainKeys(value: Any?): Boolean =
+            when (value) {
+                is Pair<*, *> -> PLAIN_KEY.matches(value.first.toString()) && plainKeys(value.second)
+                is Map<*, *> -> value.entries.all { plainKeys(it.key to it.value) }
+                is List<*> -> value.all { plainKeys(it) }
+                else -> true
+            }
 
         private val KEPT =
             setOf(

@@ -16,6 +16,22 @@ object NoteText {
     private val RULE = Regex("""[-=]+""")
 
     /**
+     * The start of a line that [formatted] keeps as written: quote marks, list marks (`-`, `+`,
+     * `*`, `1.`, `1)`) with the blank after them, a task's box, and a heading's hashes.
+     */
+    private val BLOCK =
+        Regex(
+            """^(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:\[[ xX]](?=[ \t]|$)[ \t]*)?(?:#{1,6}(?=[ \t]|$))?""",
+        )
+
+    /**
+     * A link [formatted] keeps: `[text](address)`, the text without brackets, the address one of a
+     * web page or a mail address, without blanks and without a sign that starts markup.
+     */
+    private val LINK =
+        Regex("""\[[^\[\]\n]+]\(((https?://|mailto:)[A-Za-z0-9\-._~:/?#@!&'*+,;=%]+)\)""")
+
+    /**
      * One line of text as Markdown that reads as those characters and nothing more. A backslash
      * goes before what would start markup: a link, a picture or an embed (`[`), an element (`<`),
      * a tag or a heading (`#`), code (a backtick, or tildes in a row), a formula (`$`), an
@@ -27,13 +43,78 @@ object NoteText {
      * full stop and comma would be found by no search of the vault's files.
      */
     fun escape(line: String): String {
-        val out = StringBuilder(line.length + 16)
-        var i = 0
+        val out = written(line, 0, formatting = false)
+        // A line of dashes or of equals signs makes a heading of the line above it.
+        return if (RULE.matches(out)) "\\$out" else out
+    }
+
+    /**
+     * [text], Markdown an AI client wrote, as Markdown that keeps its formatting and nothing else.
+     * Headings, bold, italics and strikethrough, lists and task boxes, quotes, tables, rules, and
+     * links to a web page or a mail address stay what they are. Everything else that starts markup
+     * gets its backslash as in [escape]: code of every kind, so that no plugin finds a block or a
+     * query of its own to run; an element, and with it a template command (`<%`); a picture or
+     * any other embed, a link into the vault (`[[`), a tag, a formula, a comment and a field.
+     *
+     * What stays is a list of what may stay, not of what may not: a plugin chiro does not know
+     * finds no code in the text either. A link stays only to an address that cannot hold a sign
+     * that would start markup.
+     */
+    fun formatted(text: String): String =
+        text
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .split('\n')
+            .joinToString("\n") { line ->
+                // A quote's and a list's marks, a task's box and a heading's hashes, as written.
+                val start =
+                    BLOCK
+                        .find(line)
+                        ?.range
+                        ?.last
+                        ?.plus(1) ?: 0
+                line.substring(0, start) + written(line, start, formatting = true)
+            }
+
+    /**
+     * [line] from [from] on, with a backslash before what starts markup. [formatting] leaves bold,
+     * italics and strikethrough, and the opening bracket of a link [formatted] keeps.
+     */
+    private fun written(
+        line: String,
+        from: Int,
+        formatting: Boolean,
+    ): String {
+        // Where a kept link opens, and where its address starts and ends: the address is copied as it is.
+        val opens = HashSet<Int>()
+        val addresses = HashMap<Int, Int>()
+        if (formatting) {
+            for (link in LINK.findAll(line, from)) {
+                val address = link.groups[1]!!
+                // A picture's link opens with `![`; `%%` and `::` would start a comment or a field.
+                if (line.getOrNull(link.range.first - 1) == '!' ||
+                    "%%" in address.value ||
+                    "::" in address.value
+                ) {
+                    continue
+                }
+                opens += link.range.first
+                addresses[address.range.first - 1] = link.range.last + 1
+            }
+        }
+        val out = StringBuilder(line.length - from + 16)
+        var i = from
         while (i < line.length) {
+            val end = addresses[i]
+            if (end != null) {
+                out.append(line, i, end)
+                i = end
+                continue
+            }
             val c = line[i]
             val before = line.getOrNull(i - 1)
             val after = line.getOrNull(i + 1)
-            if (c == '_' && after == '_') {
+            if (c == '_' && after == '_' && !formatting) {
                 // A run of underscores makes bold where it touches a word on either side.
                 var end = i
                 while (end < line.length && line[end] == '_') end++
@@ -43,12 +124,21 @@ object NoteText {
                 i = end
                 continue
             }
+            if (c == '~' && formatting) {
+                // One or two tildes strike a text through; three or more open a block of code.
+                var end = i
+                while (end < line.length && line[end] == '~') end++
+                repeat(end - i) { out.append(if (end - i < 3) "~" else "\\~") }
+                i = end
+                continue
+            }
             val markup =
                 when (c) {
-                    '\\', '`', '[', '<', '#', '$' -> true
+                    '[' -> i !in opens
+                    '\\', '`', '<', '#', '$' -> true
                     '%' -> before == '%' || before == '<' || after == '%'
                     '~' -> before == '~' || after == '~'
-                    '*' -> before == '*' || after == '*'
+                    '*' -> !formatting && (before == '*' || after == '*')
                     ':' -> before == ':'
                     else -> false
                 }
@@ -56,8 +146,7 @@ object NoteText {
             out.append(c)
             i++
         }
-        // A line of dashes or of equals signs makes a heading of the line above it.
-        return if (RULE.matches(out)) "\\$out" else out.toString()
+        return out.toString()
     }
 
     /**
