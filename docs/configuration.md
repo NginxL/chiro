@@ -56,8 +56,9 @@ ignores them.
 
 chiro's environment needs one secret: `CHIRO_SECRETS_KEY`, the master key. Every other key and
 password below is set in the web app where it is used (AI providers, the Backups page and its
-wizard, the Mail page, the setup's phone step) or on the Server page, which lists them all. chiro keeps them in
-`/data/secrets.age`, encrypted with the master key. They are write-only: the web app shows where
+wizard, the Mail page, the setup's phone step). The Server page lists those that are set. chiro
+keeps them in `/data/secrets.age`, encrypted with the master key. They are write-only: the web app
+shows where
 each comes from and when it changed, never a value. Every change is a record in the audit log
 (`tool: secret`, without the value) and a push to your phone.
 

@@ -154,6 +154,12 @@ repository and needs Java 25). After that, its **Setup** page goes through the r
 skippable: the tiers, the services, your phone, an AI client and backups. The Overview keeps a
 checklist until they are done or you hide it.
 
+On a phone, open the https address and install chiro on the home screen. Installed from Chrome on
+Android, it appears in the system's share menu: a scanner app's PDF or a mail's attachment goes from
+there into the inbox once you tap **Add to the inbox**. Safari on iPhone and iPad has no share menu
+entry for web apps; there you add files and photos on the Inbox page.
+[operations.md](operations.md#sharing-to-chiro-from-another-app) says more.
+
 A folder that already holds a chiro vault (a restored backup, or one made with `chiro init`) gets no
 setup link: the log's last line says `Sign-in: no passkey yet`, and its first passkey comes from the
 shell, `docker compose exec chiro chiro passkeys enroll /vault --name Laptop`, which prints a link

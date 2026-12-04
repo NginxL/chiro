@@ -4,7 +4,7 @@ import { useLoad } from '../hooks.ts'
 import { KeyField, KeySource, StoreNotice } from '../keys.tsx'
 import { ServiceList } from '../services.tsx'
 import type { ServerView } from '../types.ts'
-import { ErrorBox, Loading, Notice, PageHeader } from '../ui.tsx'
+import { ErrorBox, Link, Loading, Notice, PageHeader } from '../ui.tsx'
 
 /**
  * How this instance is configured, in one place: the services and where each setting comes
@@ -85,8 +85,13 @@ export default function Server() {
       <section className="panel" aria-labelledby="server-keys">
         <h2 id="server-keys">Keys and passwords</h2>
         <p className="muted">
-          Set here, each is kept encrypted with chiro’s master key, never shown again, and every change is in the audit
-          log and on your phone. One set in the environment comes first, also as <code>NAME_FILE</code> (Docker secrets).
+          Those that are set. Each is set where it is used: an AI provider’s key on its card in{' '}
+          <Link to="/ai">AI providers</Link>, the backups’ password and accounts in{' '}
+          <Link to="/backups">Backups</Link>, a mail account’s password on its card in <Link to="/mail">Mail</Link>, an
+          ntfy token in the setup’s <Link to="/setup?step=phone">phone step</Link>.
+          Set in the web app, each is kept encrypted with chiro’s master key, never shown again, and every change is in
+          the audit log and on your phone. One set in the environment comes first, also as <code>NAME_FILE</code> (Docker
+          secrets), and can be moved here.
         </p>
         <dl className="facts">
           <dt>Master key</dt>
@@ -106,13 +111,17 @@ export default function Server() {
           )}
         </dl>
         <StoreNotice store={k.store} />
-        <ul className="key-fields server-keys">
-          {k.secrets.map((x) => (
-            <li key={x.name}>
-              <KeyField secret={x} store={k.store} label={<code>{x.name}</code>} onChanged={() => server.reload()} />
-            </li>
-          ))}
-        </ul>
+        {k.secrets.length === 0 ? (
+          <p className="muted">None is set yet.</p>
+        ) : (
+          <ul className="key-fields server-keys">
+            {k.secrets.map((x) => (
+              <li key={x.name}>
+                <KeyField secret={x} store={k.store} label={<code>{x.name}</code>} onChanged={() => server.reload()} />
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     </>
   )

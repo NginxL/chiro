@@ -26,7 +26,8 @@ one gate that limits what it sees and turns every change it wants into a plan yo
   suggestion of where they belong, learned from what you filed before. Optionally a model reviews the suggestions, on redacted
   text: Claude, or one at a provider you choose.
 - **Search** by words and, with [Ollama](https://ollama.com), by meaning.
-- **A web app** for one owner, signed in with passkeys, installable on a phone.
+- **A web app** for one owner, signed in with passkeys, installable on a phone. On Android it is in
+  the share menu, so a scanner app's PDF goes from there into the inbox.
 - **An AI gateway (MCP)** for Claude Desktop, Claude Code or a local agent. Each client has a tier
   limit: it sees Open documents in full, Redacted ones with names, IBANs and addresses replaced,
   Ask ones only after you approve on your phone, and Sealed ones never. Clients only read; what

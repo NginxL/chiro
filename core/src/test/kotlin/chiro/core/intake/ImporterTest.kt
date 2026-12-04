@@ -12,6 +12,7 @@ import chiro.core.vault.FileNames
 import chiro.core.vault.Location
 import chiro.core.vault.VaultScanner
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.jupiter.api.Assumptions.assumeFalse
 import java.nio.file.Path
 import java.text.Normalizer
 import java.time.LocalDate
@@ -26,6 +27,7 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -292,6 +294,42 @@ class ImporterTest {
         // Three files with the same name in the inbox are numbered, not stuck.
         assertEquals(3, items.map { it.name }.toSet().size, items.map { it.name }.toString())
         assertEquals(1, preview.inbox.byCategory.size)
+    }
+
+    /**
+     * A file's name is a stranger's words. The head chiro writes beside the file opens no template
+     * command with them; a Markdown document's own head is its author's, and stays as it is.
+     */
+    @Test
+    fun `a file's name opens no template command in the head of its notes file`() {
+        assumeFalse(System.getProperty("os.name").startsWith("Windows"), "a file's name takes no < there")
+        put(
+            "2026-01-05 <% tp.user.run() %> Rechnung.pdf",
+            "10-19 Finanzen/11 Bank & Depot/11.01 Hanse Direktbank/2026-01-31 Hanse Direktbank - Kontoauszug Januar 2026.pdf",
+        )
+        put("Vorlage.md", text = "---\ntitle: <% tp.file.title %>\n---\nMeine Vorlage.\n")
+        val service = VaultService(vault).also { it.sync() }
+        val importer = Importer(service, old)
+        val (file, note) = importer.preview().items.partition { it.relative.endsWith(".pdf") }
+        assertEquals(JsonPrimitive("< % tp.user.run() %> Rechnung"), file.single().set["title"])
+        assertEquals(JsonPrimitive("2026-01-05 < % tp.user.run() %> Rechnung.pdf"), file.single().set["imported_from"])
+        assertFalse(
+            file
+                .single()
+                .set.values
+                .any { "<%" in it.toString() },
+            file.single().set.toString(),
+        )
+        assertEquals(JsonPrimitive("<% tp.file.title %>"), note.single().set["title"])
+
+        importer.propose().forEach { service.apply(it.id) }
+        val imported =
+            service.snapshot!!.documents.single {
+                it.meta.raw["imported_from"]
+                    .toString()
+                    .endsWith(".pdf")
+            }
+        assertFalse("<%" in vault.resolve(imported.notesPath!!).readText())
     }
 
     /** An imported PDF is checked like any arrival; the plan says why it is flagged. */

@@ -4,10 +4,15 @@ import chiro.core.service.VaultService
 import chiro.server.web.NO_VAULT
 import chiro.server.web.sentence
 import chiro.server.web.sentences
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.routing.get
@@ -67,6 +72,31 @@ class ApplicationTest {
             // The two the web app asks first still answer.
             assertEquals(HttpStatusCode.OK, client.get("/api/status").status)
             assertContains(client.get("/api/session").bodyAsText(), "\"vault\":\"none\"")
+        }
+
+    @Test
+    fun `a share that reaches the server is not read, and leads to the page that asks for it again`() =
+        testApplication {
+            application { chiroModule() }
+            val response =
+                createClient { followRedirects = false }.post("/inbox/shared") {
+                    setBody(
+                        MultiPartFormDataContent(
+                            formData {
+                                append(
+                                    "files",
+                                    "%PDF-1.4 a scan".toByteArray(),
+                                    Headers.build {
+                                        append(HttpHeaders.ContentType, "application/pdf")
+                                        append(HttpHeaders.ContentDisposition, "filename=\"Scan.pdf\"")
+                                    },
+                                )
+                            },
+                        ),
+                    )
+                }
+            assertEquals(HttpStatusCode.SeeOther, response.status)
+            assertEquals("/inbox/shared?missed=1", response.headers[HttpHeaders.Location])
         }
 
     @Test

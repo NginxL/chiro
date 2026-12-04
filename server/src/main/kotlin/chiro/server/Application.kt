@@ -65,6 +65,7 @@ import chiro.server.web.Workers
 import chiro.server.web.ownerApi
 import chiro.server.web.sentence
 import chiro.server.web.uploadLinkRoutes
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -85,9 +86,11 @@ import io.ktor.server.plugins.partialcontent.PartialContent
 import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.util.AttributeKey
@@ -691,6 +694,14 @@ fun Application.chiroModule(
             )
         }
 
+        // The web app's share target (manifest.webmanifest): its service worker keeps what another app
+        // shares in the browser, for the signed-in owner to add. A share that reaches the server came
+        // before the worker was there; nothing of it is read, and the web app's page asks for it again.
+        post(SHARE_PATH) {
+            call.response.header(HttpHeaders.Location, "$SHARE_PATH?missed=1")
+            call.respond(HttpStatusCode.SeeOther)
+        }
+
         // The web app. Paths of its own pages fall back to index.html.
         singlePageApplication {
             useResources = true
@@ -702,6 +713,9 @@ fun Application.chiroModule(
         }
     }
 }
+
+/** Where the web app's share target sends what another app shares with chiro. */
+internal const val SHARE_PATH = "/inbox/shared"
 
 /** What the owner sees when something fails that chiro did not expect. */
 internal const val UNEXPECTED = "chiro could not do this. Its log has the reason."

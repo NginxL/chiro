@@ -4,6 +4,7 @@ import java.nio.file.Path
 import java.time.LocalDate
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,5 +46,23 @@ class MailStateTest {
         assertFalse(key == MailIntake.ledgerKey("id", listOf("a", "c")))
         assertFalse(key == MailIntake.ledgerKey("anders", listOf("a", "b")))
         assertEquals("id", MailIntake.ledgerKey("id", emptyList()))
+    }
+
+    @Test
+    fun `a file that cannot be read is neither taken for an empty one nor written over`() {
+        val file = temp.resolve("mail.json")
+        file.writeText("{ \"accounts\": 7")
+        val store = MailStateStore(file)
+        val problem = store.unreadable()
+        assertTrue(problem != null && "cannot read mail.json" in problem, problem)
+        assertEquals(MailAccountState(), store.get("post"))
+        store.update("post") { it.copy(taken = 3) }
+        store.remember("schluessel", day)
+        // Kept for as long as chiro runs, and never in place of the file.
+        assertEquals(3, store.get("post").taken)
+        assertTrue(store.seen("schluessel"))
+        assertEquals("{ \"accounts\": 7", file.readText())
+        // A file that is not there is no problem: chiro has read no mail yet.
+        assertEquals(null, MailStateStore(temp.resolve("neu.json")).unreadable())
     }
 }

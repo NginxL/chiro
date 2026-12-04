@@ -567,7 +567,16 @@ export type MailPageView = {
   maxMegabytes: number
 }
 
-export type MailTestView = { ok: boolean; message: string; folders: string[]; authserv?: string | null }
+export type MailTestView = {
+  ok: boolean
+  message: string
+  folders: string[]
+  authserv?: string | null
+  /** How many of the `sampled` newest mails name `authserv`, and what others among them name instead. */
+  authservIn?: number
+  sampled?: number
+  authservOthers?: string[]
+}
 
 /** A chat of `clients.yaml` as the Chat page offers it. */
 export type ChatClientView = {
@@ -966,7 +975,7 @@ export type StoreView = {
   file?: string | null
 }
 
-/** `/api/keys`: the store, the master key, and every key and password chiro knows of. */
+/** `/api/keys`: the store, the master key, and the keys and passwords that are set (or have a problem). */
 export type KeysView = { store: StoreView; masterKey: KeyState; secrets: KeyState[] }
 
 /** The Server page: how this instance is configured. */

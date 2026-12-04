@@ -471,13 +471,29 @@ function AccountCard({
           {test && (
             <Notice kind={test.ok ? 'ok' : 'error'}>
               <span>{test.message}</span>
-              {test.authserv && test.authserv !== authserv.trim().toLowerCase() && (
+              {test.authserv && (test.authserv !== authserv.trim().toLowerCase() || (test.authservOthers ?? []).length > 0) && (
                 <span>
                   {' '}
-                  Its newest mails name <code>{test.authserv}</code> in front of their checks.{' '}
-                  <button type="button" className="small" onClick={() => setAuthserv(test.authserv ?? '')}>
-                    Use it
-                  </button>
+                  Of its {count(test.sampled ?? 0, 'newest mail')}, {test.authservIn ?? 0}{' '}
+                  {test.authservIn === 1 ? 'names' : 'name'} <code>{test.authserv}</code> in front of their checks.{' '}
+                  {(test.authservOthers ?? []).length > 0 && (
+                    <>
+                      Others name{' '}
+                      {(test.authservOthers ?? []).map((name, i) => (
+                        <span key={name}>
+                          {i > 0 && ', '}
+                          <code>{name}</code>
+                        </span>
+                      ))}
+                      . A mail can bring such a line of its own making: use a name only when you know it is your
+                      provider’s.{' '}
+                    </>
+                  )}
+                  {test.authserv !== authserv.trim().toLowerCase() && (
+                    <button type="button" className="small" onClick={() => setAuthserv(test.authserv ?? '')}>
+                      Use it
+                    </button>
+                  )}
                 </span>
               )}
               {test.folders.length > 0 && (

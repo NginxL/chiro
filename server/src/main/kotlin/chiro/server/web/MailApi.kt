@@ -1,6 +1,7 @@
 package chiro.server.web
 
 import chiro.core.config.SecretNames
+import chiro.core.config.StoreStatus
 import chiro.core.journal.AuditRecord
 import chiro.core.mail.MailAccount
 import chiro.core.mail.MailControl
@@ -126,6 +127,10 @@ data class MailTestView(
     val folders: List<String> = emptyList(),
     /** The name the provider signs its checks of senders with, as the newest mails have it. */
     val authserv: String? = null,
+    /** How many of the [sampled] newest mails have that name, and what others among them have instead. */
+    val authservIn: Int = 0,
+    val sampled: Int = 0,
+    val authservOthers: List<String> = emptyList(),
 )
 
 /**
@@ -160,7 +165,11 @@ internal fun Route.mailRoutes(context: OwnerContext) {
         if (settings.find(account.id) != null) {
             throw ApiException(HttpStatusCode.Conflict, "A mail account \"${account.id}\" exists already.")
         }
-        save(store, settings.copy(accounts = settings.accounts + account))
+        val next = checked(settings.copy(accounts = settings.accounts + account))
+        // A password the web app holds under this id was set for another account, one that is
+        // gone: a new account, at whatever server, does not sign in with it.
+        forgetPassword(context, account, "added")
+        store.save(next)
         // Whatever chiro knew under this id belonged to an account that is gone.
         context.mail?.forget(account.id)
         changed(context, account, "added", "${account.user} at ${account.host.trim()}")
@@ -179,16 +188,19 @@ internal fun Route.mailRoutes(context: OwnerContext) {
         // Its id stays: documents name it as their source, and the password's name is made from it.
         val account = cleaned(r, before.id)
         val settings = store.get()
-        save(store, settings.copy(accounts = settings.accounts.map { if (it.id == before.id) account else it }))
+        val next = checked(settings.copy(accounts = settings.accounts.map { if (it.id == before.id) account else it }))
         // A password set in the web app was set for one login at one server: an account pointed
-        // elsewhere does not take it along.
+        // elsewhere does not take it along. It goes before the new address is saved, so that no
+        // look and no test ever has the new address and the old password, and the address is not
+        // saved when the password could not be cleared.
         val moved = account.host.trim() != before.host.trim() || account.user != before.user
         val cleared =
-            if (moved && forgetPassword(context, before)) {
+            if (moved && forgetPassword(context, before, "changed")) {
                 " Its password was set here for the old login and is cleared: set it again for the new one."
             } else {
                 ""
             }
+        store.save(next)
         // Another mailbox: how far chiro had read the old one says nothing about it.
         if (moved) context.mail?.forget(before.id)
         if (account != before) changed(context, account, "changed", what(before, account))
@@ -199,7 +211,14 @@ internal fun Route.mailRoutes(context: OwnerContext) {
         val account = own(store, call.parameters["id"])
         save(store, store.get().let { s -> s.copy(accounts = s.accounts.filterNot { it.id == account.id }) })
         context.mail?.forget(account.id)
-        val cleared = if (forgetPassword(context, account)) " Its password in the web app is cleared too." else ""
+        // The account goes whether or not its password can: an account added under this id later
+        // clears what is left before it is saved.
+        val cleared =
+            try {
+                if (forgetPassword(context, account, "removed")) " Its password in the web app is cleared too." else ""
+            } catch (e: ApiException) {
+                " Its password in the web app could not be cleared; no other account will use it."
+            }
         changed(context, account, "removed", "chiro reads no mail from it any more")
         call.respond(Done(message = "Removed ${account.name}. The documents it brought stay.$cleared"))
     }
@@ -244,7 +263,15 @@ internal fun Route.mailRoutes(context: OwnerContext) {
                             )
                         }
                     }
-                MailTestView(missing.isEmpty(), said, found.folders, found.authserv)
+                MailTestView(
+                    missing.isEmpty(),
+                    said,
+                    found.folders,
+                    found.authserv,
+                    found.authservIn,
+                    found.sampled,
+                    found.authservOthers,
+                )
             } catch (e: MailFailure) {
                 // Its words are chiro's own, with the password blanked.
                 MailTestView(false, sentence(e.message ?: "The test failed."))
@@ -277,9 +304,14 @@ private fun save(
     store: MailSettingsStore,
     settings: MailSettings,
 ) {
+    store.save(checked(settings))
+}
+
+/** [settings], or the answer 400 with what is wrong with them. */
+private fun checked(settings: MailSettings): MailSettings {
     val problems = settings.problems()
     if (problems.isNotEmpty()) throw ApiException(HttpStatusCode.BadRequest, problems.joinToString(" "))
-    store.save(settings)
+    return settings
 }
 
 /** The request as an account with [id], its texts trimmed; what is wrong with it is said when it is saved. */
@@ -376,14 +408,43 @@ private fun changed(
     )
 }
 
-/** Clears [account]'s password in the web app, with an audit record and a push; false when it had none there. */
+/**
+ * Clears [account]'s password in the web app, with an audit record and a push; false when it had
+ * none there. When it may have one that cannot be cleared, the account is not [change]: the
+ * answer is 409, and the caller saves nothing. That is so too while the web app's store cannot be
+ * read: none of its values is in use then, but one for this account would be again once it opens.
+ */
 private fun forgetPassword(
     context: OwnerContext,
     account: MailAccount,
+    change: String,
 ): Boolean {
     val name = SecretNames.mailPassword(account.id)
-    if (name !in context.secretResolver.stored()) return false
-    return runCatching { changeSecret(context, name, null) != null }.getOrDefault(false)
+    val resolver = context.secretResolver
+    val refused = { why: String ->
+        ApiException(HttpStatusCode.Conflict, "${account.name} was not $change: $why")
+    }
+    val status = resolver.status()
+    if (status.state == StoreStatus.NO_DATA_FOLDER || status.state == StoreStatus.NO_KEY) return false
+    if (!status.ready) {
+        throw refused(
+            "chiro cannot read the keys and passwords set in the web app now, so it cannot clear one this " +
+                "account may have there. The Server page says what to do.",
+        )
+    }
+    if (name !in resolver.stored()) return false
+    val failed = "the password the web app holds for it could not be cleared. Try again."
+    try {
+        changeSecret(context, name, null)
+    } catch (e: ApiException) {
+        throw refused(failed)
+    } catch (e: Exception) {
+        // Whatever it was, its text may name a path: only that it failed is said.
+        throw refused(failed)
+    }
+    // Cleared here, or by someone else in the meantime: either way no account signs in with it now.
+    if (!resolver.status().ready || name in resolver.stored()) throw refused(failed)
+    return true
 }
 
 private fun view(

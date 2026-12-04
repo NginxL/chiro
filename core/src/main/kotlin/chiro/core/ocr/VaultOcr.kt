@@ -69,8 +69,13 @@ data class OcrResult(
                 else -> "${text.length} characters"
             }
 
-    /** The operation that puts this result in place for document [doc]. */
-    fun op(doc: String) = Ocr(doc, input, pdf = pdf, text = if (pdf == null && found) text else null, flags = flags)
+    /**
+     * The operation that puts this result in place for document [doc]. Text that goes into the
+     * notes file goes there as the characters it is ([OcrText.inert]); [text] stays as OCR read
+     * it, for the checks and the suggestion.
+     */
+    fun op(doc: String) =
+        Ocr(doc, input, pdf = pdf, text = if (pdf == null && found) OcrText.inert(text) else null, flags = flags)
 }
 
 /**

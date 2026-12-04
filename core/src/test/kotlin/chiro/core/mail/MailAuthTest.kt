@@ -119,6 +119,17 @@ class MailAuthTest {
         assertFalse(verified("$provider; dkim=pass header.d=example"))
         assertFalse(verified("$provider; dkim=fail header.d=$domain; spf=fail smtp.mailfrom=$domain"))
         assertFalse(verified("$provider; none"))
+        // "No policy" for another domain: the provider read another From than chiro does.
+        assertTrue(verified("$provider; dkim=pass header.d=$domain; dmarc=none header.from=$domain"))
+        assertFalse(verified("$provider; dkim=pass header.d=$domain; dmarc=none header.from=versand.example"))
+        assertFalse(
+            verified(
+                "$provider; spf=pass smtp.mailfrom=bounce@$domain; dmarc=bestguesspass header.from=versand.example",
+            ),
+        )
+        assertFalse(
+            verified("$provider; dmarc=pass header.from=$domain; dmarc=none header.from=versand.example"),
+        )
     }
 
     @Test

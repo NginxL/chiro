@@ -2,6 +2,7 @@ package chiro.core.plan
 
 import chiro.core.journal.JournalEvent
 import chiro.core.service.VaultService
+import chiro.core.vault.Document
 import chiro.core.vault.Frontmatter
 import chiro.core.vault.Location
 import chiro.core.vault.VaultScanner
@@ -137,6 +138,50 @@ class PlanEngineTest {
         service.apply(undo.id)
         assertEquals(strom, doc(bill).location.folder)
         assertEquals(4, service.journal()!!.read().size) // move, rename, rename back, move back
+    }
+
+    /**
+     * A note program's plugin can run a template command in a note that appears in its folder. A
+     * title can come from a stranger's text, from a file's name or from a client: beside a file, no
+     * value a plan sets opens such a command. A Markdown document's head is its author's.
+     */
+    @Test
+    fun `a value set in a notes file beside a file opens no template command`() {
+        val bill = id("electricity-annual-2025")
+        val notes = vault.resolve("$strom/2026-02-14 Stadtwerke Musterstadt - Jahresabrechnung Strom 2025.pdf.md")
+        val command = "<%* tp.user.run() %>"
+        val set =
+            mapOf(
+                "title" to JsonPrimitive("Strom $command"),
+                "correspondent" to JsonPrimitive(command),
+                "tags" to buildJsonArray { add(JsonPrimitive("a<%b")) },
+            )
+        val plan = service.propose(listOf(SetMetadata(bill, set = set)), "user")
+        service.apply(plan.id)
+        assertFalse("<%" in notes.readText(), notes.readText())
+        val head = Frontmatter.parse(notes.readText())!!.data
+        assertEquals("Strom < %* tp.user.run() %>", head["title"])
+        assertEquals("< %* tp.user.run() %>", head["correspondent"])
+        assertEquals(listOf("a< %b"), head["tags"])
+        assertEquals("Strom < %* tp.user.run() %>", doc(bill).meta.title)
+
+        val markdown = service.snapshot!!.documents.first { it.kind == Document.Kind.MARKDOWN }
+        service.apply(
+            service
+                .propose(
+                    listOf(
+                        SetMetadata(
+                            markdown.meta.id!!,
+                            set =
+                                mapOf(
+                                    "title" to JsonPrimitive(command),
+                                ),
+                        ),
+                    ),
+                    "user",
+                ).id,
+        )
+        assertEquals(command, Frontmatter.parse(vault.resolve(markdown.path).readText())!!.data["title"])
     }
 
     @Test

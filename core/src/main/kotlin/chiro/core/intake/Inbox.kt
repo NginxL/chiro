@@ -14,6 +14,7 @@ import chiro.core.plan.SetMetadata
 import chiro.core.policy.Policies
 import chiro.core.policy.TierResolver
 import chiro.core.service.VaultService
+import chiro.core.text.NoteText
 import chiro.core.text.TextExtractor
 import chiro.core.util.Ulid
 import chiro.core.vault.Document
@@ -326,7 +327,10 @@ class Inbox(
                     fields.correspondent?.let { put("${side}_correspondent", JsonPrimitive(it)) }
                     if (fields.tags.isNotEmpty()) put("${side}_tags", JsonArray(fields.tags.map { JsonPrimitive(it) }))
                 }
-            }.mapKeys { NotesMeta.SUGGESTED + it.key }
+            }.entries
+                // A suggestion is made of the document's own words (a letterhead, a classifier's
+                // answer to its text): in the head of a notes file none starts a template command.
+                .associate { (key, value) -> NotesMeta.SUGGESTED + key to NoteText.inert(value) }
 
         /** The prefixes of a suggestion's keys for what the classifier said and the rules' values it replaced. */
         const val CLASSIFIER = "classifier"

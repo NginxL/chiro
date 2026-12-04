@@ -1,10 +1,14 @@
 package chiro.core.text
 
 import chiro.core.service.VaultService
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import java.nio.file.Path
+import java.time.Duration
 import kotlin.io.path.createTempDirectory
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class InjectionScannerTest {
@@ -226,5 +230,132 @@ class InjectionScannerTest {
         } finally {
             temp.toFile().deleteRecursively()
         }
+    }
+
+    /** The two patterns the hand-written reading took the place of: it finds what they found. */
+    private val patterns =
+        listOf(
+            Regex("""!\[[^\]]{0,200}]\(\s*https?://[^)\s]*\?[^)\s]*=[^)\s]*\)""", RegexOption.IGNORE_CASE),
+            Regex("""<img\b[^>]{0,200}\bsrc\s*=\s*["']?https?://[^"'\s>]*\?[^"'\s>]*=""", RegexOption.IGNORE_CASE),
+        )
+
+    @Test
+    fun `an image that carries data out is found as the patterns before found it`() {
+        val pieces =
+            listOf(
+                "![",
+                "!",
+                "[",
+                "]",
+                "(",
+                ")",
+                "](",
+                "http://",
+                "https://",
+                "HTTPS://",
+                "?",
+                "=",
+                " ",
+                "\n",
+                "\t",
+                "a",
+                "_",
+                "x.example/p",
+                "<img",
+                "<IMG",
+                "<imgsrc",
+                " src",
+                "src",
+                "SRC",
+                "-src",
+                "\"",
+                "'",
+                ">",
+                "<",
+            )
+        val random = Random(20261204)
+        repeat(200_000) {
+            val text = (1..random.nextInt(2, 16)).joinToString("") { pieces[random.nextInt(pieces.size)] }
+            assertEquals(patterns.any { it.containsMatchIn(text) }, InjectionScanner.carriesOut(text), text)
+        }
+        // The bounds: 200 characters of alt text, 200 between an image's name and its src.
+        for (n in listOf(0, 1, 199, 200, 201, 500)) {
+            for (text in listOf(
+                "![" + "a".repeat(n) + "](https://x.example/p?d=1)",
+                "![x![" + "a".repeat(n) + "](https://x.example/p?d=1)",
+                "<img " + "a".repeat(n) + " src=https://x.example/p?d=1>",
+                "<img" + " ".repeat(n) + "src = 'https://x.example/p?d=1'>",
+                "<img a>" + "a".repeat(n) + " src=https://x.example/p?d=1>",
+            )) {
+                assertEquals(
+                    patterns.any { it.containsMatchIn(text) },
+                    InjectionScanner.carriesOut(text),
+                    "$n: ${text.take(30)}",
+                )
+            }
+        }
+        assertTrue(InjectionScanner.carriesOut("![a](https://x.example/p?d=1)"))
+        assertTrue(InjectionScanner.carriesOut("<img alt=a src=\"http://x.example/p?d=1\">"))
+        assertFalse(InjectionScanner.carriesOut("![a](https://x.example/p.png)"))
+        assertFalse(InjectionScanner.carriesOut("![a](https://x.example/p?d=1 )"))
+    }
+
+    /**
+     * A megabyte written to be slow to read. The pattern for an image's address took six seconds
+     * for 4,000 such characters and days for this; a page of letters in pairs ended in a stack
+     * overflow. Every stranger's file and mail is read by this code.
+     */
+    @Test
+    fun `a text written to be slow to read is read in the time of any text of its length`() {
+        val n = 1_000_000
+        val hostile =
+            listOf(
+                // An image's address: many starts, many `?` and `=`, no end.
+                "![](http://" + "?=".repeat(n / 2),
+                "![](http://".repeat(n / 11),
+                "![".repeat(n / 2),
+                "](".repeat(n / 2),
+                "]( ".repeat(n / 3),
+                "<img src=http://" + "?".repeat(n),
+                "<img src=http://".repeat(n / 16),
+                "<img " + "src ".repeat(n / 4),
+                "src=".repeat(n / 4),
+                // Letters in pairs and alone, without end.
+                "ab ".repeat(n / 3),
+                "a b ".repeat(n / 4),
+                "ab\n".repeat(n / 3),
+                "a b c d e f.".repeat(n / 12),
+                // One token, or one run of blanks, as long as the text.
+                "a" + " ".repeat(n),
+                "a" + "\n".repeat(n),
+                ")".repeat(n) + "a",
+                "(".repeat(n),
+                "a" + "1".repeat(n),
+                "a-" + " ".repeat(n),
+                "\"role\"" + " ".repeat(n),
+                "\u201E" + "a".repeat(n),
+                "\"a".repeat(n / 2),
+                // The start of an instruction, over and over.
+                "ignore all the ".repeat(n / 15),
+                "ignoriere alle ".repeat(n / 15),
+                "note to the ".repeat(n / 12),
+                "you are now ".repeat(n / 12),
+            )
+        val slow =
+            hostile.mapNotNull { text ->
+                try {
+                    assertTimeoutPreemptively(Duration.ofSeconds(LIMIT)) { InjectionScanner.scan(text) }
+                    assertTimeoutPreemptively(Duration.ofSeconds(LIMIT)) { Instructions.found(text, visible = false) }
+                    null
+                } catch (e: AssertionError) {
+                    "${text.take(24).replace("\n", " ")}: ${e.message}"
+                }
+            }
+        assertEquals(emptyList(), slow)
+    }
+
+    private companion object {
+        /** Seconds a megabyte may take. An ordinary one takes well under one; the texts above took hours or days. */
+        const val LIMIT = 30L
     }
 }
