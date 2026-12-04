@@ -1,6 +1,7 @@
 package chiro.core.mail
 
 import chiro.core.text.NoteText
+import chiro.core.vault.FileNames
 import java.text.Normalizer
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -23,10 +24,15 @@ data class MailText(
     /** Whether the mail's text is longer than what chiro kept of it. */
     val cut: Boolean,
     /**
-     * Whether the mail's HTML holds more styles, or more hidden text, than chiro reads: its text
-     * may then be hidden from a reader, and is checked as hidden text is.
+     * Whether the mail's HTML holds more styles than chiro reads: its text may then be hidden from
+     * a reader, and is checked as hidden text is.
      */
     val strained: Boolean = false,
+    /**
+     * Whether the mail holds more text it shows no reader than chiro read of it ([hidden], [other]):
+     * what lies behind the cut was checked by nothing.
+     */
+    val unread: Boolean = false,
 ) {
     /** Head and body as plain lines, for a printed page. */
     val plain: String
@@ -46,8 +52,21 @@ data class MailText(
                     body.lines().map { escape(it) } + cutLine()
             val text = lines.joinToString("\n").trim()
             if (text.length <= MAX_MARKDOWN) return text
-            return text.take(MAX_MARKDOWN).substringBeforeLast('\n') + "\n\n" + CUT
+            return cut(text) + "\n\n" + CUT
         }
+
+    /**
+     * The first [MAX_MARKDOWN] characters of [text], up to the end of a line where one ends near
+     * there: one long line is cut in the line, not left out. Never half of a character that is
+     * two, and never the backslash alone of an escaped character.
+     */
+    private fun cut(text: String): String {
+        val most = FileNames.whole(text, MAX_MARKDOWN)
+        val line = most.lastIndexOf('\n')
+        if (line >= most.length - LAST_LINE) return most.substring(0, line)
+        val backslashes = most.length - most.trimEnd('\\').length
+        return if (backslashes % 2 == 1) most.dropLast(1) else most
+    }
 
     private fun cutLine(): List<String> = if (cut) listOf("", CUT) else emptyList()
 
@@ -55,6 +74,15 @@ data class MailText(
         /** The most characters of a mail's text chiro keeps, and of the Markdown made of them. */
         const val MAX_BODY = 200_000
         const val MAX_MARKDOWN = 280_000
+
+        /** How far back from the cut a line's end is looked for. */
+        private const val LAST_LINE = 2_000
+
+        /**
+         * The most characters chiro reads of the text a mail shows no reader. More than of the
+         * text it keeps: this text is only checked, and a check that stops early is none.
+         */
+        const val MAX_UNSEEN = 1_000_000
 
         /** The most addresses a line of the head names. */
         private const val MAX_ADDRESSES = 10
@@ -73,13 +101,20 @@ data class MailText(
             val other = mutableListOf<String>()
             var cut = mail.body?.cut == true
             var strained = false
+            // A text part cut or left out at the parser's limit may be one no reader is shown.
+            var unread = cut
 
             fun read(
                 part: MailBody.Text,
                 into: MutableList<String>,
             ) {
                 if (!part.html) {
-                    into += lines(part.text)
+                    val read = lines(part.text)
+                    into += read
+                    // Cut where the text was: what a reader is not shown lies unread behind it.
+                    if (into !== shown && (part.text.length > MailHtml.MAX_HTML || read.length >= MailHtml.MAX_TEXT)) {
+                        unread = true
+                    }
                     return
                 }
                 val read = MailHtml.text(part.text)
@@ -87,6 +122,7 @@ data class MailText(
                 hidden += read.hidden
                 if (into === shown && read.cut) cut = true
                 if (read.strained) strained = true
+                if (read.unread || (into !== shown && read.cut)) unread = true
             }
             mail.body?.shown?.forEach { read(it, shown) }
             mail.body?.unseen?.forEach { read(it, other) }
@@ -99,13 +135,16 @@ data class MailText(
                     mail.date?.let { add("Date" to DATE.format(it.atZone(zone))) }
                     add("Subject" to (mail.subject ?: "(none)"))
                 }
+            val concealed = hidden.filter { it.isNotBlank() }.joinToString("\n")
+            val beside = other.filter { it.isNotBlank() }.joinToString("\n")
             return MailText(
                 head,
-                body.take(MAX_BODY),
-                hidden.filter { it.isNotBlank() }.joinToString("\n").take(MAX_BODY),
-                other.filter { it.isNotBlank() }.joinToString("\n").take(MAX_BODY),
+                FileNames.whole(body, MAX_BODY),
+                concealed.take(MAX_UNSEEN),
+                beside.take(MAX_UNSEEN),
                 cut = cut || body.length > MAX_BODY,
                 strained = strained,
+                unread = unread || concealed.length > MAX_UNSEEN || beside.length > MAX_UNSEEN,
             )
         }
 

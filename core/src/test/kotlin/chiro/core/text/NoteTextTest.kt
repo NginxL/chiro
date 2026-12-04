@@ -23,6 +23,13 @@ class NoteTextTest {
                 "# Rechnung #1124" to "\\# Rechnung \\#1124",
                 "\$x\$" to "\\\$x\\\$",
                 "**fett**" to "\\*\\*fett\\*\\*",
+                // Underscores make bold as stars do; a line drawn of them to write on makes nothing.
+                "- __From:__ bank@beispiel.example" to "- \\_\\_From:\\_\\_ bank@beispiel.example",
+                "a__b" to "a\\_\\_b",
+                "___fett___" to "\\_\\_\\_fett\\_\\_\\_",
+                "Name: ________ Datum: ____" to "Name: ________ Datum: ____",
+                "____" to "____",
+                "datei_name_2026.pdf" to "datei_name_2026.pdf",
                 "---" to "\\---",
                 "====" to "\\====",
                 "a \\[b]" to "a \\\\\\[b]",

@@ -216,22 +216,15 @@ class MailIntake(
                 "the mail's text reads like instructions to a model"
                     .takeIf {
                         InjectionScanner.scan(text.body).isNotEmpty() ||
-                            InjectionScanner.scan(text.other).isNotEmpty() ||
                             // Where chiro could not read all of a mail's styles, what it counts as
                             // seen may be hidden from a reader: the patterns for hidden text read it too.
-                            (
-                                text.strained &&
-                                    (
-                                        Instructions.found(text.body, visible = false) ||
-                                            Instructions.found(text.other, visible = false)
-                                    )
-                            )
+                            (text.strained && Instructions.found(text.body, visible = false))
                     },
-                "text the mail hides from its reader reads like instructions to a model"
-                    .takeIf {
-                        InjectionScanner.scan(text.hidden).isNotEmpty() ||
-                            Instructions.found(text.hidden, visible = false)
-                    },
+                // The HTML's hidden text, and the plain text beside it that a mail program does not show.
+                "text the mail shows no reader reads like instructions to a model"
+                    .takeIf { unseenAims(text.hidden) || unseenAims(text.other) },
+                "the mail holds more text it shows no reader than chiro reads, and what was not read was not checked"
+                    .takeIf { text.unread },
             )
         return FileNames.nfc(name) to
             Importer.Given(
@@ -244,6 +237,10 @@ class MailIntake(
                 date = dated?.let { LocalDate.ofInstant(it, zone) },
             )
     }
+
+    /** Whether [text], which no reader of the mail is shown, reads as written for a model: by the patterns for hidden text too. */
+    private fun unseenAims(text: String): Boolean =
+        text.isNotBlank() && (InjectionScanner.scan(text).isNotEmpty() || Instructions.found(text, visible = false))
 
     /** `stem.ext`, or `stem (2).ext` when an attachment has that name. */
     private fun free(

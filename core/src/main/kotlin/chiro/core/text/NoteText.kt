@@ -20,16 +20,29 @@ object NoteText {
      * goes before what would start markup: a link, a picture or an embed (`[`), an element (`<`),
      * a tag or a heading (`#`), code (a backtick, or tildes in a row), a formula (`$`), an
      * Obsidian comment (`%%`), a template command (`<%`), and a field a note's queries would read
-     * (`key:: value`). Stars in a row are kept from making bold.
+     * (`key:: value`). Stars in a row are kept from making bold, and so are underscores in a row
+     * that touch a word: a line drawn of them to write on (`Name: ______`) stays as it is.
      *
      * The list names what starts markup, not every sign: a text with a backslash before each
      * full stop and comma would be found by no search of the vault's files.
      */
     fun escape(line: String): String {
         val out = StringBuilder(line.length + 16)
-        for ((i, c) in line.withIndex()) {
+        var i = 0
+        while (i < line.length) {
+            val c = line[i]
             val before = line.getOrNull(i - 1)
             val after = line.getOrNull(i + 1)
+            if (c == '_' && after == '_') {
+                // A run of underscores makes bold where it touches a word on either side.
+                var end = i
+                while (end < line.length && line[end] == '_') end++
+                val touches =
+                    (before != null && !before.isWhitespace()) || (end < line.length && !line[end].isWhitespace())
+                repeat(end - i) { out.append(if (touches) "\\_" else "_") }
+                i = end
+                continue
+            }
             val markup =
                 when (c) {
                     '\\', '`', '[', '<', '#', '$' -> true
@@ -41,6 +54,7 @@ object NoteText {
                 }
             if (markup) out.append('\\')
             out.append(c)
+            i++
         }
         // A line of dashes or of equals signs makes a heading of the line above it.
         return if (RULE.matches(out)) "\\$out" else out.toString()
