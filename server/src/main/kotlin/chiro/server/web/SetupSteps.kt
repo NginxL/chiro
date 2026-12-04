@@ -2,6 +2,8 @@ package chiro.server.web
 
 import chiro.core.clients.ClientRegistry
 import chiro.core.config.DataDir
+import chiro.core.config.SecretNames
+import chiro.core.config.StoreStatus
 import chiro.core.knownsecrets.KnownSecretsUnavailable
 import chiro.core.policy.Policies
 import io.ktor.http.HttpStatusCode
@@ -192,25 +194,38 @@ internal fun services(context: OwnerContext): List<ServiceView> {
         return ServiceView(id, state, status, variables, source.takeIf { state != "off" })
     }
     val publicUrl = context.publicUrl
+    // The master key: it keeps the keys and passwords set in the web app, and the known-secrets list.
+    val store = context.secretResolver.status()
     val secrets =
         when {
-            !context.secrets.configured -> ServiceView("secrets", "off", null, listOf("CHIRO_SECRETS_KEY"))
+            env.problems[SecretNames.MASTER_KEY] != null ->
+                ServiceView("secrets", "problem", env.problems[SecretNames.MASTER_KEY], listOf(SecretNames.MASTER_KEY))
+            store.state == StoreStatus.LOCKED ->
+                ServiceView("secrets", "problem", store.message, listOf(SecretNames.MASTER_KEY))
+            !context.secrets.configured -> ServiceView("secrets", "off", null, listOf(SecretNames.MASTER_KEY))
             else ->
                 try {
+                    val entries =
+                        context.secrets
+                            .current()
+                            .entries.size
+                    val stored = context.secretResolver.stored().size
                     ServiceView(
                         "secrets",
                         "on",
-                        "${context.secrets.current().entries.size} entries",
-                        listOf("CHIRO_SECRETS_KEY"),
-                        env.source("CHIRO_SECRETS_KEY"),
+                        "$stored set in the web app, $entries known ${if (entries == 1) "secret" else "secrets"}",
+                        listOf(SecretNames.MASTER_KEY),
+                        env.source(SecretNames.MASTER_KEY),
                     )
                 } catch (e: KnownSecretsUnavailable) {
-                    ServiceView("secrets", "problem", "unusable: ${e.message}", listOf("CHIRO_SECRETS_KEY"))
+                    ServiceView("secrets", "problem", "unusable: ${e.message}", listOf(SecretNames.MASTER_KEY))
                 }
         }
-    val anthropic = listOf("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN").any { context.environment[it] != null }
+    val keys = context.secretResolver.environment()
+    val anthropic = listOf("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN").any { keys[it] != null }
     val classifier = if (context.setup.blank) null else runCatching { context.classifier() }.getOrNull()
     return listOf(
+        secrets,
         ServiceView(
             "address",
             when {
@@ -236,8 +251,7 @@ internal fun services(context: OwnerContext): List<ServiceView> {
             listOf("CHIRO_OLLAMA_URL", "CHIRO_EMBED_MODEL"),
             env.source("CHIRO_OLLAMA_URL"),
         ),
-        secrets,
-        context.environment.problems["CHIRO_NTFY_TOKEN"].let { problem ->
+        keys.problems["CHIRO_NTFY_TOKEN"].let { problem ->
             ServiceView(
                 "pushes",
                 when {
@@ -270,7 +284,7 @@ internal fun services(context: OwnerContext): List<ServiceView> {
         listOf(
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
-        ).firstNotNullOfOrNull { context.environment.problems[it] }.let { problem ->
+        ).firstNotNullOfOrNull { keys.problems[it] }.let { problem ->
             ServiceView(
                 "classifier",
                 when {

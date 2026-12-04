@@ -1,6 +1,8 @@
 package chiro.server
 
 import chiro.core.config.Environment
+import chiro.core.config.SecretResolver
+import chiro.core.config.SecretStore
 import chiro.core.knownsecrets.Age
 import chiro.core.knownsecrets.KnownSecretsSource
 import chiro.core.service.VaultService
@@ -16,6 +18,7 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.isRegularFile
+import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -208,6 +211,31 @@ class KeysApiTest {
             assertEquals(HttpStatusCode.Conflict, refused.status)
             assertContains(refused.bodyAsText(), "chiro keygen")
             assertFalse(data.resolve("secrets.age").isRegularFile())
+        }
+
+    @Test
+    fun `a store the master key does not open is left alone, and every page says what to do`() =
+        testApplication {
+            // Made with another key: one chiro had before, say.
+            SecretResolver(
+                Environment.of(mapOf("CHIRO_SECRETS_KEY" to Age.generateIdentity())),
+                SecretStore(data.resolve("secrets.age")),
+            ).set("ANTHROPIC_API_KEY", anthropic)
+            val before = data.resolve("secrets.age").readBytes()
+            chiro(mapOf("CHIRO_SECRETS_KEY" to key))
+            startApplication()
+            val owner = signedIn(vault, data)
+
+            assertEquals("locked", owner.json("/api/keys").obj["store"]!!.str("state"))
+            assertContains(owner.json("/api/counts").obj.str("keysLocked")!!, "made with another key")
+            val services = owner.json("/api/setup/services").jsonArray.associate { it.str("id")!! to it.obj }
+            assertEquals("problem", services.getValue("secrets").str("state"))
+            assertEquals(null, owner.keys().getValue("ANTHROPIC_API_KEY").str("source"))
+
+            val refused = owner.post("/api/keys/ANTHROPIC_API_KEY", """{"value":"$anthropic-new"}""")
+            assertEquals(HttpStatusCode.Conflict, refused.status)
+            assertTrue(data.resolve("secrets.age").readBytes().contentEquals(before), "the file is untouched")
+            assertTrue(audit().isEmpty())
         }
 
     @Test

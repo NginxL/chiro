@@ -153,7 +153,7 @@ internal fun changeSecret(
         throw ApiException(HttpStatusCode.BadRequest, "$name is not a secret chiro keeps in the web app.")
     }
     if (value != null && name.endsWith("_TYPE") && name.startsWith(Rclone.REMOTE_PREFIX)) {
-        if (!RCLONE_TYPE.matches(value.trim())) {
+        if (!BACKEND_NAME.matches(value.trim())) {
             throw ApiException(
                 HttpStatusCode.BadRequest,
                 "An rclone remote's type is the name of one of rclone's backends, such as pcloud or drive.",
@@ -215,4 +215,4 @@ private fun audit(
 }
 
 /** One of rclone's backends: lowercase letters and digits, as `pcloud`, `drive` or `s3`. */
-private val RCLONE_TYPE = Regex("^[a-z][a-z0-9]{0,31}$")
+private val BACKEND_NAME = Regex("^[a-z][a-z0-9]{0,31}$")

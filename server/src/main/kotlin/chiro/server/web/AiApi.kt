@@ -66,6 +66,8 @@ data class AiView(
     val providers: List<ProviderView>,
     /** Whether providers can be added here: only with a place for this server's settings. */
     val editable: Boolean,
+    /** Whether keys can be set in the web app, and what to do when they cannot. */
+    val store: StoreView? = null,
 )
 
 @Serializable
@@ -103,6 +105,7 @@ internal fun Route.aiRoutes(context: OwnerContext) {
             AiView(
                 context.providers.all().map { view(context, it, using[it.id].orEmpty(), chats[it.id].orEmpty()) },
                 editable = context.aiSettings != null,
+                store = StoreView.of(context.secretResolver.status()),
             ),
         )
     }

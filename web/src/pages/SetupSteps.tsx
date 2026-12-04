@@ -6,10 +6,11 @@ import { Icon } from '../icons.tsx'
 import { qrCode, qrPath } from '../qr.ts'
 import { newDraft, saveDraft } from '../backupDraft.ts'
 import { ClientConfigs } from '../clientconfig.tsx'
+import { KeyField } from '../keys.tsx'
 import { ServiceList } from '../services.tsx'
 import { SETUP_STEPS } from '../setup.ts'
 import { navigate, useLocation } from '../router.ts'
-import type { ClientView, EnrollLink, PoliciesAnswer, SetupService, SetupState, SetupStep } from '../types.ts'
+import type { ClientView, EnrollLink, PoliciesAnswer, ServerView, SetupService, SetupState, SetupStep } from '../types.ts'
 import { ActionBar, ConfirmDialog, Copy, ErrorBox, Link, Loading, Notice, PageHeader, TierBadge } from '../ui.tsx'
 
 
@@ -274,10 +275,10 @@ function ServicesStep({ onDone, onSkip }: { onDone: () => void; onSkip: () => vo
   return (
     <>
       <p>
-        chiro works without any of these and does more with each. They come from chiro’s environment: set them in{' '}
-        <code>.env</code> beside its <code>compose.yaml</code>, then run <code>docker compose up -d</code>.{' '}
-        <strong>This page cannot change them.</strong> The{' '}
-        <Link to="/server">Server</Link> page shows them later too.
+        chiro works without any of these and does more with each. Start with the master key: it is the one secret in
+        chiro’s environment, and with it every other key and password is set in the web app, where it is used. The
+        services come from chiro’s environment: set them in <code>.env</code> beside its <code>compose.yaml</code>, then
+        run <code>docker compose up -d</code>. The <Link to="/server">Server</Link> page shows them later too.
       </p>
       <ServiceList services={services.data} />
       <p>
@@ -334,6 +335,11 @@ function PhoneStep({ step, onDone, onSkip }: { step?: SetupStep; onDone: () => v
   const [pushed, setPushed] = useState<string | null>(null)
   const [pushError, setPushError] = useState<string | null>(null)
   const [busy, run] = useFlight()
+  // The token for an ntfy with accounts, set here; the ntfy companion's stays in .env, which it shares with ntfy.
+  const server = useLoad(() => api.get<ServerView>('/api/server'), [])
+  const [tokenSaid, setTokenSaid] = useState<string | null>(null)
+  const token = server.data?.keys.secrets.find((k) => k.name === 'CHIRO_NTFY_TOKEN')
+  const companion = !!server.data && 'ntfy' in server.data.companions
   // A topic nobody can guess, made here: on ntfy.sh, whoever knows a topic's name can read it.
   const topic = useMemo(() => {
     const bytes = crypto.getRandomValues(new Uint8Array(15))
@@ -433,11 +439,34 @@ function PhoneStep({ step, onDone, onSkip }: { step?: SetupStep; onDone: () => v
             ntfy server keeps even that at home.
           </li>
           <li>
-            Set <code>CHIRO_NTFY_URL=https://ntfy.sh/{topic}</code> in chiro’s environment (and{' '}
-            <code>CHIRO_NTFY_TOKEN</code> for a server with accounts), then restart chiro.
+            Set <code>CHIRO_NTFY_URL=https://ntfy.sh/{topic}</code> in chiro’s environment, then restart chiro. A server
+            with accounts also needs a token: set it below.
           </li>
           <li>Subscribe to the topic in the app, then come back here and send a test push.</li>
         </ol>
+      )}
+      {server.data && token && !companion && (
+        <div className="setup-token">
+          <KeyField
+            secret={token}
+            store={server.data.keys.store}
+            label="ntfy token"
+            help="Only for an ntfy server with accounts: a token that may write to the topic. ntfy.sh needs none."
+            onChanged={(said) => {
+              setTokenSaid(said)
+              server.reload()
+              services.reload()
+            }}
+          />
+          {server.data.keys.store.state !== 'ready' && !token.source && (
+            <p className="muted small">To set it here, chiro needs its master key: the services step says how.</p>
+          )}
+          {tokenSaid && (
+            <p className="muted small" role="status">
+              {tokenSaid}
+            </p>
+          )}
+        </div>
       )}
       <Actions done="Done" onDone={onDone} onSkip={onSkip} />
     </>

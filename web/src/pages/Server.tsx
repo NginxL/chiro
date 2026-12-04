@@ -1,31 +1,33 @@
 import { api } from '../api.ts'
 import { CONFIGURATION } from '../docs.ts'
 import { useLoad } from '../hooks.ts'
+import { KeyField, KeySource, StoreNotice } from '../keys.tsx'
 import { ServiceList } from '../services.tsx'
 import type { ServerView } from '../types.ts'
 import { ErrorBox, Loading, Notice, PageHeader } from '../ui.tsx'
 
 /**
  * How this instance is configured, in one place: the services and where each setting comes
- * from, the companions, which secrets are set. Read-only: all of it comes from chiro's environment.
+ * from, the companions, and the keys and passwords. The settings come from chiro's environment;
+ * the keys and passwords may be set here too, under the master key.
  */
 export default function Server() {
   const server = useLoad(() => api.get<ServerView>('/api/server'), [])
   if (server.error) return <ErrorBox error={server.error} onRetry={server.reload} />
   if (!server.data) return <Loading />
   const s = server.data
-  const set = s.secrets.filter((x) => x.source)
-  const unset = s.secrets.filter((x) => !x.source && !x.problem)
+  const k = s.keys
   return (
     <>
       <PageHeader
         title="Server"
-        description="How this chiro is set up, from its environment; this page cannot change it."
+        description="How this chiro is set up: its environment, and the keys and passwords set here."
         moreLabel="Where to change it"
         more={
           <p>
-            It all comes from chiro’s environment: <code>.env</code> beside its <code>compose.yaml</code>. Change it there
-            and run <code>docker compose up -d</code>.{' '}
+            The settings come from chiro’s environment: <code>.env</code> beside its <code>compose.yaml</code>. Change them
+            there and run <code>docker compose up -d</code>. Keys and passwords can be set on this page, once chiro has its
+            master key.{' '}
             <a href={CONFIGURATION} target="_blank" rel="noopener">
               The configuration guide
             </a>{' '}
@@ -80,56 +82,37 @@ export default function Server() {
           <button onClick={server.reload}>Check again</button>
         </p>
       </section>
-      <section className="panel" aria-labelledby="server-secrets">
-        <h2 id="server-secrets">Secrets</h2>
+      <section className="panel" aria-labelledby="server-keys">
+        <h2 id="server-keys">Keys and passwords</h2>
         <p className="muted">
-          Only whether each is set, and from where: chiro never shows a secret’s value. Each can also come from a file,
-          as <code>NAME_FILE</code> (Docker secrets).
+          Set here, each is kept encrypted with chiro’s master key, never shown again, and every change is in the audit
+          log and on your phone. One set in the environment comes first, also as <code>NAME_FILE</code> (Docker secrets).
         </p>
         <dl className="facts">
-          <dt>Set</dt>
+          <dt>Master key</dt>
           <dd>
-            {set.length === 0 ? (
-              <span className="muted">none</span>
-            ) : (
-              set.map((x, i) => (
-                <span key={x.name}>
-                  {i > 0 && ', '}
-                  <code>{x.name}</code>
-                  {x.source !== x.name && <span className="muted"> from {x.source}</span>}
-                </span>
-              ))
+            <KeySource secret={k.masterKey} />
+            {k.masterKey.source && !k.masterKey.problem && (
+              <span className="muted">. Keep a copy offline: what is set here cannot be read without it.</span>
             )}
           </dd>
-          {s.secrets.some((x) => x.problem) && (
+          {k.store.file && (
             <>
-              <dt>Not usable</dt>
+              <dt>Kept in</dt>
               <dd>
-                {s.secrets
-                  .filter((x) => x.problem)
-                  .map((x, i) => (
-                    <span key={x.name}>
-                      {i > 0 && ', '}
-                      <code>{x.name}</code>
-                    </span>
-                  ))}
+                <code>{k.store.file}</code>
               </dd>
             </>
           )}
-          <dt>Not set</dt>
-          <dd>
-            {unset.length === 0 ? (
-              <span className="muted">none</span>
-            ) : (
-              unset.map((x, i) => (
-                <span key={x.name}>
-                  {i > 0 && ', '}
-                  <code>{x.name}</code>
-                </span>
-              ))
-            )}
-          </dd>
         </dl>
+        <StoreNotice store={k.store} />
+        <ul className="key-fields server-keys">
+          {k.secrets.map((x) => (
+            <li key={x.name}>
+              <KeyField secret={x} store={k.store} label={<code>{x.name}</code>} onChanged={() => server.reload()} />
+            </li>
+          ))}
+        </ul>
       </section>
     </>
   )

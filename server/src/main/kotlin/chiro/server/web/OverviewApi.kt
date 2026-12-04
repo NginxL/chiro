@@ -1,6 +1,7 @@
 package chiro.server.web
 
 import chiro.core.BuildInfo
+import chiro.core.config.StoreStatus
 import chiro.core.knownsecrets.KnownSecretsUnavailable
 import chiro.core.ocr.OcrNeeds
 import chiro.core.service.VaultFacts
@@ -82,6 +83,8 @@ data class Counts(
     val approvals: Int,
     /** Where backups go off the server without a password, for the warning bar; each its own. */
     val unencryptedBackups: List<String> = emptyList(),
+    /** What to do while the keys and passwords set in the web app cannot be read, for the warning bar. */
+    val keysLocked: String? = null,
 )
 
 /** What the start page shows: counts, what waits for the owner, and how the background work stands. */
@@ -94,6 +97,11 @@ internal fun Route.overviewRoutes(context: OwnerContext) {
                 plans = context.vault.pendingPlans().size,
                 approvals = context.approvals.pending().size,
                 unencryptedBackups = context.backups?.unencryptedRemotes().orEmpty(),
+                keysLocked =
+                    context.secretResolver
+                        .status()
+                        .takeIf { it.state == StoreStatus.LOCKED }
+                        ?.message,
             ),
         )
     }

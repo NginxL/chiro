@@ -151,6 +151,8 @@ data class RcloneOptionView(
     val option: String,
     val required: Boolean,
     val help: String,
+    /** False for an option that is no secret, such as pCloud's host name: the page may show its value. */
+    val secret: Boolean = true,
 )
 
 /** An rclone remote the environment defines: its name, its type, its variables by name. Never a value. */
@@ -319,7 +321,10 @@ internal fun backupView(context: OwnerContext): BackupView {
                     types =
                         if (kind == TargetKind.RCLONE) {
                             Rclone.KNOWN.map { (type, options) ->
-                                RcloneTypeView(type, options.map { RcloneOptionView(it.option, it.required, it.help) })
+                                RcloneTypeView(
+                                    type,
+                                    options.map { RcloneOptionView(it.option, it.required, it.help, it.secret) },
+                                )
                             }
                         } else {
                             emptyList()

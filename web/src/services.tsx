@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { HTTPS_GUIDE } from './docs.ts'
+import { KEYGEN } from './keys.tsx'
 import type { SetupService } from './types.ts'
 import { Link } from './ui.tsx'
 
@@ -68,13 +69,16 @@ const SERVICES: Record<SetupService['id'], { name: string; does: string; how: Re
     ),
   },
   secrets: {
-    name: 'Known secrets',
-    does: 'Your own names and numbers are replaced before anything leaves, even where the check misses them.',
+    name: 'Master key',
+    does:
+      'The one secret in chiro’s environment. It keeps the keys and passwords you set in the web app, and your known ' +
+      'secrets, encrypted. Keep a copy of it offline: without it, they cannot be read.',
     how: (
       <>
-        Make a key on the server with <code>docker compose exec chiro chiro secrets keygen</code>, set it as{' '}
-        <code>CHIRO_SECRETS_KEY</code> in <code>.env</code> (or as a file, <code>CHIRO_SECRETS_KEY_FILE</code>) and restart
-        chiro; then add entries on the <Link to="/secrets">Known secrets</Link> page.
+        Beside <code>compose.yaml</code>, run <code>{KEYGEN}</code>, then <code>docker compose up -d</code>. The key
+        goes into <code>.env</code> as <code>CHIRO_SECRETS_KEY</code> (or put it in a file and set{' '}
+        <code>CHIRO_SECRETS_KEY_FILE</code>). Then set keys and passwords where they are used, and your own names and
+        numbers on the <Link to="/secrets">Known secrets</Link> page.
       </>
     ),
   },
@@ -84,9 +88,8 @@ const SERVICES: Record<SetupService['id'], { name: string; does: string; how: Re
     how: (
       <>
         Through ntfy. With Compose: add <code>ntfy</code> to <code>COMPOSE_PROFILES</code> and fill in the ntfy lines
-        of <code>.env</code>. Otherwise, <code>CHIRO_NTFY_URL</code> names a topic and, for a server with accounts,{' '}
-        <code>CHIRO_NTFY_TOKEN</code> its token. The setup’s <Link to="/setup?step=phone">phone step</Link> shows the
-        rest.
+        of <code>.env</code>. Otherwise, <code>CHIRO_NTFY_URL</code> names a topic; a server with accounts needs a
+        token, set in the setup’s <Link to="/setup?step=phone">phone step</Link>, which shows the rest.
       </>
     ),
   },
@@ -95,8 +98,9 @@ const SERVICES: Record<SetupService['id'], { name: string; does: string; how: Re
     does: 'restic backs the vault up on a schedule, to a disk you pick, a server elsewhere, or both.',
     how: (
       <>
-        Mount a folder on another disk into chiro, then add it as a target in <Link to="/backups">Backups</Link>; a server
-        elsewhere needs only its variables. The setup’s <Link to="/setup?step=backup">backup step</Link> says more.
+        Mount a folder on another disk into chiro, then add it as a target in <Link to="/backups">Backups</Link>; for a
+        server elsewhere, its account is set there too. The setup’s <Link to="/setup?step=backup">backup step</Link>{' '}
+        says more.
       </>
     ),
   },
@@ -105,8 +109,8 @@ const SERVICES: Record<SetupService['id'], { name: string; does: string; how: Re
     does: 'A model reviews where new inbox files belong; your known secrets are replaced first. Opt-in.',
     how: (
       <>
-        Set <code>ANTHROPIC_API_KEY</code> in <code>.env</code> for Claude, or add another provider in{' '}
-        <Link to="/ai">AI providers</Link>; then turn it on in <Link to="/clients">Clients</Link>.
+        Set a key for Claude, or add another provider, in <Link to="/ai">AI providers</Link>; then turn it on in{' '}
+        <Link to="/clients">Clients</Link>.
       </>
     ),
   },

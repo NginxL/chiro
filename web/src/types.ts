@@ -471,6 +471,8 @@ export type ProviderView = {
   builtIn: boolean
   keyVariables: string[]
   keyFrom?: string | null
+  /** Where its key comes from: the environment, the web app, or nowhere yet. */
+  key: KeyState
   needsKey: boolean
   unusable?: string | null
   warnings: string[]
@@ -494,7 +496,7 @@ export type ProviderView = {
   exhausted?: string | null
 }
 
-export type AiView = { providers: ProviderView[]; editable: boolean }
+export type AiView = { providers: ProviderView[]; editable: boolean; store?: StoreView | null }
 
 export type ProviderCheck = { ok: boolean; message: string; models: string[] }
 
@@ -873,6 +875,31 @@ export type SetupService = {
 /** A secret as the Server page shows it: its name, and where it comes from; never its value. */
 export type SecretSetting = { name: string; source?: string | null; problem?: string | null }
 
+/** A key or password: where it comes from (the environment wins) and when it changed; never its value. */
+export type KeyState = {
+  name: string
+  source?: 'environment' | 'app' | null
+  /** `NAME` or `NAME_FILE`, for one from the environment. */
+  via?: string | null
+  /** When it was set in the web app. */
+  changed?: string | null
+  /** Why the environment's variable cannot be used. */
+  problem?: string | null
+  /** The web app holds a value too, which waits until the environment no longer sets it. */
+  shadowed?: boolean
+}
+
+/** Whether the web app can keep keys and passwords: its master key and `secrets.age`. */
+export type StoreView = {
+  state: 'ready' | 'no_key' | 'locked' | 'no_data_folder'
+  /** What to do, while it is not ready. */
+  message?: string | null
+  file?: string | null
+}
+
+/** `/api/keys`: the store, the master key, and every key and password chiro knows of. */
+export type KeysView = { store: StoreView; masterKey: KeyState; secrets: KeyState[] }
+
 /** The Server page: how this instance is configured. */
 export type ServerView = {
   version: string
@@ -882,6 +909,7 @@ export type ServerView = {
   data?: string | null
   companions: Record<string, string>
   secrets: SecretSetting[]
+  keys: KeysView
   problems: string[]
   services: SetupService[]
 }
@@ -911,6 +939,10 @@ export type BackupSecret = {
   /** An rclone option the page knows: unset is fine, and `help` says when to set it. */
   optional?: boolean
   help?: string | null
+  /** Where it comes from, the environment or the web app. */
+  secret?: KeyState | null
+  /** The value of an rclone option that is no secret (the remote's type, pCloud's host name). */
+  value?: string | null
 }
 
 /** The kinds of backup target (0063: Backblaze B2 is an S3 target). */
@@ -932,6 +964,8 @@ export type BackupView = {
   /** Every file of the vault, as the first backup copies it. */
   vaultBytes?: number | null
   excludes?: { folders: string[]; patterns: string[]; documents: number } | null
+  /** Whether keys and passwords can be set in the web app. */
+  store?: StoreView | null
 }
 
 /** One target and how its backups stand. */
@@ -985,7 +1019,7 @@ export type BackupKindView = {
 }
 
 /** An rclone type chiro knows: the options a remote of it needs, by rclone's names. */
-export type RcloneType = { type: string; options: { option: string; required: boolean; help: string }[] }
+export type RcloneType = { type: string; options: { option: string; required: boolean; help: string; secret?: boolean }[] }
 
 /** An rclone remote chiro's environment defines: its name, its type, its variables by name; never a value. */
 export type RcloneRemote = {
