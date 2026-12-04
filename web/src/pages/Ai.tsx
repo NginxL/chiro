@@ -90,9 +90,14 @@ export default function Ai() {
   )
 }
 
+/** Whether a provider is expected to have a key: Anthropic's API and any cloud service; a local model rarely asks. */
+function keyExpected(p: ProviderView): boolean {
+  return p.needsKey || p.trust !== 'local'
+}
+
 /** Whether the key is set, and where; for a provider that needs none, nothing while it has none. */
 function KeyState({ p }: { p: ProviderView }) {
-  if (!p.key.source && !p.key.problem) return <>{p.needsKey ? 'no key yet' : 'no key'}</>
+  if (!p.key.source && !p.key.problem) return <>{keyExpected(p) ? 'no key yet' : 'no key'}</>
   return (
     <>
       key <KeySource secret={p.key} />
@@ -235,7 +240,7 @@ function ProviderCard({
             store={store}
             label="Key"
             help={
-              p.needsKey
+              keyExpected(p)
                 ? undefined
                 : 'Only if the server asks for one; a model on your own machine usually does not.'
             }
