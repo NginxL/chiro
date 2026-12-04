@@ -237,8 +237,13 @@ class MailIntake(
             raw: Path,
             maxHeaderBytes: Long,
         ): jakarta.mail.internet.InternetHeaders? =
+            runCatching { Files.newInputStream(raw).use { it.readNBytes(maxHeaderBytes.toInt()) } }
+                .getOrNull()
+                ?.let { headers(it) }
+
+        /** The headers in [head], the first bytes of a mail; null when they are more lines than a mail's headers are. */
+        private fun headers(head: ByteArray): jakarta.mail.internet.InternetHeaders? =
             runCatching {
-                val head = Files.newInputStream(raw).use { it.readNBytes(maxHeaderBytes.toInt()) }
                 val lineEnds = head.count { it == '\n'.code.toByte() || it == '\r'.code.toByte() }
                 if (lineEnds > 2 * MAX_HEADER_LINES) null else jakarta.mail.internet.InternetHeaders(head.inputStream())
             }.getOrNull()
@@ -252,6 +257,30 @@ class MailIntake(
                 ?.let { runCatching { it.getHeader("Message-ID", null) }.getOrNull() }
                 ?.trim()
                 ?.ifEmpty { null }
+
+        /**
+         * The `Authentication-Results` headers of the mail in [raw], top first as they stand in
+         * it; none when the headers cannot be read.
+         */
+        fun authResults(
+            raw: Path,
+            maxHeaderBytes: Long = MailLimits().maxHeaderBytes,
+        ): List<String> = authResults(headers(raw, maxHeaderBytes))
+
+        /** The same, of a mail's first bytes. */
+        fun authResults(head: ByteArray): List<String> = authResults(headers(head))
+
+        private fun authResults(headers: jakarta.mail.internet.InternetHeaders?): List<String> =
+            headers
+                ?.let { runCatching { it.getHeader("Authentication-Results") }.getOrNull() }
+                ?.toList()
+                .orEmpty()
+
+        /** The one address a mail says it is from, by its first bytes; null for none or several. */
+        fun sender(head: ByteArray): String? =
+            MailParser
+                .addresses(headers(head)?.let { runCatching { it.getHeader("From", ",") }.getOrNull() })
+                .singleOrNull()
 
         /** The one address the mail in [raw] says it is from, read from its headers alone; null for none or several. */
         fun sender(

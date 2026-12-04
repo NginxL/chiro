@@ -54,6 +54,8 @@ data class MailAccountState(
     val heldPushed: String? = null,
     /** Mails that still waited in the folders when the last look ended. */
     val waiting: Int = 0,
+    /** Mails on [day] from senders that are not on the account's list: left untouched, and only counted. */
+    val unlisted: Int = 0,
     val lastLook: String? = null,
     val lastSuccess: String? = null,
     /** When a document last came in from this account. */
@@ -69,7 +71,11 @@ data class MailAccountState(
 ) {
     /** This state on [today]: yesterday's count and lifts are gone. */
     fun on(today: LocalDate): MailAccountState =
-        if (day == today.toString()) this else copy(day = today.toString(), taken = 0, lifted = 0, held = false)
+        if (day == today.toString()) {
+            this
+        } else {
+            copy(day = today.toString(), taken = 0, lifted = 0, held = false, unlisted = 0)
+        }
 
     /** The documents the brake allows on [day] with [dailyLimit]. */
     fun allowed(dailyLimit: Int): Int = dailyLimit * (1 + lifted)

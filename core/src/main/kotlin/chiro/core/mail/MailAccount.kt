@@ -75,6 +75,19 @@ data class MailAccount(
     val folders: List<MailFolder> = listOf(MailFolder("INBOX")),
     /** The bulk brake: the documents chiro takes from this account in a day. */
     val dailyLimit: Int = DAILY_LIMIT,
+    /**
+     * The senders whose mail chiro takes: addresses (`rechnung@stadtwerke.example`) and domains
+     * (`@musterbank.example`), lower case. Empty: every sender's. With a list, a mail is taken
+     * only when its `From` address is on it and the provider named [authserv] says the address is
+     * real ([MailAuth]).
+     */
+    val senders: List<String> = emptyList(),
+    /**
+     * The name the account's mail provider writes in front of its `Authentication-Results`
+     * header, such as `mx.example.net`; a provider with several servers is named by the domain
+     * they share. Needed for [senders]: who sent a mail is only what the provider checked.
+     */
+    val authserv: String? = null,
 ) {
     /** The port chiro connects to. */
     val portInUse: Int get() = port ?: if (security == SECURITY_STARTTLS) 143 else 993
@@ -84,6 +97,18 @@ data class MailAccount(
 
     /** The name of its password in chiro's secret lookup: `CHIRO_MAIL_<ID>_PASSWORD`. */
     val passwordVariable: String get() = passwordVariable(id)
+
+    /** Whether [senders] lets a mail from [address] in: no list, the address itself, or its domain. */
+    fun allows(address: String?): Boolean {
+        if (senders.isEmpty()) return true
+        val from = address?.trim()?.lowercase() ?: return false
+        val at = from.lastIndexOf('@')
+        if (at <= 0) return false
+        return senders.any { entry ->
+            val wanted = entry.trim().lowercase()
+            if (wanted.startsWith("@")) from.substring(at) == wanted else from == wanted
+        }
+    }
 
     /** What is wrong with this account as a setting, each as a sentence; empty when it can be saved. */
     fun problems(): List<String> {
@@ -117,6 +142,20 @@ data class MailAccount(
         if (dailyLimit !in 1..MAX_DAILY_LIMIT) {
             problems += "The daily limit is a number of documents from 1 to $MAX_DAILY_LIMIT."
         }
+        if (senders.size > MAX_SENDERS) problems += "A list of senders has at most $MAX_SENDERS entries."
+        if (senders.any { !SENDER.matches(it) }) {
+            problems +=
+                "A sender is an address such as rechnung@stadtwerke.example, or a domain written @musterbank.example, in lower case."
+        }
+        val server = authserv?.trim()?.ifEmpty { null }
+        if (server != null && !AUTHSERV.matches(server)) {
+            problems += "The name your provider signs its checks with is a host name, such as mx.example.net."
+        }
+        if (senders.isNotEmpty() && server == null) {
+            problems +=
+                "A list of senders needs the name your mail provider writes in front of its " +
+                "Authentication-Results header: without it, anyone could write a listed address into a mail."
+        }
         return problems.distinct()
     }
 
@@ -129,6 +168,17 @@ data class MailAccount(
         const val DAILY_LIMIT = 50
         const val MAX_DAILY_LIMIT = 10_000
         const val MAX_FOLDERS = 20
+        const val MAX_SENDERS = 200
+
+        /** `name@domain` or `@domain`, lower case, without blanks. */
+        private val SENDER =
+            Regex(
+                """(?=.{3,254}$)[^\s@*\p{Lu}\p{Cc}]{0,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+""",
+            )
+        private val AUTHSERV =
+            Regex(
+                """(?=.{1,253}$)[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(?:\.[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)+""",
+            )
 
         val ID = Regex("(?=.{1,32}$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 

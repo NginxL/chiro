@@ -76,6 +76,8 @@ class MailControlTest {
         user: String = "erika",
         folders: List<MailFolder> = listOf(MailFolder("INBOX", existing = true)),
         dailyLimit: Int = MailAccount.DAILY_LIMIT,
+        senders: List<String> = emptyList(),
+        authserv: String? = null,
     ) = MailAccount(
         id = id,
         name = "Post",
@@ -84,6 +86,8 @@ class MailControlTest {
         user = user,
         folders = folders,
         dailyLimit = dailyLimit,
+        senders = senders,
+        authserv = authserv,
     )
 
     private fun control(
@@ -527,6 +531,127 @@ class MailControlTest {
         docs.forEach { assertEquals(listOf(Flags.INJECTION_SUSPECT), it.meta.flags, it.fileName) }
     }
 
+    /**
+     * [message] as a provider hands it out: with what it wrote down of its checks ([checks], the
+     * topmost first) above what the mail brought along.
+     */
+    private fun checked(
+        message: jakarta.mail.internet.MimeMessage,
+        vararg checks: String,
+    ) = message.apply { checks.forEach { addHeader("Authentication-Results", it) } }
+
+    private val works = "stadtwerke-musterstadt.example"
+    private val confirmed =
+        "$PROVIDER; dkim=pass header.d=$works; spf=pass smtp.mailfrom=bounce@versand.example;" +
+            " dmarc=pass header.from=$works"
+    private val listed by lazy {
+        account(
+            senders = listOf("rechnung@$works", "@musterbank.example"),
+            authserv = PROVIDER,
+        )
+    }
+
+    @Test
+    fun `with a list of senders, only a listed sender the provider confirmed comes in`() {
+        erika.deliver(checked(invoice(1), confirmed))
+        // The provider says the address is not real, and the mail brought a header of its own that says it is.
+        erika.deliver(
+            checked(
+                invoice(2),
+                "$PROVIDER; dkim=none; spf=fail smtp.mailfrom=x.example; dmarc=fail header.from=$works",
+                confirmed,
+            ),
+        )
+        // Nothing from the provider at all.
+        erika.deliver(invoice(3))
+        // A real sender, and not one on the list.
+        erika.deliver(
+            checked(
+                MailSamples.mail(
+                    from = "werbung@versand.example",
+                    subject = "Nur heute",
+                    files = listOf(Attached("Angebot.pdf", MailSamples.pdf("Angebot"), "application/pdf")),
+                ),
+                "$PROVIDER; dmarc=pass header.from=versand.example",
+            ),
+        )
+        val control = control()
+        control.run(listed)
+
+        assertEquals(listOf("Ihre Rechnung 1"), fromMail().map { it.meta.raw["mail_subject"] })
+        val state = states.get(ACCOUNT)
+        assertEquals(1, state.unlisted, "the stranger's mail is counted")
+        assertEquals(2, state.left.size, state.left.toString())
+        state.left.forEach {
+            assertEquals("rechnung@$works", it.from)
+            assertEquals("your mail provider did not confirm the sender", it.reason)
+        }
+        val refused = auditOf("refused")
+        assertEquals(2, refused.size)
+        refused.forEach { assertTrue("\"error\":\"sender not verified\"" in it, it) }
+        // Mail from others is not chiro's business: no record of it, and it is as it was.
+        (refused + auditOf("added") + auditOf("known")).forEach { assertFalse("versand.example" in it, it) }
+        assertEquals(4, mailbox().messages.size)
+        assertTrue(mailbox().messages.none { it.isSet(Flag.SEEN) })
+
+        control.run(listed)
+        assertEquals(1, states.get(ACCOUNT).unlisted, "a mail is counted once")
+        assertEquals(1, fromMail().size)
+    }
+
+    @Test
+    fun `a listed domain lets its addresses in, and a listed address in front of another one is no sender`() {
+        fun statement(from: String) =
+            MailSamples.mail(
+                from = from,
+                subject = "Ihr Kontoauszug",
+                body = "Von $from",
+                id = "<${from.hashCode()}@beispiel.example>",
+                files = listOf(Attached("Kontoauszug.pdf", MailSamples.pdf("Kontoauszug", from), "application/pdf")),
+            )
+        erika.deliver(
+            checked(statement("service@musterbank.example"), "$PROVIDER; dmarc=pass header.from=musterbank.example"),
+        )
+        // The listed address as the name a mail program shows, in front of the real one.
+        erika.deliver(
+            checked(
+                statement("\"service@musterbank.example\" <konto@musterbank.example.evil.example>"),
+                "$PROVIDER; dmarc=pass header.from=musterbank.example.evil.example",
+            ),
+        )
+        // A listed address whose domain is not the one the provider checked.
+        erika.deliver(checked(statement("konto@musterbank.example"), "$PROVIDER; dmarc=pass header.from=evil.example"))
+        // Another server's word, whatever it says.
+        erika.deliver(
+            checked(
+                statement("depot@musterbank.example"),
+                "mx.evil.example; dmarc=pass header.from=musterbank.example",
+            ),
+        )
+        control().run(listed)
+
+        assertEquals(listOf("service@musterbank.example"), fromMail().map { it.meta.raw["mail_from"] })
+        val state = states.get(ACCOUNT)
+        assertEquals(1, state.unlisted)
+        assertEquals(setOf("konto@musterbank.example", "depot@musterbank.example"), state.left.map { it.from }.toSet())
+    }
+
+    @Test
+    fun `a stranger's mail is decided by its first bytes, whatever its size`() {
+        erika.deliver(
+            MailSamples.mail(
+                from = "werbung@versand.example",
+                subject = "Katalog",
+                files = listOf(Attached("Katalog.png", MailSamples.png(300_000), "image/png")),
+            ),
+        )
+        control(limits = MailLimits(maxBytes = 100_000)).run(listed)
+        val state = states.get(ACCOUNT)
+        assertEquals(1, state.unlisted)
+        assertTrue(state.left.isEmpty(), "not named, not even as too large")
+        assertTrue(auditOf("refused").isEmpty())
+    }
+
     @Test
     fun `a wrong password fails the look in words that never hold the password, and three failures push once`() {
         erika.deliver(invoice(1))
@@ -576,6 +701,19 @@ class MailControlTest {
         val test = control().test(account(), PASSWORD)
         assertTrue("INBOX" in test.folders && "Rechnungen" in test.folders, test.folders.toString())
         assertTrue(test.canMove)
+        assertNull(test.authserv, "a folder without mail names no provider")
+    }
+
+    @Test
+    fun `a test of the connection proposes the name the provider signs its checks with`() {
+        erika.deliver(
+            checked(invoice(1), "mx4.postfach.example; dmarc=pass header.from=$works", "mx.evil.example; none"),
+        )
+        erika.deliver(invoice(2))
+        erika.deliver(checked(invoice(3), "mx4.postfach.example; dmarc=none"))
+        erika.deliver(checked(invoice(4), "mx7.postfach.example; dmarc=none"))
+        assertEquals("mx4.postfach.example", control().test(account(), PASSWORD).authserv)
+        assertTrue(mailbox().messages.none { it.isSet(Flag.SEEN) }, "reading the headers marks nothing")
     }
 
     private class MutableClock(
@@ -594,5 +732,8 @@ class MailControlTest {
 
         /** Invented, and long enough that finding it in a message would not be chance. */
         const val PASSWORD = "nur-fuer-den-test-7Qm2xLp9"
+
+        /** The name the invented provider writes in front of its checks. */
+        const val PROVIDER = "mx.postfach.example"
     }
 }
