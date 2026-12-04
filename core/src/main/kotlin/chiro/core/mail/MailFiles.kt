@@ -105,7 +105,10 @@ object MailFiles {
         if (last.startsWith(".") && '.' !in last.trimStart('.')) return null
         var name = last.trimStart('.').trim()
         val ext = extension(name)?.let { name.takeLast(it.length + 1) }.orEmpty()
-        if (name.length > MAX_NAME) name = name.dropLast(ext.length).take(MAX_NAME - ext.length).trimEnd(' ', '.') + ext
+        if (name.length > MAX_NAME) {
+            // Never half of a character that is two: no file can have such a name.
+            name = FileNames.whole(name.dropLast(ext.length), MAX_NAME - ext.length).trimEnd(' ', '.') + ext
+        }
         while (name.toByteArray(Charsets.UTF_8).size > MAX_NAME_BYTES) {
             // One character less, whole: never half of a pair.
             val stem = name.dropLast(ext.length)
@@ -194,14 +197,20 @@ object MailFiles {
             text: String,
         ) = at(offset, *text.map { it.code }.toIntArray())
         return when (extension.lowercase()) {
-            // Some programs write a few bytes before the header; PDF readers accept it within the first kilobyte.
-            "pdf" -> String(head, Charsets.ISO_8859_1).contains("%PDF-")
+            // At the very start, after at most a byte order mark and blanks. PDF readers also take a
+            // header further in; so does a file that is something else first and a PDF second.
+            "pdf" -> {
+                var at = if (at(0, 0xEF, 0xBB, 0xBF)) 3 else 0
+                while (at < head.size && at < PDF_LEAD && head[at].toInt() in BLANK_BYTES) at++
+                ascii(at, "%PDF-")
+            }
             "png" -> at(0, 0x89, 0x50, 0x4E, 0x47)
             "jpg", "jpeg" -> at(0, 0xFF, 0xD8, 0xFF)
             "gif" -> ascii(0, "GIF8")
             "webp" -> ascii(0, "RIFF") && ascii(8, "WEBP")
             "tif", "tiff" -> at(0, 0x49, 0x49, 0x2A, 0x00) || at(0, 0x4D, 0x4D, 0x00, 0x2A)
-            "heic", "heif" -> ascii(4, "ftyp")
+            // The box that names the kind of file, and a kind that is a picture: a film has the same box.
+            "heic", "heif" -> ascii(4, "ftyp") && HEIF_BRANDS.any { ascii(8, it) }
             "txt" -> head.none { it.toInt() == 0 }
             else -> false
         }
@@ -209,4 +218,11 @@ object MailFiles {
 
     /** How many of a file's first bytes [looksLike] reads. */
     const val HEAD = 1024
+
+    private const val PDF_LEAD = 16
+    private val BLANK_BYTES = setOf(0x09, 0x0A, 0x0C, 0x0D, 0x20)
+
+    /** The major brands of HEIF pictures and picture sequences (ISO/IEC 23008-12), HEVC and others. */
+    private val HEIF_BRANDS =
+        setOf("heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1", "heif")
 }

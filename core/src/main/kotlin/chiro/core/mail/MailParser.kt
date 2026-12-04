@@ -1,5 +1,6 @@
 package chiro.core.mail
 
+import chiro.core.vault.FileNames
 import chiro.core.vault.VaultScanner
 import jakarta.mail.Message
 import jakarta.mail.Multipart
@@ -18,6 +19,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.text.Normalizer
 import java.time.Instant
@@ -256,7 +258,7 @@ class MailParser(
             .let { Normalizer.normalize(MailFiles.seen(it), Normalizer.Form.NFC) }
             .replace(Regex("""\s+"""), " ")
             .trim()
-            .take(MAX_SUBJECT)
+            .let { FileNames.whole(it, MAX_SUBJECT) }
             // It is the title of the mail's documents and stands in their notes files' heads.
             .let { MailFiles.inert(it) }
             .ifEmpty { null }
@@ -473,15 +475,18 @@ class MailParser(
             }
             val contentId = runCatching { (part as? MimePart)?.contentID }.getOrNull()
             val inline = !attachment && (disposition == Part.INLINE || contentId != null)
-            if (files.size >= limits.maxAttachments) {
-                return leave(shown, "more than ${limits.maxAttachments} attachments in one mail")
-            }
-            val name =
-                free(
-                    cleaned?.let { if (named == null) "$it.$extension" else it }
-                        ?: "attachment-${unnamed + 1}.$extension",
-                )
-            val target = into.resolve(name)
+            val (name, target) =
+                try {
+                    val free =
+                        free(
+                            cleaned?.let { if (named == null) "$it.$extension" else it }
+                                ?: "attachment-${unnamed + 1}.$extension",
+                        )
+                    free to into.resolve(free)
+                } catch (e: InvalidPathException) {
+                    // Whatever is left in a name that no file can have: this part is left, the mail is read on.
+                    return leave(shown, "its name is none a file can have")
+                }
             val size =
                 try {
                     part.inputStream.use { write(it, target) }
@@ -510,6 +515,14 @@ class MailParser(
                     if (files.any { it.sha256 == sha }) {
                         // The same bytes twice in one mail: one document.
                         Files.deleteIfExists(target)
+                    } else if (files.size >= limits.maxAttachments) {
+                        // Past a limit a mail is not taken apart, and not taken by halves: it stays
+                        // where it is, whole. Counted here, of the files that would be documents.
+                        Files.deleteIfExists(target)
+                        throw MailRefused(
+                            MailRefused.Why.TOO_MANY_PARTS,
+                            "This mail has more than ${limits.maxAttachments} attachments.",
+                        )
                     } else {
                         if (cleaned == null) unnamed++
                         files += MailFile(name, target, sha, given)
@@ -522,7 +535,9 @@ class MailParser(
             name: String,
             reason: String,
         ) {
-            if (left.size < MAX_LEFT) left += MailLeft(name.take(MAX_LEFT_TEXT), reason.take(MAX_LEFT_TEXT))
+            if (left.size < MAX_LEFT) {
+                left += MailLeft(FileNames.whole(name, MAX_LEFT_TEXT), FileNames.whole(reason, MAX_LEFT_TEXT))
+            }
         }
 
         /** [name], or `name (2).ext` when the mail has two files of that name. */

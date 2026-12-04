@@ -443,13 +443,20 @@ class MailParserTest {
         assertEquals(MailRefused.Why.TOO_LARGE, refused.why)
     }
 
+    /** Past a limit a mail is not taken by halves: a mail marked done with some of its files left behind is no mail dealt with. */
     @Test
-    fun `more attachments than the limit are left, the first ones are taken`() {
-        val files = (1..6).map { Attached("Beleg $it.pdf", MailSamples.pdf("Beleg $it"), "application/pdf") }
-        val (mail, _) = parse(MailSamples.mail(files = files), MailLimits(maxAttachments = 4))
+    fun `a mail with more attachments than the limit is not taken apart`() {
+        val files = (1..5).map { Attached("Beleg $it.pdf", MailSamples.pdf("Beleg $it"), "application/pdf") }
+        val refused =
+            assertFailsWith<MailRefused> { parse(MailSamples.mail(files = files), MailLimits(maxAttachments = 4)) }
+        assertEquals(MailRefused.Why.TOO_MANY_PARTS, refused.why)
+        assertEquals("This mail has more than 4 attachments.", refused.message)
+        // As many as the limit, the same file twice and a small picture in the text: all of it comes.
+        val logo =
+            Attached("logo.png", MailSamples.png(100), "image/png", disposition = Part.INLINE, contentId = "<logo>")
+        val (mail, _) = parse(MailSamples.mail(files = files.take(4) + files[0] + logo), MailLimits(maxAttachments = 4))
         assertEquals(4, mail.files.size)
-        assertEquals(listOf("Beleg 5.pdf", "Beleg 6.pdf"), mail.left.map { it.name })
-        assertTrue(mail.left.all { it.reason == "more than 4 attachments in one mail" })
+        assertTrue(mail.left.isEmpty())
     }
 
     @Test

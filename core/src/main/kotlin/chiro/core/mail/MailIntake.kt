@@ -194,7 +194,7 @@ class MailIntake(
                 (
                     MailFiles
                         .clean(mail.subject)
-                        ?.take(MAX_ORIGINAL_NAME)
+                        ?.let { FileNames.whole(it, MAX_ORIGINAL_NAME) }
                         ?.trim(' ', '.')
                         ?.ifEmpty { null } ?: "Mail"
                 ) +
