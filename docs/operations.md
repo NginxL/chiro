@@ -53,6 +53,34 @@ of the instance it is on.
 On a phone, open the https address and add it to the home screen: the app installs as a PWA. Its
 Inbox takes a photo of a letter or files from the phone, and chiro suggests where they go.
 
+### Sharing to chiro from another app
+
+On Android, chiro installed from Chrome (in Chrome's menu, **Install app**, or **Add to Home screen**
+and then **Install**; a mere shortcut does not count) appears in the system's share menu. Share one or more PDFs or images to it from any app: a scanner app such as
+Genius Scan or Adobe Scan, the Files app, a mail's attachment. chiro opens on **Shared with chiro**,
+which lists them; **Add to the inbox** uploads them as the Inbox's **Add files** does, with the same
+checks, and the page then shows chiro's suggestion for each, with a link to it in the inbox.
+**Discard all** or a file's **×** drops them instead.
+
+- Shared files wait in this browser, not on the server, until you add or discard them. Any web page
+  could send files to chiro's share address, so nothing goes into the inbox without your tap. The
+  Inbox page says when shared files wait.
+- A browser that is not signed in keeps them through the passkey sign-in, and the page lists them
+  after it. The upload is the signed-in owner's own; there is no other way in.
+- What receives a share is a service worker, which does only that: it caches nothing, neither pages
+  nor documents nor answers of the server. At most 50 files of up to 200 MB each wait at once.
+- A share that came before the service worker was there (the first start, or after the browser's
+  data for chiro was cleared) is not kept, and the page says so: share the files again.
+- A file chiro already has is refused, as with every upload. A name without an extension chiro
+  takes (a scanner app may share "Scan 14 Mar") gets the one of its type.
+- A chiro installed before it had this appears in the share menu once Chrome has updated the
+  installed app, which it does on its own some time after you open it; removing chiro from the home
+  screen and installing it again is quicker.
+
+Safari on iPhone and iPad has no share target for web apps, and chiro does not appear in their share
+menu. There, use **Add files** or **Photo** on the Inbox page: the picker offers the photo library,
+the camera and the Files app, where scanner apps can save their PDFs.
+
 ### Importing a folder from a laptop
 
 The web app's Import page takes a folder dragged into the browser. From a laptop's command line,
