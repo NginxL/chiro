@@ -52,17 +52,17 @@ export default function SignIn({ session, onSignedIn }: { session: Session; onSi
         <p className="lead">{browserProblem}</p>
       ) : !state.enrolled ? (
         <>
-          <p className="lead">No passkey is enrolled yet.</p>
-          <p>The first one comes from the server. Run there:</p>
-          <pre>chiro passkeys enroll /vault --name "MacBook"</pre>
+          <p className="lead">No passkey has been created yet.</p>
+          <p>The first one comes from the server. In the folder of <code>compose.yaml</code>, run:</p>
+          <pre>docker compose exec chiro chiro passkeys enroll /vault --name "Laptop"</pre>
           <p>
-            (in Docker: <code>docker exec chiro chiro passkeys enroll /vault --name "Laptop"</code>) and open the link it
-            prints in this browser within ten minutes.
+            (with <code>docker run</code>: <code>docker exec -it NAME chiro chiro passkeys enroll /vault --name "Laptop"</code>)
+            and open the link it prints in this browser within ten minutes.
           </p>
         </>
       ) : (
         <>
-          <p className="lead">The archive’s owner signs in with a passkey.</p>
+          <p className="lead">This chiro’s owner signs in with a passkey.</p>
           {shared > 0 && (
             <p>
               {count(shared, 'shared file waits', 'shared files wait')} in this browser: after the sign-in you add{' '}

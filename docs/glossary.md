@@ -35,7 +35,7 @@ a new text, take its words from this table. Names in code (types, functions, com
 | What signs a client in | **token** | key |
 | What signs a CLI import in | **import key** | CLI key |
 | The one-time link of a new chiro | **setup link**, with its **setup code** | |
-| Getting a browser in | **sign in**, **sign out**; **enroll** a passkey | log in, login, register, pair |
+| Getting a browser in | **sign in**, **sign out**; **create** the first passkey and **add** another; **enroll** is the server command and its one-time link | log in, login, register, pair; “enroll a passkey” in page text |
 | The folders a new vault starts with | **starter structure** | starter scheme |
 | A Johnny.Decimal folder like `12.04 Name` | **ID folder**, in full | ID, alone |
 | The identifier of a document, plan or client | **id** | |
