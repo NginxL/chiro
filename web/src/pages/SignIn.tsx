@@ -56,7 +56,7 @@ export default function SignIn({ session, onSignedIn }: { session: Session; onSi
           <p>The first one comes from the server. In the folder of <code>compose.yaml</code>, run:</p>
           <pre>docker compose exec chiro chiro passkeys enroll /vault --name "Laptop"</pre>
           <p>
-            (with <code>docker run</code>: <code>docker exec -it NAME chiro chiro passkeys enroll /vault --name "Laptop"</code>)
+            (with <code>docker run</code>: <code>docker exec -it NAME chiro passkeys enroll /vault --name "Laptop"</code>)
             and open the link it prints in this browser within ten minutes.
           </p>
         </>
